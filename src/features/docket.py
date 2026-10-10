@@ -506,13 +506,16 @@ class ProductionDocketSearcher(DocketSearcher):
             for i, number in enumerate(numbers):
                 _check_stop(stop)
                 _tick(on_progress, DOCKET_PHASE_DOWNLOAD, i, total, number)
+                clean = _sanitize(number)
+                folder = dest / "Cases" / f"CaseNo{clean}"
+                if _has_docket_pdf(folder):
+                    continue  # already printed: neither saved nor failed; the human deletes it to force a re-print
                 try:
                     data = portal.print_docket(number)
                 except PortalError:
                     failed += 1
                     continue
-                clean = _sanitize(number)
-                if _save_versioned(dest / "Cases" / f"CaseNo{clean}", f"{today}-Docket-CaseNo{clean}.pdf", "*-Docket-CaseNo*.pdf", data):
+                if _save_versioned(folder, f"{today}-Docket-CaseNo{clean}.pdf", _DOCKET_PDF_GLOB, data):
                     saved += 1
             _tick(on_progress, DOCKET_PHASE_DOWNLOAD, total, total)
         finally:
@@ -643,6 +646,8 @@ def _validate_search(label: str, params: SearchParams) -> None:
         raise InvalidSearchError("case_number")
     if mode is SearchMode.PARTY and not params.last_name.strip():
         raise InvalidSearchError("last_name")
+    if mode is SearchMode.PARTY and not params.first_name.strip():
+        raise InvalidSearchError("first_name")  # the portal refuses a party search without one (README, 2026-10-04)
     if mode is SearchMode.DATE_RANGE:
         if params.start_date is None or params.end_date is None:
             raise InvalidSearchError("start_date/end_date")
@@ -786,6 +791,19 @@ def _change_from_row(row: tuple) -> ChangeRecord:
         new_value=new_v or "",
         detected_at=datetime.fromisoformat(detected),
     )
+
+
+_DOCKET_PDF_GLOB = "*-Docket-CaseNo*.pdf"
+
+
+def _has_docket_pdf(folder: Path) -> bool:
+    """Whether ``folder`` already holds a printed docket (``_DOCKET_PDF_GLOB``).
+    A printed PDF carries timestamps, so bytes cannot tell an unchanged docket
+    from a changed one; the contract therefore skips the case outright."""
+    try:
+        return folder.is_dir() and any(folder.glob(_DOCKET_PDF_GLOB))
+    except OSError as exc:
+        raise StorageError(str(exc)) from exc
 
 
 def _save_versioned(folder: Path, name: str, pattern: str, data: bytes) -> bool:

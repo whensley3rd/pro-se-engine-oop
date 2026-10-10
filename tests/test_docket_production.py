@@ -155,7 +155,7 @@ def test_unknown_status_rejected_and_labels_resolve(world):
 # --------------------------------------------------------------------------- #
 
 
-def test_print_dockets_saves_skips_identical_and_versions_changed(world, tmp_path: Path):
+def test_print_dockets_skips_a_case_that_already_has_a_docket(world, tmp_path: Path):
     searcher, portal, session, case, search = world
     dest = tmp_path / "out"
     with pytest.raises(RootNotFoundError):
@@ -170,14 +170,15 @@ def test_print_dockets_saves_skips_identical_and_versions_changed(world, tmp_pat
     assert len(files) == 1 and files[0].endswith("-Docket-CaseNo20CVD006144-590.pdf")
     assert (case_dir / files[0]).read_bytes().startswith(b"%PDF-")
 
-    again = searcher.print_dockets(session, case.id, search.id, str(dest))
-    assert (again.saved, again.failed) == (0, 0), "identical docket skipped"
-    assert sorted(p.name for p in case_dir.iterdir()) == files
-
     portal.update("20CVD006144-590", status="Disposed")
-    changed = searcher.print_dockets(session, case.id, search.id, str(dest))
-    names = sorted(p.name for p in case_dir.iterdir())
-    assert changed.saved == 1 and len(names) == 2 and any(" v02" in n for n in names), "changed docket is a new version"
+    again = searcher.print_dockets(session, case.id, search.id, str(dest))
+    assert (again.saved, again.failed) == (0, 0), "an existing docket PDF skips the case, changed or not"
+    assert sorted(p.name for p in case_dir.iterdir()) == files
+    assert not portal.connected
+
+    (case_dir / files[0]).unlink()
+    forced = searcher.print_dockets(session, case.id, search.id, str(dest))
+    assert forced.saved == 1 and len(list(case_dir.iterdir())) == 1, "deleting the PDF forces a re-print"
     assert searcher.runs(session, case.id, search.id) == [], "printing records no run"
 
 
