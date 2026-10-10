@@ -154,6 +154,7 @@ class ProductionFileIntake(FileIntake):
         self._cases = cases
         try:
             self._db = sqlite3.connect(str(db_path))
+            self._db.execute("PRAGMA foreign_keys = ON")
             self._db.executescript(_SCHEMA)
         except sqlite3.Error as exc:
             raise StorageError(str(exc)) from exc
