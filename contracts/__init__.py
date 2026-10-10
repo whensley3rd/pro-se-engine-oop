@@ -28,6 +28,7 @@ Feature map (the pro se litigation engine rebuilt contract-first):
   mail        MailImporter               mailbox search and import
   notify      Notifier                   change notifications by email
   forms       FormsDownloader            AOC forms and county local rules from nccourts.gov
+  schedule    DocketScheduler            timed re-runs of a case's saved searches
   vocab       (enums)                    controlled vocabularies
   progress    Progress, callbacks        long-running method plumbing
 """
@@ -180,6 +181,18 @@ from contracts.registry import (
     UnknownDocTypeError,
     Vocabulary,
     VocabularyEntry,
+)
+from contracts.schedule import (
+    MIN_SCHEDULE_INTERVAL_MINUTES,
+    SCHEDULE_PHASE_SEARCH,
+    DocketScheduler,
+    InvalidScheduleError,
+    ScheduleAbortedError,
+    ScheduledRun,
+    ScheduledRunStatus,
+    ScheduleError,
+    ScheduleSettings,
+    ScheduleState,
 )
 from contracts.rules import (
     MAX_REQUIRED_TERMS,
@@ -388,4 +401,15 @@ __all__ = [
     "FormsSiteError",
     "FormsAbortedError",
     "FormsDownloader",
+    # schedule
+    "MIN_SCHEDULE_INTERVAL_MINUTES",
+    "SCHEDULE_PHASE_SEARCH",
+    "ScheduledRunStatus",
+    "ScheduleSettings",
+    "ScheduledRun",
+    "ScheduleState",
+    "ScheduleError",
+    "InvalidScheduleError",
+    "ScheduleAbortedError",
+    "DocketScheduler",
 ]
