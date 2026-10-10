@@ -1,9 +1,11 @@
 """Workspace-backed implementation of ``contracts.Normalizer`` (cataloging Phase 0).
 
 Ported from ``pro-se-litigation-engine/app/normalize.py``. The source tree is
-only ever read; every derived file lives under the case workspace::
+only ever read; every derived file lives under the case workspace, which is
+the case's ``workspace_path`` setting or, when that is empty,
+``<workspace_root>/<case_number>``::
 
-    <workspace_root>/<case_number>/_Intake/
+    <case workspace>/_Intake/
         01_Originals/            flattened copies of every source file
             Zipped/              archives, after extraction
             Converted/           pre-conversion originals (images, text)
@@ -24,8 +26,8 @@ and fall back to PyMuPDF's Tesseract binding, and the pre-conversion
 originals are moved into the ``01_Originals`` sub-folders. Dropped: the
 ``_OCR`` filename skip and the stem-already-normalized shortcut (idempotence
 is by sha256 only). Changed: office, audio and other non-convertible files
-are recorded with an empty ``output_path`` instead of being passed through,
-as the contract specifies.
+are recorded with an empty ``output_path`` and counted as unsupported
+instead of being passed through, as the contract specifies.
 """
 
 from __future__ import annotations
@@ -163,6 +165,7 @@ class _Counts:
     converted: int = 0
     ocred: int = 0
     skipped: int = 0
+    unsupported: int = 0
     failed: list[str] = field(default_factory=list)
 
 
@@ -224,9 +227,10 @@ class ProductionNormalizer(Normalizer):
             holds the manifest of record.
         authenticator: Kept for parity with the other features; sessions are
             validated through ``cases.get_case`` before any other check.
-        cases: Resolves the case (``CaseNotFoundError``, and the folder name)
-            and supplies the OCR text-layer threshold.
-        workspace_root: Folder under which each case gets ``<case_number>/``.
+        cases: Resolves the case (``CaseNotFoundError``), supplies the OCR
+            text-layer threshold and the case's ``workspace_path``.
+        workspace_root: Default location: a case whose ``workspace_path`` is
+            empty gets ``<workspace_root>/<case_number>/``.
     """
 
     def __init__(
@@ -263,7 +267,8 @@ class ProductionNormalizer(Normalizer):
         if not source.is_dir():
             raise SourceNotFoundError(source_root)
         source = source.absolute()
-        workspace = _Workspace(self._workspace_root / case.case_number)
+        chosen = settings.workspace_path.strip()
+        workspace = _Workspace(Path(chosen).absolute() if chosen else self._workspace_root / case.case_number)
         started = _now()
 
         # Read-only pre-flight: what is new, and which tools will it need?
@@ -291,6 +296,7 @@ class ProductionNormalizer(Normalizer):
             files_converted=counts.converted,
             files_ocred=counts.ocred,
             files_skipped=counts.skipped,
+            files_unsupported=counts.unsupported,
             failed_sources=tuple(counts.failed),
         )
 
@@ -397,7 +403,7 @@ class ProductionNormalizer(Normalizer):
         if ext != _PDF_EXT:
             note = f"unsupported type {ext or '(no extension)'}; no normalized output"
             self._record(case_id, ws, item.source_path, item.sha256, None, NormalizeStep.FLATTEN, _join(item.notes, note), False)
-            counts.skipped += 1
+            counts.unsupported += 1
             return
 
         needs_ocr, note = self._needs_ocr(item, plan)

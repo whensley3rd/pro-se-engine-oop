@@ -164,7 +164,7 @@ def test_unsupported_type_has_no_output(services, source, tmp_path):
     normalizer, session, case = services
     (source / "notes.docx").write_bytes(b"PK\x03\x04 not really")
     report = normalizer.normalize(session, case.id, str(source))
-    assert report.files_skipped == 1 and report.failed_sources == ()
+    assert report.files_unsupported == 1 and report.files_skipped == 0 and report.failed_sources == ()
     (row,) = normalizer.manifest(session, case.id)
     assert row.output_path == "" and row.output_sha256 == ""
     assert row.last_step is NormalizeStep.FLATTEN

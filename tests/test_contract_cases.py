@@ -167,6 +167,7 @@ def test_update_settings_round_trips_and_strips(logged_in):
         case_no="20CVD006144-590",
         confidence_threshold=0.9,
         working_ledger_path="C:/ledger.xlsx",
+        workspace_path="C:/cases/20CVD006144-590",
     )
     stored = cases.update_settings(session, case.id, wanted)
     assert stored.plaintiff_name == "Winston Hensley"

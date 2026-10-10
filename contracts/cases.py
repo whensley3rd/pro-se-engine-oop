@@ -58,7 +58,9 @@ class CaseSettings:
     Template variables are stored in *display order* (``Winston Hensley``),
     the form that matches real documents (spec-gate decision Q1). ``case_no``
     is the rule-matching form and defaults to the case's canonical number.
-    Thresholds carry the spec defaults.
+    Thresholds carry the spec defaults. ``workspace_path`` is the folder that
+    holds everything derived for this case (the normalizer's ``_Intake``
+    tree); empty means the implementation's default location.
     """
 
     plaintiff_name: str = ""
@@ -76,6 +78,7 @@ class CaseSettings:
     first_pages_ocr_window: int = 5
     original_ledger_path: str = ""
     working_ledger_path: str = ""
+    workspace_path: str = ""
 
     def template_variables(self) -> dict[str, str]:
         """The eight template variables as ``{name: value}``."""
