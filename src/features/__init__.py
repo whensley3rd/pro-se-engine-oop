@@ -8,5 +8,6 @@ class in this package subclasses a ``contracts`` ABC (enforced by
 from src.features.auth import ProductionAuthenticator
 from src.features.cases import ProductionCaseRegistry
 from src.features.intake import ProductionFileIntake
+from src.features.notify import ProductionNotifier
 
-__all__ = ["ProductionAuthenticator", "ProductionCaseRegistry", "ProductionFileIntake"]
+__all__ = ["ProductionAuthenticator", "ProductionCaseRegistry", "ProductionFileIntake", "ProductionNotifier"]

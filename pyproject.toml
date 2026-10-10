@@ -5,6 +5,7 @@ description = "Contract-first boilerplate for parallel AI development sessions (
 requires-python = ">=3.11"
 dependencies = [
     "pymupdf>=1.24",  # ProductionFileIntake: first-pages text for the OCR quality gate
+    "cryptography>=42",  # ProductionNotifier: Fernet-encrypted SMTP password under the master key
 ]
 
 [project.optional-dependencies]
