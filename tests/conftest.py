@@ -25,6 +25,7 @@ authenticator comes back with no seeded users; tests register their own.
     FORMS_IMPLEMENTATIONS[id](tmp)         -> (UserAuthenticator, CaseRegistry, FormsDownloader, site)
     SCHEDULE_IMPLEMENTATIONS[id](tmp)      -> (UserAuthenticator, CaseRegistry, DocketSearcher,
                                                DocketScheduler, portal, clock)
+    SETUP_IMPLEMENTATIONS[id](tmp)         -> (SetupChecker, env)
 
 The features that talk to the outside world (portal, mailbox, SMTP) are
 contract-tested through a *controller* the builder also returns. A builder
@@ -49,6 +50,15 @@ controller drives. The controllers' duck-typed surface, as the tests use it:
 
     clock.now() -> datetime                       # timezone-aware UTC; the scheduler's only source of time
     clock.advance(minutes)                        # move the clock forward
+
+    env.install(check_id, location)               # CHROME / TESSERACT / GHOSTSCRIPT / DATABASE found there
+    env.remove(check_id)                          # ... not found (MISSING)
+    env.fail(check_id, error)                     # ... found but failing (ERROR with that raw text)
+    env.browser_up: bool                          # whether anything answers at the debug URL
+    env.log_path: str                             # where the checker looks for the debug log
+    env.append_log(line)                          # write one line to it
+    env.break_log(error)                          # make reading it fail with that raw text
+                                                  # (a fresh env: DATABASE ok, everything else missing, no log)
 
 ``CatalogHarness`` bundles everything the cataloging contract tests need.
 ``doc_type`` is one registry entry the builder guarantees exists, with at
@@ -168,6 +178,7 @@ MAIL_IMPLEMENTATIONS: dict[str, Builder] = {}
 NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {}
 FORMS_IMPLEMENTATIONS: dict[str, Builder] = {}
 SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {}
+SETUP_IMPLEMENTATIONS: dict[str, Builder] = {}
 
 
 def _feature_fixture(name: str, table: dict[str, Builder]):
@@ -187,3 +198,4 @@ mail_services = _feature_fixture("mail_services", MAIL_IMPLEMENTATIONS)
 notify_services = _feature_fixture("notify_services", NOTIFY_IMPLEMENTATIONS)
 forms_services = _feature_fixture("forms_services", FORMS_IMPLEMENTATIONS)
 schedule_services = _feature_fixture("schedule_services", SCHEDULE_IMPLEMENTATIONS)
+setup_services = _feature_fixture("setup_services", SETUP_IMPLEMENTATIONS)
