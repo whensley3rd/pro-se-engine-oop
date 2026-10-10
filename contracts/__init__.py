@@ -27,6 +27,7 @@ Feature map (the pro se litigation engine rebuilt contract-first):
   docket      DocketSearcher             eCourts saved searches, runs, change detection
   mail        MailImporter               mailbox search and import
   notify      Notifier                   change notifications by email
+  forms       FormsDownloader            AOC forms and county local rules from nccourts.gov
   vocab       (enums)                    controlled vocabularies
   progress    Progress, callbacks        long-running method plumbing
 """
@@ -96,6 +97,18 @@ from contracts.docket import (
     SearchRunStatus,
 )
 from contracts.errors import AppError, StorageError
+from contracts.forms import (
+    FORMS_PHASE_DOCUMENT,
+    FORMS_PHASE_LISTING,
+    NC_COUNTIES,
+    FormsAbortedError,
+    FormsDownloader,
+    FormsDownloadReport,
+    FormsError,
+    FormsListing,
+    FormsSiteError,
+    UnknownCountyError,
+)
 from contracts.intake import (
     INTAKE_PHASE_HASH,
     INTAKE_PHASE_OCR_GATE,
@@ -364,4 +377,15 @@ __all__ = [
     "NoChangesError",
     "DeliveryError",
     "Notifier",
+    # forms
+    "FORMS_PHASE_LISTING",
+    "FORMS_PHASE_DOCUMENT",
+    "NC_COUNTIES",
+    "FormsListing",
+    "FormsDownloadReport",
+    "FormsError",
+    "UnknownCountyError",
+    "FormsSiteError",
+    "FormsAbortedError",
+    "FormsDownloader",
 ]
