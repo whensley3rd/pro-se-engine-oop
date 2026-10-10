@@ -6,10 +6,21 @@ suite as the production classes, so swapping one for the other is safe.
 
 Pre-seeded account: username ``demo`` / password ``demo1234``.
 
-One documented exception to "no file I/O in src/ui": ``MockFileIntake`` reads
-the directory it is pointed at, because the intake contract's *input* is a
-tree of originals on disk. It reads only (``pathlib`` + ``hashlib``), confined
-to the private helpers at the bottom of this module.
+Documented exceptions to "no file I/O in src/ui", all confined to the private
+helpers in the "disk access" section and never touching a source tree:
+
+* ``MockFileIntake`` reads the directory it is pointed at (hash + magic bytes),
+  because the intake contract's *input* is a tree of originals on disk.
+* ``MockRuleLibrary`` / ``MockClassifier`` read the text of inventoried files,
+  because matching rules against text is the contract.
+* ``MockNormalizer`` writes PDFs under the workspace it was constructed with,
+  ``MockMailImporter`` writes under the destination folder it is given and
+  ``MockDocketSearcher.print_dockets`` under its destination folder, because
+  those contracts' *outputs* are files. Nothing else is written anywhere.
+
+The catalog stand-ins (registry, vocabulary, rules, classifier, review) share
+one private store so that proposals, inventory and the decision log behave
+like a single backing database, which is what the contract tests require.
 """
 
 from __future__ import annotations
@@ -20,41 +31,131 @@ import itertools
 import mimetypes
 import re
 import secrets
-from datetime import datetime, timedelta, timezone
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Sequence
 
 from contracts import (
+    DOCKET_PHASE_CASE,
+    DOCKET_PHASE_DOWNLOAD,
+    DOCKET_PHASE_SEARCH,
     INTAKE_PHASE_HASH,
     INTAKE_PHASE_OCR_GATE,
     INTAKE_PHASE_WALK,
+    MAIL_PHASE_FETCH,
+    MAIL_PHASE_WRITE,
+    MAX_REQUIRED_TERMS,
+    MIN_REQUIRED_TERMS,
     TEMPLATE_VARIABLES,
+    UNKNOWN_PENDING_REVIEW,
+    VOCABULARY_FIELDS,
+    AnchorHit,
+    CaptchaCallback,
+    CaptchaUnsolvedError,
     Case,
     CaseAlreadyExistsError,
     CaseNotFoundError,
+    CaseRecord,
     CaseRegistry,
     CaseSettings,
+    ChangeRecord,
+    ChangeType,
+    Classifier,
+    ClassifierRun,
+    CredentialsNotFoundError,
+    DecisionLogEntry,
+    Direction,
+    DocketEvent,
+    DocketPrintResult,
+    DocketSearcher,
+    DocRecord,
+    DocType,
+    DocTypeRegistry,
+    DryRunMatch,
+    DryRunReport,
+    EventDateBasis,
+    FieldSpec,
     FileIntake,
     FileRecord,
+    ImportAbortedError,
+    ImportedMessage,
+    ImportReport,
     IntakeAbortedError,
     IntakeBatch,
     InvalidCaseNumberError,
     InvalidCredentialsError,
+    InvalidRuleError,
+    InvalidSearchError,
     InvalidSettingsError,
+    LogAction,
+    MailAccount,
+    MailImporter,
+    MailQuery,
+    MailSummary,
+    ManifestEntry,
+    MatchMode,
+    MatchStatus,
     Medium,
+    MissingTemplateVariablesError,
+    NormalizeAbortedError,
+    NormalizeReport,
+    Normalizer,
+    NormalizeStep,
+    NotConnectedError,
     OcrQualityStatus,
+    Party,
+    PartyRole,
+    PausePayload,
+    PauseReason,
     Phase2Status,
+    PrivilegeClass,
     Progress,
     ProgressCallback,
+    PromotionOverrides,
+    Proposal,
+    ProposalReview,
+    ProposalStateError,
+    RegistryLoadError,
+    Resolution,
+    ReviewStatus,
     RootNotFoundError,
+    Rule,
+    RuleDefinition,
+    RuleDiagnostic,
+    RuleLibrary,
+    RuleStateError,
+    RuleStatus,
+    RunNotFoundError,
+    RunStartError,
+    RunStateError,
+    RunStatus,
+    SavedSearch,
+    SearchAbortedError,
+    SearchMode,
+    SearchNotFoundError,
+    SearchParams,
+    SearchRun,
+    SearchRunStatus,
     Session,
     SessionExpiredError,
     SourceContext,
+    SourceNotFoundError,
+    StepResult,
     StopCheck,
     StorageError,
+    TextHint,
+    UnknownDocTypeError,
     UnknownFileError,
+    UnknownProposalError,
+    UnknownRuleError,
+    UnknownRunError,
     User,
     UserAlreadyExistsError,
     UserAuthenticator,
+    Vocabulary,
+    VocabularyEntry,
+    VocabularyError,
     WeakPasswordError,
 )
 
@@ -353,3 +454,1745 @@ def _detect_medium(path: Path) -> tuple[Medium, str]:
             return Medium.UNKNOWN, mime
         return (Medium.PDF_TEXT if _PDF_TEXT_MARKER in head else Medium.PDF_SCANNED), mime
     return _EXTENSION_MEDIA.get(ext, Medium.UNKNOWN), mime
+
+
+# --------------------------------------------------------------------------- #
+# Normalize (Phase 0)
+# --------------------------------------------------------------------------- #
+
+_CONVERTIBLE = (".txt", ".md", ".csv", ".log", ".rtf", ".doc", ".docx", ".eml", ".json", ".html", ".htm")
+
+
+class MockNormalizer(Normalizer):
+    """Phase 0 stand-in. PDFs are copied unchanged (``FLATTEN``); text-like
+    files are wrapped in a one-page PDF (``CONVERT``); nothing is OCRed and no
+    archive is extracted (both are recorded as failed sources). Output goes
+    under ``workspace/case_<id>/normalized`` only; the manifest is in memory.
+    """
+
+    def __init__(self, authenticator: UserAuthenticator, cases: CaseRegistry, workspace: Path | str) -> None:
+        self._auth = authenticator
+        self._cases = cases
+        self._workspace = Path(workspace)
+        self._manifests: dict[int, list[ManifestEntry]] = {}
+
+    def normalize(
+        self,
+        session: Session,
+        case_id: int,
+        source_root: str,
+        on_progress: ProgressCallback | None = None,
+        stop: StopCheck | None = None,
+    ) -> NormalizeReport:
+        self._cases.get_case(session, case_id)  # SessionExpiredError, CaseNotFoundError
+        source = Path(source_root)
+        if not source.is_dir():
+            raise SourceNotFoundError(source_root)
+        started = _now()
+        out_root = self._workspace / f"case_{case_id}" / "normalized"
+        try:
+            out_root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise StorageError(str(exc)) from exc
+        paths = _walk(source)
+        total = len(paths)
+        manifest = self._manifests.setdefault(case_id, [])
+        known = {m.source_sha256 for m in manifest}
+        copied = converted = skipped = 0
+        failed: list[str] = []
+        for i, path in enumerate(paths):
+            if stop and stop():
+                raise NormalizeAbortedError()
+            if on_progress:
+                on_progress(Progress(NormalizeStep.FLATTEN.value, i, total, str(path)))
+            sha = _sha256(path)
+            if sha in known:
+                skipped += 1
+                continue
+            ext = path.suffix.lower()
+            if ext == ".pdf":
+                data, step = _read_bytes(path), NormalizeStep.FLATTEN
+                copied += 1
+            elif ext in _CONVERTIBLE:
+                if on_progress:
+                    on_progress(Progress(NormalizeStep.CONVERT.value, i, total, str(path)))
+                text = _read_bytes(path).decode("utf-8", "replace")
+                data, step = _simple_pdf(text.splitlines() or [""]), NormalizeStep.CONVERT
+                converted += 1
+            else:
+                note = "archive not extracted by the mock" if ext == ".zip" else "unsupported type; not normalized"
+                manifest.append(ManifestEntry(str(path), sha, "", "", NormalizeStep.FLATTEN, _now(), note))
+                known.add(sha)
+                failed.append(str(path))
+                continue
+            out_path = (out_root / f"{sha[:12]}_{path.stem}.pdf").resolve()
+            _write_bytes(out_path, data)
+            manifest.append(ManifestEntry(str(path), sha, str(out_path), _digest(data), step, _now()))
+            known.add(sha)
+            if on_progress:
+                on_progress(Progress(NormalizeStep.MANIFEST.value, i + 1, total, str(path)))
+        return NormalizeReport(
+            case_id=case_id,
+            source_root=str(source.resolve()),
+            normalized_root=str(out_root.resolve()),
+            started_at=started,
+            finished_at=_now(),
+            files_copied=copied,
+            archives_extracted=0,
+            files_converted=converted,
+            files_ocred=0,
+            files_skipped=skipped,
+            failed_sources=tuple(failed),
+        )
+
+    def manifest(self, session: Session, case_id: int) -> list[ManifestEntry]:
+        self._cases.get_case(session, case_id)
+        return list(self._manifests.get(case_id, []))
+
+
+# --------------------------------------------------------------------------- #
+# Catalog: seeds (human-authored layers 1 and 2, as constants)
+# --------------------------------------------------------------------------- #
+
+_BANK_STATEMENT = DocType(
+    name="bank_statement",
+    family="financial",
+    fields=(
+        FieldSpec("institution", "string", required=True),
+        FieldSpec("holder", "party_ref", required=True),
+        FieldSpec("holder_names", "string"),
+        FieldSpec(
+            "account_type",
+            "enum",
+            enum_values=("checking", "savings", "credit_card", "loan", "investment", "money_market", "other"),
+        ),
+        FieldSpec("account_last4", "string", privacy="financial_pii"),
+        FieldSpec("period_start", "date"),
+        FieldSpec("period_end", "date", required=True),
+    ),
+    minimum_anchor_classes=("institution_anchor", "period_anchor", "holder_anchor"),
+    event_date_field="period_end",
+    event_date_basis=EventDateBasis.STATEMENT_PERIOD_END,
+    default_privilege_class=PrivilegeClass.FINANCIAL_PII,
+    subgroup_axes=("institution", "account_type"),
+    high_risk=True,
+)
+_MOTION_FILED = DocType(
+    name="motion_filed",
+    family="court_record",
+    fields=(
+        FieldSpec("filer", "party_ref", required=True),
+        FieldSpec("motion_type", "string", required=True),
+        FieldSpec("filed_date", "date", required=True),
+        FieldSpec("hearing_date", "date"),
+    ),
+    minimum_anchor_classes=("court_caption", "case_anchor", "filing_kind_anchor", "filed_stamp_anchor"),
+    event_date_field="filed_date",
+    event_date_basis=EventDateBasis.FILED,
+    default_privilege_class=PrivilegeClass.NONE,
+    subgroup_axes=("filer", "motion_type"),
+    high_risk=False,
+)
+_MOTION_DRAFT = DocType(
+    name="motion_draft",
+    family="court_record_draft",
+    fields=(FieldSpec("motion_type", "string"), FieldSpec("date_drafted", "date")),
+    minimum_anchor_classes=("draft_marker",),
+    event_date_field="date_drafted",
+    event_date_basis=EventDateBasis.DRAFTED,
+    default_privilege_class=PrivilegeClass.WORK_PRODUCT,
+    subgroup_axes=("motion_type",),
+    high_risk=False,
+)
+_UNKNOWN_TYPE = DocType(
+    name=UNKNOWN_PENDING_REVIEW,
+    family="unknown",
+    fields=(),
+    minimum_anchor_classes=(),
+    event_date_field=None,
+    event_date_basis=EventDateBasis.UNKNOWN,
+    default_privilege_class=PrivilegeClass.NONE,
+    subgroup_axes=(),
+    high_risk=False,
+)
+
+#: The registry ``python main.py --mock`` and the contract tests load.
+DEFAULT_DOC_TYPES: tuple[DocType, ...] = (_BANK_STATEMENT, _MOTION_DRAFT, _MOTION_FILED, _UNKNOWN_TYPE)
+
+#: The registry entry the catalog contract tests author rules against: has
+#: minimum anchor classes and no required fields.
+HARNESS_DOC_TYPE = _MOTION_DRAFT
+
+_SEED_DATE = date(2026, 8, 15)
+
+#: ``field_name -> (value, definition)`` rows, mirroring the spec-gate vocabulary draft.
+DEFAULT_VOCABULARY: dict[str, tuple[tuple[str, str], ...]] = {
+    "doc_type": tuple((t.name, f"Registry entry {t.name}.") for t in DEFAULT_DOC_TYPES)
+    + (
+        ("order_filed", "Order with judge signature line or entered stamp."),
+        ("notice_of_hearing", "Notice setting a matter for hearing on a date certain."),
+        ("affidavit_filed", "Sworn affidavit filed with a court of record."),
+        ("email", "Email correspondence."),
+        ("pay_stub", "Earnings statement."),
+    ),
+    "document_family": (
+        ("court_record", "Filed court records."),
+        ("court_record_draft", "Unfiled court-shaped documents and work product."),
+        ("discovery", "Discovery requests and responses."),
+        ("financial", "Financial records."),
+        ("correspondence", "Email, letter and fax correspondence."),
+        ("screenshot", "Screen captures of messages and social media."),
+        ("bar_disciplinary", "State bar grievance and disciplinary correspondence."),
+        ("agency", "Government agency and law enforcement correspondence."),
+        ("media", "Photographs, video and audio."),
+        ("transcript", "Hearing, deposition and recorded-call transcripts."),
+        ("compilation", "Multi-document containers such as exhibit compilations."),
+        ("unknown", "Family for the unknown_pending_review sentinel."),
+    ),
+    "party": tuple((p.value, f"Party: {p.value}.") for p in Party),
+    "custodian": (
+        ("plaintiff", "Held by the plaintiff."),
+        ("defendant", "Held by the defendant."),
+        ("court", "Held by the court."),
+        ("opposing_counsel", "Held by opposing counsel."),
+        ("third_party", "Held by a third party."),
+        ("bank", "Held by a financial institution."),
+        ("agency", "Held by a government agency."),
+    ),
+    "source_context": tuple((s.value, f"Source: {s.value}.") for s in SourceContext),
+    "issue_tag": (
+        ("custody", "Child custody."),
+        ("child_support", "Child support."),
+        ("contempt", "Contempt of court."),
+        ("discovery", "Discovery dispute."),
+        ("attorney_fees", "Attorney fees."),
+        ("visitation", "Visitation schedule."),
+        ("domestic_violence", "Domestic violence."),
+        ("property", "Property division."),
+    ),
+    "privilege_class": tuple((p.value, f"Privilege class: {p.value}.") for p in PrivilegeClass),
+    "event_date_basis": tuple((b.value, f"Event date basis: {b.value}.") for b in EventDateBasis),
+    "anchor_class": (
+        ("institution_anchor", "Names a financial institution."),
+        ("period_anchor", "Marks a statement or pay period."),
+        ("holder_anchor", "Identifies the account holder."),
+        ("court_caption", "Court caption block."),
+        ("case_anchor", "Case number or case-number label."),
+        ("filing_kind_anchor", "Names the kind of filing."),
+        ("filed_stamp_anchor", "File-stamp marker or stamp date pattern."),
+        ("judge_signature_anchor", "Judge signature block."),
+        ("draft_marker", "Marks a document as a draft."),
+        ("hearing_anchor", "Language setting a matter for hearing."),
+        ("service_anchor", "Service of process or certificate of service."),
+        ("discovery_anchor", "Discovery device language."),
+        ("affidavit_anchor", "Oath or jurat language."),
+        ("bar_anchor", "State bar identifiers and grievance file numbers."),
+        ("transcript_anchor", "Transcript structure markers."),
+        ("correspondence_anchor", "Letter or email structure."),
+        ("pay_anchor", "Earnings statement markers."),
+        ("tax_anchor", "Tax form identifiers."),
+        ("party_anchor", "A case party name."),
+    ),
+    "match_mode": tuple((m.value, f"Match mode: {m.value}.") for m in MatchMode),
+    "medium": tuple((m.value, f"Medium: {m.value}.") for m in Medium),
+}
+
+
+class MockDocTypeRegistry(DocTypeRegistry):
+    """Read-only registry seeded from constants; it never fails validation."""
+
+    def __init__(self, authenticator: UserAuthenticator, doc_types: Sequence[DocType] = DEFAULT_DOC_TYPES) -> None:
+        self._auth = authenticator
+        self._types = {t.name: t for t in doc_types}
+
+    def doc_types(self, session: Session) -> list[DocType]:
+        self._auth.current_user(session)
+        return [self._types[name] for name in sorted(self._types)]
+
+    def get(self, session: Session, name: str) -> DocType:
+        self._auth.current_user(session)
+        try:
+            return self._types[name]
+        except KeyError:
+            raise UnknownDocTypeError(name) from None
+
+
+class MockVocabulary(Vocabulary):
+    """Per-case vocabulary, copied from the seed on first use."""
+
+    def __init__(
+        self,
+        authenticator: UserAuthenticator,
+        cases: CaseRegistry,
+        seed: dict[str, tuple[tuple[str, str], ...]] = DEFAULT_VOCABULARY,
+    ) -> None:
+        self._auth = authenticator
+        self._cases = cases
+        self._seed = seed
+        self._entries: dict[int, dict[str, dict[str, VocabularyEntry]]] = {}
+
+    def _sheet(self, session: Session, case_id: int) -> dict[str, dict[str, VocabularyEntry]]:
+        self._cases.get_case(session, case_id)
+        sheet = self._entries.get(case_id)
+        if sheet is None:
+            sheet = {
+                field: {value: VocabularyEntry(field, value, definition, _SEED_DATE) for value, definition in rows}
+                for field, rows in self._seed.items()
+            }
+            for field in VOCABULARY_FIELDS:
+                sheet.setdefault(field, {})
+            self._entries[case_id] = sheet
+        return sheet
+
+    @staticmethod
+    def _check_field(field_name: str) -> None:
+        if field_name not in VOCABULARY_FIELDS:
+            raise VocabularyError(field_name)
+
+    def entries(self, session: Session, case_id: int, field_name: str | None = None) -> list[VocabularyEntry]:
+        sheet = self._sheet(session, case_id)
+        if field_name is None:
+            return [e for field in VOCABULARY_FIELDS for e in sheet[field].values()]
+        self._check_field(field_name)
+        return list(sheet[field_name].values())
+
+    def is_allowed(self, session: Session, case_id: int, field_name: str, value: str) -> bool:
+        sheet = self._sheet(session, case_id)
+        self._check_field(field_name)
+        entry = sheet[field_name].get(value)
+        return entry is not None and not entry.deprecated
+
+    def add_value(
+        self, session: Session, case_id: int, field_name: str, value: str, definition: str, actor: str
+    ) -> VocabularyEntry:
+        sheet = self._sheet(session, case_id)
+        self._check_field(field_name)
+        value = value.strip()
+        if not value or value in sheet[field_name]:
+            raise VocabularyError(value)
+        entry = VocabularyEntry(field_name, value, definition, _now().date())
+        sheet[field_name][value] = entry
+        return entry
+
+    def deprecate(
+        self, session: Session, case_id: int, field_name: str, value: str, reason: str, actor: str
+    ) -> VocabularyEntry:
+        sheet = self._sheet(session, case_id)
+        self._check_field(field_name)
+        entry = sheet[field_name].get(value)
+        if entry is None or entry.deprecated:
+            raise VocabularyError(value)
+        entry = dataclasses.replace(entry, deprecated=True, deprecated_date=_now().date(), deprecated_reason=reason)
+        sheet[field_name][value] = entry
+        return entry
+
+
+# --------------------------------------------------------------------------- #
+# Catalog: shared store and the rule engine (private)
+# --------------------------------------------------------------------------- #
+
+
+class _CatalogStore:
+    """Proposals, inventory and the append-only decision log, per case."""
+
+    def __init__(self) -> None:
+        self.proposals: dict[int, list[Proposal]] = {}
+        self.inventory: dict[int, list[DocRecord]] = {}
+        self.log: dict[int, list[DecisionLogEntry]] = {}
+        self._proposal_ids = itertools.count(1)
+        self._doc_ids = itertools.count(1)
+        self._log_ids = itertools.count(1)
+
+    def next_proposal_id(self) -> str:
+        return f"P{next(self._proposal_ids):06d}"
+
+    def next_doc_id(self) -> str:
+        return f"D{next(self._doc_ids):06d}"
+
+    def record(
+        self,
+        case_id: int,
+        subject_id: str,
+        action: LogAction,
+        from_value: str,
+        to_value: str,
+        reason: str,
+        actor: str,
+        rule_id: str = "",
+        rule_version: int | None = None,
+    ) -> DecisionLogEntry:
+        entry = DecisionLogEntry(
+            log_id=f"L{next(self._log_ids):06d}",
+            logged_at=_now(),
+            subject_id=subject_id,
+            action=action,
+            from_value=from_value,
+            to_value=to_value,
+            reason=reason,
+            actor=actor,
+            rule_id=rule_id,
+            rule_version=rule_version,
+        )
+        self.log.setdefault(case_id, []).append(entry)
+        return entry
+
+    def replace_proposal(self, case_id: int, proposal: Proposal) -> None:
+        rows = self.proposals[case_id]
+        index = next(i for i, p in enumerate(rows) if p.proposal_id == proposal.proposal_id)
+        rows[index] = proposal
+
+
+@dataclasses.dataclass(frozen=True)
+class _Evaluation:
+    """One rule applied to one file's text."""
+
+    matched: bool
+    anchors: tuple[AnchorHit, ...]
+    matched_terms: int
+    total_terms: int
+    missing_terms: tuple[str, ...]
+    forbidden_hit: str | None
+    extracted: tuple[tuple[str, str], ...]
+    extractor_success: tuple[tuple[str, bool], ...]
+
+
+_TEMPLATE_RE = re.compile(r"\{(\w+)\}")
+
+
+def _template_names(text: str) -> list[str]:
+    return _TEMPLATE_RE.findall(text)
+
+
+def _resolve_template(text: str, variables: dict[str, str]) -> str:
+    return _TEMPLATE_RE.sub(lambda m: variables.get(m.group(1), m.group(0)), text)
+
+
+def _term_pattern(text: str, mode: MatchMode) -> re.Pattern[str]:
+    if mode is MatchMode.REGEX:
+        return re.compile(text)
+    if mode is MatchMode.LITERAL_SUBSTRING:
+        return re.compile(re.escape(text), re.IGNORECASE)
+    return re.compile(r"(?<!\w)" + re.escape(text) + r"(?!\w)", re.IGNORECASE)
+
+
+def _find_term(term_text: str, mode: MatchMode, pages: tuple[str, ...]) -> tuple[int, int, int, int] | None:
+    """``(page, line, char_start, char_end)`` of the first hit, 1-based page and line."""
+    pattern = _term_pattern(term_text, mode)
+    for page_no, page in enumerate(pages, start=1):
+        for line_no, line in enumerate(page.splitlines() or [""], start=1):
+            m = pattern.search(line)
+            if m:
+                return page_no, line_no, m.start(), m.end()
+    return None
+
+
+def _evaluate(definition: RuleDefinition, pages: tuple[str, ...], variables: dict[str, str]) -> _Evaluation:
+    anchors: list[AnchorHit] = []
+    missing: list[str] = []
+    for term in definition.required:
+        resolved = _resolve_template(term.text, variables)
+        hit = _find_term(resolved, term.match_mode, pages)
+        if hit is None:
+            missing.append(term.text)
+            continue
+        page, line, start, end = hit
+        anchors.append(
+            AnchorHit(
+                term=term.text,
+                normalized_term=" ".join(resolved.lower().split()),
+                page=page,
+                line=line,
+                char_start=start,
+                char_end=end,
+                match_mode=term.match_mode,
+                anchor_class=term.anchor_class,
+            )
+        )
+    forbidden_hit = None
+    for term in definition.forbidden:
+        if _find_term(_resolve_template(term.text, variables), term.match_mode, pages) is not None:
+            forbidden_hit = term.text
+            break
+    text = "\n".join(pages)
+    extracted: list[tuple[str, str]] = []
+    success: list[tuple[str, bool]] = []
+    for field, spec in definition.extractors:
+        try:
+            m = re.search(spec, text, re.IGNORECASE | re.DOTALL)
+        except re.error:
+            m = None
+        if m:
+            extracted.append((field, (m.group(1) if m.groups() else m.group(0)).strip()))
+        success.append((field, m is not None))
+    return _Evaluation(
+        matched=not missing and forbidden_hit is None and bool(definition.required),
+        anchors=tuple(anchors),
+        matched_terms=len(anchors),
+        total_terms=len(definition.required),
+        missing_terms=tuple(missing),
+        forbidden_hit=forbidden_hit,
+        extracted=tuple(extracted),
+        extractor_success=tuple(success),
+    )
+
+
+def _parse_date(text: str) -> date | None:
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%B %d, %Y"):
+        try:
+            return datetime.strptime(text.strip(), fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+# --------------------------------------------------------------------------- #
+# Catalog: rule library (layer 3)
+# --------------------------------------------------------------------------- #
+
+
+class MockRuleLibrary(RuleLibrary):
+    def __init__(
+        self,
+        authenticator: UserAuthenticator,
+        cases: CaseRegistry,
+        intake: FileIntake,
+        registry: DocTypeRegistry,
+        vocabulary: Vocabulary,
+        store: _CatalogStore | None = None,
+    ) -> None:
+        self._auth = authenticator
+        self._cases = cases
+        self._intake = intake
+        self._registry = registry
+        self._vocabulary = vocabulary
+        self._store = store or _CatalogStore()
+        self._versions: dict[int, dict[str, list[Rule]]] = {}  # case -> rule_id -> versions
+
+    # --- helpers shared with the classifier -------------------------------- #
+
+    def _library(self, session: Session, case_id: int) -> dict[str, list[Rule]]:
+        self._cases.get_case(session, case_id)
+        return self._versions.setdefault(case_id, {})
+
+    def _current(self, session: Session, case_id: int, rule_id: str) -> Rule:
+        versions = self._library(session, case_id).get(rule_id)
+        if not versions:
+            raise UnknownRuleError(rule_id)
+        return versions[-1]
+
+    def _problems(self, session: Session, case_id: int, d: RuleDefinition) -> tuple[str, ...]:
+        """Validation per CATALOGING_RULES_DESIGN section 5; machine text."""
+        problems: list[str] = []
+        doc_type: DocType | None
+        try:
+            doc_type = self._registry.get(session, d.doc_type)
+        except UnknownDocTypeError:
+            doc_type = None
+            problems.append(f"{d.rule_id}: unknown doc_type {d.doc_type}")
+        n = len(d.required)
+        if not MIN_REQUIRED_TERMS <= n <= MAX_REQUIRED_TERMS:
+            problems.append(f"{d.rule_id}: {n} required terms; allowed {MIN_REQUIRED_TERMS}..{MAX_REQUIRED_TERMS}")
+        classes = {t.anchor_class for t in d.required if t.anchor_class}
+        if doc_type is not None:
+            for ac in doc_type.minimum_anchor_classes:
+                if ac not in classes:
+                    problems.append(f"{d.rule_id}: no required term of anchor class {ac}")
+            declared = {f.name for f in doc_type.fields}
+            for name, _ in d.fields + d.extractors:
+                if name not in declared:
+                    problems.append(f"{d.rule_id}: field {name} not declared by {d.doc_type}")
+        for ac in sorted(classes):
+            if not self._vocabulary.is_allowed(session, case_id, "anchor_class", ac):
+                problems.append(f"{d.rule_id}: anchor class {ac} not in vocabulary")
+        variables = self._cases.settings(session, case_id).template_variables()
+        for term in d.required + d.forbidden:
+            for name in _template_names(term.text):
+                if name not in variables:
+                    problems.append(f"{d.rule_id}: unknown template variable {name} in {term.text!r}")
+                elif not variables[name].strip():
+                    problems.append(f"{d.rule_id}: template variable empty: {name}")
+            if term.match_mode is MatchMode.REGEX:
+                try:
+                    re.compile(term.text)
+                except re.error as exc:
+                    problems.append(f"{d.rule_id}: bad regex {term.text!r}: {exc}")
+        return tuple(problems)
+
+    def _active_rules(self, session: Session, case_id: int) -> list[Rule]:
+        """The active version of every rule that has one (a newer draft does
+        not displace it until activated)."""
+        return self.rules(session, case_id, status=RuleStatus.ACTIVE)
+
+    # --- interface ---------------------------------------------------------- #
+
+    def rules(self, session: Session, case_id: int, status: RuleStatus | None = None) -> list[Rule]:
+        out: list[Rule] = []
+        for _, versions in sorted(self._library(session, case_id).items()):
+            matching = versions if status is None else [v for v in versions if v.status is status]
+            if matching:
+                out.append(matching[-1])
+        return out
+
+    def get_rule(self, session: Session, case_id: int, rule_id: str) -> Rule:
+        return self._current(session, case_id, rule_id)
+
+    def history(self, session: Session, case_id: int, rule_id: str) -> list[Rule]:
+        versions = self._library(session, case_id).get(rule_id)
+        if not versions:
+            raise UnknownRuleError(rule_id)
+        return list(versions)
+
+    def author(self, session: Session, case_id: int, definition: RuleDefinition, actor: str) -> Rule:
+        library = self._library(session, case_id)
+        problems = self._problems(session, case_id, definition)
+        if problems:
+            raise InvalidRuleError(problems)
+        versions = library.setdefault(definition.rule_id, [])
+        rule = Rule(definition, len(versions) + 1, RuleStatus.DRAFT, _now(), actor)
+        versions.append(rule)
+        action = LogAction.RULE_AUTHORED if rule.version == 1 else LogAction.RULE_MODIFIED
+        self._store.record(
+            case_id, definition.rule_id, action, "", RuleStatus.DRAFT.value, "", actor, definition.rule_id, rule.version
+        )
+        return rule
+
+    def dry_run(
+        self, session: Session, case_id: int, rule_id: str, file_ids: Sequence[str] | None = None
+    ) -> DryRunReport:
+        rule = self._current(session, case_id, rule_id)
+        if file_ids is None:
+            records = [
+                r
+                for r in self._intake.files(session, case_id, limit=1_000_000)
+                if r.phase2_status is Phase2Status.QUEUED
+            ]
+        else:
+            records = [self._intake.get_file(session, case_id, fid) for fid in file_ids]
+        variables = self._cases.settings(session, case_id).template_variables()
+        others = [r for r in self._active_rules(session, case_id) if r.rule_id != rule_id]
+        matches: list[DryRunMatch] = []
+        successes = total_extractors = 0
+        for record in records:
+            pages = _read_pages(record)
+            ev = _evaluate(rule.definition, pages, variables)
+            if not ev.matched:
+                continue
+            also = tuple(o.rule_id for o in others if _evaluate(o.definition, pages, variables).matched)
+            successes += sum(1 for _, ok in ev.extractor_success if ok)
+            total_extractors += len(ev.extractor_success)
+            matches.append(
+                DryRunMatch(
+                    file_id=record.file_id,
+                    anchors=ev.anchors,
+                    already_matched_by=also,
+                    extractor_success=ev.extractor_success,
+                    false_positive_risk=record.file_id in rule.definition.known_non_matches,
+                )
+            )
+        return DryRunReport(
+            rule_id=rule_id,
+            version=rule.version,
+            files_checked=len(records),
+            matches=tuple(matches),
+            new_conflicts=sum(1 for m in matches if m.already_matched_by),
+            extractor_success_rate=None if total_extractors == 0 else successes / total_extractors,
+        )
+
+    def activate(self, session: Session, case_id: int, rule_id: str, actor: str) -> Rule:
+        versions = self._library(session, case_id).get(rule_id)
+        if not versions:
+            raise UnknownRuleError(rule_id)
+        current = versions[-1]
+        if current.status is not RuleStatus.DRAFT:
+            raise RuleStateError(rule_id)
+        now = _now()
+        for i, old in enumerate(versions[:-1]):
+            if old.status is RuleStatus.ACTIVE:
+                versions[i] = dataclasses.replace(
+                    old, status=RuleStatus.RETIRED, retired_at=now, retired_reason=f"superseded by version {current.version}"
+                )
+        active = dataclasses.replace(current, status=RuleStatus.ACTIVE, modified_at=now, modified_by=actor)
+        versions[-1] = active
+        self._store.record(
+            case_id, rule_id, LogAction.RULE_MODIFIED, RuleStatus.DRAFT.value, RuleStatus.ACTIVE.value, "", actor,
+            rule_id, active.version,
+        )
+        return active
+
+    def retire(self, session: Session, case_id: int, rule_id: str, actor: str, reason: str) -> Rule:
+        versions = self._library(session, case_id).get(rule_id)
+        if not versions:
+            raise UnknownRuleError(rule_id)
+        current = versions[-1]
+        if current.status is not RuleStatus.ACTIVE:
+            raise RuleStateError(rule_id)
+        retired = dataclasses.replace(current, status=RuleStatus.RETIRED, retired_at=_now(), retired_reason=reason)
+        versions[-1] = retired
+        self._store.record(
+            case_id, rule_id, LogAction.RULE_RETIRED, RuleStatus.ACTIVE.value, RuleStatus.RETIRED.value, reason, actor,
+            rule_id, retired.version,
+        )
+        return retired
+
+
+# --------------------------------------------------------------------------- #
+# Catalog: classifier (Phase 3)
+# --------------------------------------------------------------------------- #
+
+
+@dataclasses.dataclass(frozen=True)
+class _Outcome:
+    """What applying the active rules to one file produced. ``reason`` is set
+    exactly when the classifier must pause."""
+
+    status: MatchStatus
+    reason: PauseReason | None
+    doc_type: DocType
+    rule: Rule | None
+    ev: _Evaluation | None
+    conflicting: tuple[str, ...]
+    missing_fields: tuple[str, ...]
+    diagnostics: tuple[RuleDiagnostic, ...]
+    hints: tuple[TextHint, ...]
+    pages: tuple[str, ...]
+
+
+@dataclasses.dataclass
+class _RunState:
+    run: ClassifierRun
+    file_ids: list[str]
+    cursor: int = 0
+    pause: PausePayload | None = None
+    outcome: _Outcome | None = None
+    skipped: list[str] = dataclasses.field(default_factory=list)
+
+
+class MockClassifier(Classifier):
+    def __init__(
+        self,
+        authenticator: UserAuthenticator,
+        cases: CaseRegistry,
+        intake: FileIntake,
+        registry: DocTypeRegistry,
+        rules: MockRuleLibrary,
+        store: _CatalogStore,
+    ) -> None:
+        self._auth = authenticator
+        self._cases = cases
+        self._intake = intake
+        self._registry = registry
+        self._rules = rules
+        self._store = store
+        self._run_ids = itertools.count(1)
+        self._runs: dict[str, _RunState] = {}
+        self._by_case: dict[int, list[str]] = {}
+
+    # --- checklist (SCANNER section 15) ------------------------------------ #
+
+    def _checklist(self, session: Session, case_id: int) -> tuple[CaseSettings, list[Rule], dict[str, DocType]]:
+        settings = self._cases.settings(session, case_id)
+        missing = settings.missing_template_variables()
+        if missing:
+            raise MissingTemplateVariablesError(missing)
+        try:
+            types = {t.name: t for t in self._registry.doc_types(session)}
+        except RegistryLoadError as exc:
+            raise RunStartError(exc.problems) from exc
+        active = self._rules._active_rules(session, case_id)
+        problems: list[str] = []
+        for rule in active:
+            problems.extend(self._rules._problems(session, case_id, rule.definition))
+        if problems:
+            raise RunStartError(tuple(problems))
+        return settings, active, types
+
+    # --- classification of one file ---------------------------------------- #
+
+    def _classify(
+        self, record: FileRecord, settings: CaseSettings, active: list[Rule], types: dict[str, DocType]
+    ) -> _Outcome:
+        unknown = types.get(UNKNOWN_PENDING_REVIEW, _UNKNOWN_TYPE)
+        pages = _read_pages(record)
+        shown = pages[: max(1, settings.first_pages_ocr_window)]
+        if record.phase2_status is Phase2Status.OCR_PROBLEM or record.ocr_quality_status in (
+            OcrQualityStatus.EMPTY_TEXT,
+            OcrQualityStatus.OCR_ERROR,
+        ):
+            return _Outcome(MatchStatus.OCR_PROBLEM, PauseReason.OCR_PROBLEM, unknown, None, None, (), (), (), (), shown)
+        variables = settings.template_variables()
+        evaluations = [(rule, _evaluate(rule.definition, pages, variables)) for rule in active]
+        diagnostics = tuple(
+            RuleDiagnostic(rule.rule_id, ev.matched_terms, ev.total_terms, ev.missing_terms, ev.forbidden_hit)
+            for rule, ev in evaluations
+        )
+        hints = tuple(
+            TextHint(feature=anchor.term, doc_types=(rule.definition.doc_type,))
+            for rule, ev in evaluations
+            if not ev.matched
+            for anchor in ev.anchors[:1]
+        )
+        hits = [(rule, ev) for rule, ev in evaluations if ev.matched]
+        if not hits:
+            return _Outcome(
+                MatchStatus.UNKNOWN, PauseReason.NO_RULE_MATCHED, unknown, None, None, (), (), diagnostics, hints, shown
+            )
+        if len(hits) > 1:
+            ids = tuple(rule.rule_id for rule, _ in hits)
+            high_risk = any(types.get(rule.definition.doc_type, unknown).high_risk for rule, _ in hits)
+            reason = PauseReason.CONFLICT if high_risk else None
+            return _Outcome(MatchStatus.CONFLICT, reason, unknown, None, None, ids, (), diagnostics, hints, shown)
+        rule, ev = hits[0]
+        doc_type = types.get(rule.definition.doc_type, unknown)
+        failed = tuple(name for name, ok in ev.extractor_success if not ok)
+        if failed:
+            return _Outcome(
+                MatchStatus.INCOMPLETE, PauseReason.INCOMPLETE, unknown, rule, ev, (), failed, diagnostics, hints, shown
+            )
+        return _Outcome(MatchStatus.MATCHED, None, doc_type, rule, ev, (), (), diagnostics, hints, shown)
+
+    def _write(self, case_id: int, record: FileRecord, run_id: str, o: _Outcome) -> Proposal:
+        rule, ev = o.rule, o.ev
+        definition = rule.definition if rule else None
+        basis = o.doc_type.event_date_basis
+        privilege = o.doc_type.default_privilege_class
+        if definition is not None and o.status is MatchStatus.MATCHED:
+            basis = definition.event_date_basis_override or basis
+            privilege = definition.privilege_class_override or privilege
+        event_date = None
+        if ev is not None and o.doc_type.event_date_field:
+            value = dict(ev.extracted).get(o.doc_type.event_date_field)
+            event_date = _parse_date(value) if value else None
+        matched = o.status is MatchStatus.MATCHED
+        proposal = Proposal(
+            proposal_id=self._store.next_proposal_id(),
+            file_id=record.file_id,
+            run_id=run_id,
+            proposed_at=_now(),
+            match_status=o.status,
+            rule_id=rule.rule_id if rule else None,
+            rule_version=rule.version if rule else None,
+            rule_status=rule.status if rule else None,
+            conflicting_rule_ids=o.conflicting,
+            doc_type=o.doc_type.name if matched else UNKNOWN_PENDING_REVIEW,
+            document_family=o.doc_type.family if matched else "unknown",
+            proposed_fields=definition.fields if definition else (),
+            extracted_fields=ev.extracted if ev else (),
+            extractor_success=ev.extractor_success if ev else (),
+            event_date=event_date,
+            event_date_basis=basis,
+            privilege_class=privilege,
+            ocr_quality_status=record.ocr_quality_status,
+            needs_reocr=record.needs_reocr,
+            source_context=record.source_context,
+            matched_anchors=ev.anchors if ev else (),
+            possible_combined_pdf=False,
+            review_warnings=(),
+            cluster_id=record.sha256[:16],
+            subgroup_key=o.doc_type.name,
+            review_status=ReviewStatus.PENDING,
+        )
+        self._store.proposals.setdefault(case_id, []).append(proposal)
+        return proposal
+
+    # --- run bookkeeping --------------------------------------------------- #
+
+    def _state(self, session: Session, run_id: str) -> _RunState:
+        self._auth.current_user(session)
+        state = self._runs.get(run_id)
+        if state is None:
+            raise UnknownRunError(run_id)
+        return state
+
+    def _counts(self, case_id: int, run_id: str) -> tuple[tuple[MatchStatus, int], ...]:
+        latest: dict[str, MatchStatus] = {}
+        for p in self._store.proposals.get(case_id, []):
+            if p.run_id == run_id:
+                latest[p.file_id] = p.match_status
+        tally = Counter(latest.values())
+        return tuple((status, tally[status]) for status in MatchStatus if tally[status])
+
+    def _update(self, state: _RunState, **changes: object) -> ClassifierRun:
+        counts = self._counts(state.run.case_id, state.run.run_id)
+        state.run = dataclasses.replace(state.run, counts=counts, **changes)  # type: ignore[arg-type]
+        return state.run
+
+    def _payload(self, record: FileRecord, o: _Outcome, state: _RunState, active_count: int) -> PausePayload:
+        text = "\n".join(_read_pages(record))
+        return PausePayload(
+            file_id=record.file_id,
+            original_filename=record.original_filename,
+            medium=record.medium,
+            ocr_char_count=len(text),
+            pages=record.pages,
+            ocr_quality_status=record.ocr_quality_status,
+            text_pages=o.pages,
+            diagnostics=o.diagnostics,
+            hints=o.hints,
+            reason=o.reason or PauseReason.NO_RULE_MATCHED,
+            conflicting_rule_ids=o.conflicting,
+            missing_fields=o.missing_fields,
+            position=state.cursor + 1,
+            total=len(state.file_ids),
+            active_rule_count=active_count,
+        )
+
+    def _pause(self, state: _RunState, record: FileRecord, outcome: _Outcome, active_count: int) -> StepResult:
+        state.outcome = outcome
+        state.pause = self._payload(record, outcome, state, active_count)
+        self._update(state, status=RunStatus.PAUSED, paused_at_file_id=record.file_id)
+        return StepResult(state.run, state.pause)
+
+    def _advance(self, session: Session, state: _RunState) -> StepResult:
+        """Process from the cursor until the next pause or the end."""
+        case_id = state.run.case_id
+        settings, active, types = self._checklist(session, case_id)
+        while state.cursor < len(state.file_ids):
+            record = self._intake.get_file(session, case_id, state.file_ids[state.cursor])
+            outcome = self._classify(record, settings, active, types)
+            if outcome.reason is not None:
+                if outcome.status is MatchStatus.OCR_PROBLEM:
+                    self._write(case_id, record, state.run.run_id, outcome)
+                return self._pause(state, record, outcome, len(active))
+            self._write(case_id, record, state.run.run_id, outcome)
+            state.cursor += 1
+            self._update(state, processed=state.cursor, status=RunStatus.RUNNING, paused_at_file_id=None)
+        state.pause = state.outcome = None
+        self._update(state, status=RunStatus.COMPLETE, finished_at=_now(), paused_at_file_id=None, processed=state.cursor)
+        return StepResult(state.run, None)
+
+    # --- interface ---------------------------------------------------------- #
+
+    def start(self, session: Session, case_id: int, file_ids: Sequence[str] | None = None) -> ClassifierRun:
+        self._cases.get_case(session, case_id)
+        self._checklist(session, case_id)
+        if file_ids is None:
+            ids = [
+                r.file_id
+                for r in self._intake.files(session, case_id, limit=1_000_000)
+                if r.phase2_status is Phase2Status.QUEUED
+            ]
+        else:
+            ids = [self._intake.get_file(session, case_id, fid).file_id for fid in file_ids]
+        run = ClassifierRun(
+            run_id=f"R{next(self._run_ids):04d}",
+            case_id=case_id,
+            started_at=_now(),
+            finished_at=None,
+            status=RunStatus.RUNNING,
+            processed=0,
+            total=len(ids),
+            paused_at_file_id=None,
+            counts=(),
+        )
+        self._runs[run.run_id] = _RunState(run, ids)
+        self._by_case.setdefault(case_id, []).insert(0, run.run_id)
+        return run
+
+    def step(self, session: Session, run_id: str) -> StepResult:
+        state = self._state(session, run_id)
+        if state.run.status is not RunStatus.RUNNING:
+            raise RunStateError(run_id)
+        return self._advance(session, state)
+
+    def resolve(self, session: Session, run_id: str, resolution: Resolution) -> StepResult:
+        state = self._state(session, run_id)
+        if state.run.status is not RunStatus.PAUSED or state.pause is None or state.outcome is None:
+            raise RunStateError(run_id)
+        case_id = state.run.case_id
+        record = self._intake.get_file(session, case_id, state.pause.file_id)
+        if resolution is Resolution.ABORT:
+            self._update(state, status=RunStatus.ABORTED, finished_at=_now())
+            return StepResult(state.run, None)
+        if resolution is Resolution.SKIP:
+            if state.outcome.status is not MatchStatus.OCR_PROBLEM:
+                self._write(case_id, record, run_id, state.outcome)
+            state.skipped.append(record.file_id)
+            state.cursor += 1
+            state.pause = state.outcome = None
+            self._update(state, status=RunStatus.RUNNING, paused_at_file_id=None, processed=state.cursor)
+            return self._advance(session, state)
+        # RELOAD: re-run the checklist; on failure the run is untouched.
+        settings, active, types = self._checklist(session, case_id)
+        still_skipped: list[str] = []
+        for file_id in state.skipped:  # backfill, append-only
+            earlier = self._intake.get_file(session, case_id, file_id)
+            outcome = self._classify(earlier, settings, active, types)
+            if outcome.reason is None:
+                proposal = self._write(case_id, earlier, run_id, outcome)
+                self._store.record(
+                    case_id, file_id, LogAction.RECLASSIFY, UNKNOWN_PENDING_REVIEW, proposal.doc_type,
+                    "backfill after reload", "", proposal.rule_id or "", proposal.rule_version,
+                )
+            else:
+                still_skipped.append(file_id)
+        state.skipped = still_skipped
+        outcome = self._classify(record, settings, active, types)
+        if outcome.reason is not None:
+            return self._pause(state, record, outcome, len(active))
+        self._write(case_id, record, run_id, outcome)
+        state.cursor += 1
+        state.pause = state.outcome = None
+        self._update(state, status=RunStatus.RUNNING, paused_at_file_id=None, processed=state.cursor)
+        return self._advance(session, state)
+
+    def resume(self, session: Session, run_id: str) -> StepResult:
+        state = self._state(session, run_id)
+        if state.run.status is not RunStatus.ABORTED:
+            raise RunStateError(run_id)
+        self._checklist(session, state.run.case_id)
+        state.pause = state.outcome = None
+        self._update(state, status=RunStatus.RUNNING, finished_at=None, paused_at_file_id=None)
+        return self._advance(session, state)
+
+    def runs(self, session: Session, case_id: int) -> list[ClassifierRun]:
+        self._cases.get_case(session, case_id)
+        return [self._runs[rid].run for rid in self._by_case.get(case_id, [])]
+
+
+# --------------------------------------------------------------------------- #
+# Catalog: proposal review (the only writer of the inventory)
+# --------------------------------------------------------------------------- #
+
+
+class MockProposalReview(ProposalReview):
+    def __init__(
+        self,
+        authenticator: UserAuthenticator,
+        cases: CaseRegistry,
+        intake: FileIntake,
+        registry: DocTypeRegistry,
+        vocabulary: Vocabulary,
+        store: _CatalogStore,
+    ) -> None:
+        self._auth = authenticator
+        self._cases = cases
+        self._intake = intake
+        self._registry = registry
+        self._vocabulary = vocabulary
+        self._store = store
+
+    def _find(self, session: Session, case_id: int, proposal_id: str) -> Proposal:
+        self._cases.get_case(session, case_id)
+        for p in self._store.proposals.get(case_id, []):
+            if p.proposal_id == proposal_id:
+                return p
+        raise UnknownProposalError(proposal_id)
+
+    def proposals(
+        self,
+        session: Session,
+        case_id: int,
+        status: ReviewStatus | None = ReviewStatus.PENDING,
+        run_id: str | None = None,
+        limit: int = 200,
+    ) -> list[Proposal]:
+        self._cases.get_case(session, case_id)
+        rows = [
+            p
+            for p in self._store.proposals.get(case_id, [])
+            if (status is None or p.review_status is status) and (run_id is None or p.run_id == run_id)
+        ]
+        return rows[:limit]
+
+    def get_proposal(self, session: Session, case_id: int, proposal_id: str) -> Proposal:
+        return self._find(session, case_id, proposal_id)
+
+    def promote(
+        self,
+        session: Session,
+        case_id: int,
+        proposal_id: str,
+        reviewer: str,
+        notes: str = "",
+        overrides: PromotionOverrides | None = None,
+    ) -> DocRecord:
+        p = self._find(session, case_id, proposal_id)
+        if p.review_status is not ReviewStatus.PENDING:
+            raise ProposalStateError(proposal_id)
+        ov = overrides or PromotionOverrides()
+        doc_type = ov.doc_type or (p.doc_type if p.match_status is MatchStatus.MATCHED else None)
+        if doc_type is None:
+            raise ProposalStateError(proposal_id)
+        if not self._vocabulary.is_allowed(session, case_id, "doc_type", doc_type):
+            raise VocabularyError(doc_type)
+        if ov.custodian and not self._vocabulary.is_allowed(session, case_id, "custodian", ov.custodian):
+            raise VocabularyError(ov.custodian)
+        for tag in ov.issue_tags:
+            if not self._vocabulary.is_allowed(session, case_id, "issue_tag", tag):
+                raise VocabularyError(tag)
+        try:
+            family = self._registry.get(session, doc_type).family
+        except UnknownDocTypeError:
+            family = p.document_family
+        fields = {**dict(p.proposed_fields), **dict(p.extracted_fields), **dict(ov.fields)}
+        now = _now()
+        doc = DocRecord(
+            doc_id=self._store.next_doc_id(),
+            parent_file_id=p.file_id,
+            parent_doc_id=None,
+            page_range="",
+            split_status="not_split",
+            doc_type=doc_type,
+            document_family=family,
+            event_date=p.event_date,
+            event_date_basis=p.event_date_basis,
+            secondary_dates=(),
+            custodian=ov.custodian,
+            fields=tuple(fields.items()),
+            content_hash=self._intake.get_file(session, case_id, p.file_id).sha256,
+            document_family_id=p.cluster_id,
+            canonical=True,
+            privilege_class=ov.privilege_class or p.privilege_class,
+            issue_tags=ov.issue_tags,
+            excerpt_of_doc_id=None,
+            status="active",
+            last_modified=now,
+            modified_by=reviewer,
+            promoted_from_proposal_id=p.proposal_id,
+        )
+        self._store.inventory.setdefault(case_id, []).append(doc)
+        self._store.replace_proposal(
+            case_id,
+            dataclasses.replace(
+                p,
+                review_status=ReviewStatus.PROMOTED,
+                reviewed_by=reviewer,
+                reviewed_at=now,
+                review_notes=notes,
+                promoted_to_doc_id=doc.doc_id,
+            ),
+        )
+        self._store.record(
+            case_id, p.proposal_id, LogAction.PROMOTE, p.doc_type, doc_type, notes, reviewer, p.rule_id or "", p.rule_version
+        )
+        return doc
+
+    def reject(self, session: Session, case_id: int, proposal_id: str, reviewer: str, reason: str) -> Proposal:
+        p = self._find(session, case_id, proposal_id)
+        if p.review_status is not ReviewStatus.PENDING:
+            raise ProposalStateError(proposal_id)
+        rejected = dataclasses.replace(
+            p, review_status=ReviewStatus.REJECTED, reviewed_by=reviewer, reviewed_at=_now(), review_notes=reason
+        )
+        self._store.replace_proposal(case_id, rejected)
+        self._store.record(
+            case_id, p.proposal_id, LogAction.DEMOTE, p.doc_type, "", reason, reviewer, p.rule_id or "", p.rule_version
+        )
+        return rejected
+
+    def inventory(self, session: Session, case_id: int, limit: int = 200) -> list[DocRecord]:
+        self._cases.get_case(session, case_id)
+        return list(self._store.inventory.get(case_id, []))[:limit]
+
+    def decision_log(self, session: Session, case_id: int, subject_id: str | None = None) -> list[DecisionLogEntry]:
+        self._cases.get_case(session, case_id)
+        return [e for e in self._store.log.get(case_id, []) if subject_id is None or e.subject_id == subject_id]
+
+
+def build_mock_catalog(
+    authenticator: UserAuthenticator, cases: CaseRegistry, intake: FileIntake
+) -> tuple[MockDocTypeRegistry, MockVocabulary, MockRuleLibrary, MockClassifier, MockProposalReview]:
+    """The five catalog stand-ins wired to one shared store."""
+    store = _CatalogStore()
+    registry = MockDocTypeRegistry(authenticator)
+    vocabulary = MockVocabulary(authenticator, cases)
+    rules = MockRuleLibrary(authenticator, cases, intake, registry, vocabulary, store)
+    classifier = MockClassifier(authenticator, cases, intake, registry, rules, store)
+    review = MockProposalReview(authenticator, cases, intake, registry, vocabulary, store)
+    return registry, vocabulary, rules, classifier, review
+
+
+# --------------------------------------------------------------------------- #
+# Docket search (eCourts portal stand-in)
+# --------------------------------------------------------------------------- #
+
+_PORTAL_FIELDS = ("style", "case_type", "status", "filed_date", "location", "judge", "events")
+
+
+class MockPortal:
+    """What ``MockDocketSearcher`` fetches from. Tests and the demo publish
+    cases here; every published case matches any search except a
+    ``CASE_NUMBER`` search, which matches by number. Set ``captcha`` to make
+    the next run ask for a human."""
+
+    def __init__(self) -> None:
+        self._cases: dict[str, dict[str, object]] = {}
+        self.captcha = False
+
+    def publish(
+        self,
+        case_number: str,
+        *,
+        style: str = "",
+        case_type: str = "",
+        status: str = "",
+        filed_date: date | None = None,
+        location: str = "",
+        judge: str = "",
+        events: Sequence[tuple] = (),
+    ) -> None:
+        self._cases[case_number] = {
+            "style": style,
+            "case_type": case_type,
+            "status": status,
+            "filed_date": filed_date,
+            "location": location,
+            "judge": judge,
+            "events": tuple(events),
+        }
+
+    def update(self, case_number: str, **fields: object) -> None:
+        unknown = set(fields) - set(_PORTAL_FIELDS)
+        if unknown:
+            raise ValueError(f"unknown portal fields: {sorted(unknown)}")
+        if "events" in fields:
+            fields["events"] = tuple(fields["events"])  # type: ignore[arg-type]
+        self._cases[case_number].update(fields)
+
+    def search(self, params: SearchParams) -> list[str]:
+        numbers = sorted(self._cases)
+        if params.mode is SearchMode.CASE_NUMBER:
+            wanted = _squash(params.case_number)
+            numbers = [n for n in numbers if _squash(n) == wanted or _squash(n).startswith(wanted + "-")]
+        if params.status:
+            numbers = [n for n in numbers if str(self._cases[n]["status"]).lower() == params.status.lower()]
+        return numbers
+
+    def fetch(self, case_number: str) -> dict[str, object]:
+        return dict(self._cases[case_number])
+
+
+def _squash(number: str) -> str:
+    return re.sub(r"\s", "", number).upper()
+
+
+def _event(e: tuple) -> DocketEvent:
+    index, event_date, description, filing_party, officer, created = (tuple(e) + ("",) * 6)[:6]
+    return DocketEvent(
+        str(index),
+        event_date if isinstance(event_date, date) else None,
+        str(description),
+        str(filing_party),
+        str(officer),
+        str(created),
+    )
+
+
+def _validate_params(label: str, p: SearchParams) -> None:
+    if not label.strip():
+        raise InvalidSearchError("label")
+    complete = {
+        SearchMode.ATTORNEY: bool(p.bar_number.strip()),
+        SearchMode.CASE_NUMBER: bool(p.case_number.strip()),
+        SearchMode.PARTY: bool(p.last_name.strip()),
+        SearchMode.DATE_RANGE: p.start_date is not None and p.end_date is not None and p.start_date <= p.end_date,
+    }
+    if not complete[p.mode]:
+        raise InvalidSearchError(p.mode.value)
+
+
+class MockDocketSearcher(DocketSearcher):
+    def __init__(self, authenticator: UserAuthenticator, cases: CaseRegistry, portal: MockPortal) -> None:
+        self._auth = authenticator
+        self._cases = cases
+        self._portal = portal
+        self._search_ids = itertools.count(1)
+        self._run_ids = itertools.count(1)
+        self._record_ids = itertools.count(1)
+        self._change_ids = itertools.count(1)
+        self._searches: dict[int, SavedSearch] = {}
+        self._runs: dict[int, list[SearchRun]] = {}  # search_id -> newest first
+        self._records: dict[int, dict[str, CaseRecord]] = {}  # search_id -> case_number -> record
+        self._changes: dict[int, list[ChangeRecord]] = {}  # run_id -> changes
+
+    def _search(self, session: Session, case_id: int, search_id: int) -> SavedSearch:
+        self._cases.get_case(session, case_id)
+        s = self._searches.get(search_id)
+        if s is None or s.case_id != case_id:
+            raise SearchNotFoundError(search_id)
+        return s
+
+    def _finish(self, search: SavedSearch, run: SearchRun, changes: list[ChangeRecord]) -> None:
+        self._runs.setdefault(search.id, []).insert(0, run)
+        self._changes[run.id] = changes
+        self._searches[search.id] = dataclasses.replace(search, last_run_at=run.finished_at)
+
+    def save_search(
+        self,
+        session: Session,
+        case_id: int,
+        label: str,
+        params: SearchParams,
+        tracked_party: str = "",
+        tracked_party_role: PartyRole = PartyRole.NONE,
+    ) -> SavedSearch:
+        self._cases.get_case(session, case_id)
+        _validate_params(label, params)
+        s = SavedSearch(
+            next(self._search_ids), case_id, label, params, tracked_party, tracked_party_role, _now(), None
+        )
+        self._searches[s.id] = s
+        return s
+
+    def searches(self, session: Session, case_id: int) -> list[SavedSearch]:
+        self._cases.get_case(session, case_id)
+        return [s for s in self._searches.values() if s.case_id == case_id]
+
+    def delete_search(self, session: Session, case_id: int, search_id: int) -> None:
+        self._search(session, case_id, search_id)
+        del self._searches[search_id]
+        for run in self._runs.pop(search_id, []):
+            self._changes.pop(run.id, None)
+        self._records.pop(search_id, None)
+
+    def _fetch(
+        self,
+        search: SavedSearch,
+        phase: str,
+        on_progress: ProgressCallback | None,
+        stop: StopCheck | None,
+        on_captcha: CaptchaCallback | None,
+    ):
+        """Yield ``(case_number, portal data)`` for every case the search hits."""
+        if on_progress:
+            on_progress(Progress(DOCKET_PHASE_SEARCH, 0, 0, search.label))
+        if self._portal.captcha:
+            if on_captcha is None:
+                raise CaptchaUnsolvedError()
+            on_captcha()
+        numbers = self._portal.search(search.params)
+        for i, number in enumerate(numbers):
+            if stop and stop():
+                raise SearchAbortedError()
+            if on_progress:
+                on_progress(Progress(phase, i, len(numbers), number))
+            yield number, self._portal.fetch(number)
+
+    def run(
+        self,
+        session: Session,
+        case_id: int,
+        search_id: int,
+        on_progress: ProgressCallback | None = None,
+        stop: StopCheck | None = None,
+        on_captcha: CaptchaCallback | None = None,
+    ) -> SearchRun:
+        search = self._search(session, case_id, search_id)
+        started = _now()
+        run_id = next(self._run_ids)
+        if stop and stop():
+            self._finish(search, SearchRun(run_id, search_id, started, _now(), SearchRunStatus.ABORTED, 0, 0), [])
+            raise SearchAbortedError()
+        stored = self._records.setdefault(search_id, {})
+        baseline = not any(r.status is SearchRunStatus.COMPLETE for r in self._runs.get(search_id, []))
+        changes: list[ChangeRecord] = []
+        seen = 0
+        try:
+            for number, data in self._fetch(search, DOCKET_PHASE_CASE, on_progress, stop, on_captcha):
+                now = _now()
+                old = stored.get(number)
+                filed = data["filed_date"]
+                new = CaseRecord(
+                    id=old.id if old else next(self._record_ids),
+                    search_id=search_id,
+                    case_number=number,
+                    style=str(data["style"]),
+                    case_type=str(data["case_type"]),
+                    status=str(data["status"]),
+                    filed_date=filed if isinstance(filed, date) else None,
+                    location=str(data["location"]),
+                    judge=str(data["judge"]),
+                    events=tuple(_event(e) for e in data["events"]),  # type: ignore[union-attr]
+                    first_seen_at=old.first_seen_at if old else now,
+                    last_seen_at=now,
+                )
+                if not baseline:
+                    changes.extend(self._diff(run_id, old, new))
+                stored[number] = new
+                seen += 1
+        except SearchAbortedError:
+            self._finish(search, SearchRun(run_id, search_id, started, _now(), SearchRunStatus.ABORTED, seen, len(changes)), changes)
+            raise
+        except CaptchaUnsolvedError:
+            failed = SearchRun(run_id, search_id, started, _now(), SearchRunStatus.FAILED, seen, 0, "captcha unsolved")
+            self._finish(search, failed, [])
+            raise
+        run = SearchRun(run_id, search_id, started, _now(), SearchRunStatus.COMPLETE, seen, len(changes))
+        self._finish(search, run, changes)
+        return run
+
+    def _diff(self, run_id: int, old: CaseRecord | None, new: CaseRecord) -> list[ChangeRecord]:
+        def change(kind: ChangeType, before: str, after: str) -> ChangeRecord:
+            return ChangeRecord(next(self._change_ids), run_id, new.case_number, kind, before, after, _now())
+
+        if old is None:
+            return [change(ChangeType.NEW_CASE, "", new.style or new.case_number)]
+        out: list[ChangeRecord] = []
+        for kind, field in (
+            (ChangeType.STYLE, "style"),
+            (ChangeType.CASE_TYPE, "case_type"),
+            (ChangeType.STATUS, "status"),
+            (ChangeType.LOCATION, "location"),
+            (ChangeType.JUDGE, "judge"),
+        ):
+            if getattr(old, field) != getattr(new, field):
+                out.append(change(kind, getattr(old, field), getattr(new, field)))
+        if old.filed_date != new.filed_date:
+            before = old.filed_date.isoformat() if old.filed_date else ""
+            after = new.filed_date.isoformat() if new.filed_date else ""
+            out.append(change(ChangeType.FILED_DATE, before, after))
+        if old.events != new.events:
+            added = [e for e in new.events if e not in old.events]
+            summary = "; ".join(f"{e.index}: {e.description}" for e in added) or f"{len(new.events)} events"
+            out.append(change(ChangeType.EVENTS, f"{len(old.events)} events", summary))
+        return out
+
+    def cases(self, session: Session, case_id: int, search_id: int) -> list[CaseRecord]:
+        self._search(session, case_id, search_id)
+        return [r for _, r in sorted(self._records.get(search_id, {}).items())]
+
+    def runs(self, session: Session, case_id: int, search_id: int) -> list[SearchRun]:
+        self._search(session, case_id, search_id)
+        return list(self._runs.get(search_id, []))
+
+    def changes(self, session: Session, case_id: int, run_id: int) -> list[ChangeRecord]:
+        self._cases.get_case(session, case_id)
+        for search_id, runs in self._runs.items():
+            search = self._searches.get(search_id)
+            if search is not None and search.case_id == case_id and any(r.id == run_id for r in runs):
+                return list(self._changes.get(run_id, []))
+        raise RunNotFoundError(run_id)
+
+    def print_dockets(
+        self,
+        session: Session,
+        case_id: int,
+        search_id: int,
+        dest_folder: str,
+        on_progress: ProgressCallback | None = None,
+        stop: StopCheck | None = None,
+        on_captcha: CaptchaCallback | None = None,
+    ) -> DocketPrintResult:
+        search = self._search(session, case_id, search_id)
+        dest = Path(dest_folder)
+        if not dest.is_dir():
+            raise RootNotFoundError(dest_folder)
+        saved = failed = 0
+        for number, data in self._fetch(search, DOCKET_PHASE_DOWNLOAD, on_progress, stop, on_captcha):
+            events = [_event(e) for e in data["events"]]  # type: ignore[union-attr]
+            lines = [
+                f"Register of Actions: {number}",
+                f"Style: {data['style']}",
+                f"Status: {data['status']}",
+                f"Judge: {data['judge']}",
+                "",
+            ] + [f"{e.index}  {e.event_date or ''}  {e.description}  {e.filing_party}" for e in events]
+            pdf = _simple_pdf(lines)
+            folder = dest / re.sub(r"[^\w.-]", "_", number)
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                existing = sorted(folder.glob("docket_v*.pdf"))
+                if any(_read_bytes(p) == pdf for p in existing):
+                    continue
+                _write_bytes(folder / f"docket_v{len(existing) + 1:03d}.pdf", pdf)
+                saved += 1
+            except (OSError, StorageError):
+                failed += 1
+        return DocketPrintResult(search_id, str(dest.resolve()), saved, failed, _now())
+
+
+# --------------------------------------------------------------------------- #
+# Mail import (mailbox stand-in)
+# --------------------------------------------------------------------------- #
+
+_CASE_NO_IN_TEXT = re.compile(r"\b(\d{2})[\s-]*([A-Za-z]{1,4})[\s-]*(\d{1,6})(?:-(\d{3}))?\b")
+
+
+@dataclasses.dataclass(frozen=True)
+class _Message:
+    message_id: str
+    thread_id: str
+    subject: str
+    from_addr: str
+    to_addr: str
+    sent_at: datetime | None
+    body: str
+    attachments: tuple[tuple[str, bytes], ...]
+
+
+class MockMailbox:
+    """What ``MockMailImporter`` connects to. ``connect`` accepts
+    ``credentials_path`` verbatim or any path that exists on disk."""
+
+    def __init__(self, user_email: str = "demo@example.com", credentials_path: str = "mock-credentials.json") -> None:
+        self.user_email = user_email
+        self.credentials_path = credentials_path
+        self._messages: dict[str, _Message] = {}
+
+    def add(
+        self,
+        message_id: str,
+        *,
+        subject: str,
+        from_addr: str,
+        to_addr: str,
+        sent_at: datetime | None,
+        body: str = "",
+        attachments: dict[str, bytes] | None = None,
+        thread_id: str | None = None,
+    ) -> None:
+        self._messages[message_id] = _Message(
+            message_id,
+            thread_id or f"t-{message_id}",
+            subject,
+            from_addr,
+            to_addr,
+            sent_at,
+            body,
+            tuple((attachments or {}).items()),
+        )
+
+    def messages(self) -> list[_Message]:
+        return list(self._messages.values())
+
+    def get(self, message_id: str) -> _Message | None:
+        return self._messages.get(message_id)
+
+
+class MockMailImporter(MailImporter):
+    def __init__(self, authenticator: UserAuthenticator, cases: CaseRegistry, mailbox: MockMailbox) -> None:
+        self._auth = authenticator
+        self._cases = cases
+        self._mailbox = mailbox
+        self._account: MailAccount | None = None
+        self._imported: dict[int, list[ImportedMessage]] = {}
+
+    def _connected(self, session: Session) -> MailAccount:
+        self._auth.current_user(session)
+        if self._account is None:
+            raise NotConnectedError()
+        return self._account
+
+    def connect(self, session: Session, credentials_path: str) -> MailAccount:
+        self._auth.current_user(session)
+        if credentials_path != self._mailbox.credentials_path and not Path(credentials_path).is_file():
+            raise CredentialsNotFoundError(credentials_path)
+        self._account = MailAccount(self._mailbox.user_email, _now())
+        return self._account
+
+    def disconnect(self, session: Session) -> None:
+        self._auth.current_user(session)
+        self._account = None
+
+    def account(self, session: Session) -> MailAccount:
+        return self._connected(session)
+
+    def _direction(self, m: _Message) -> Direction:
+        return Direction.OUTBOUND if m.from_addr.lower() == self._mailbox.user_email.lower() else Direction.INBOUND
+
+    def _case_number_matches(self, query: str, text: str) -> bool:
+        try:
+            wanted = self._cases.canonical_case_number(query)
+        except InvalidCaseNumberError:
+            return query.lower() in text.lower()
+        base, _, county = wanted.partition("-")
+        for m in _CASE_NO_IN_TEXT.finditer(text):
+            try:
+                found = self._cases.canonical_case_number(m.group(0))
+            except InvalidCaseNumberError:
+                continue
+            found_base, _, found_county = found.partition("-")
+            if found_base == base and (not county or not found_county or county == found_county):
+                return True
+        return False
+
+    def _matches(self, q: MailQuery, m: _Message) -> bool:
+        haystack = f"{m.subject}\n{m.body}"
+        if q.case_number and not self._case_number_matches(q.case_number, haystack):
+            return False
+        if q.keywords and not any(k.lower() in haystack.lower() for k in q.keywords if k):
+            return False
+        if q.correspondent and q.correspondent.lower() not in f"{m.from_addr} {m.to_addr}".lower():
+            return False
+        if q.after and (m.sent_at is None or m.sent_at.date() < q.after):
+            return False
+        if q.before and (m.sent_at is None or m.sent_at.date() > q.before):
+            return False
+        return True
+
+    def search(self, session: Session, case_id: int, query: MailQuery) -> list[MailSummary]:
+        self._connected(session)
+        self._cases.get_case(session, case_id)
+        done = {m.message_id for m in self._imported.get(case_id, [])}
+        rows = [m for m in self._mailbox.messages() if self._matches(query, m)]
+        rows.sort(key=lambda m: (m.sent_at is None, -m.sent_at.timestamp() if m.sent_at else 0.0))
+        cap = query.max_results or 100
+        return [
+            MailSummary(
+                m.message_id,
+                m.thread_id,
+                m.subject,
+                m.from_addr,
+                m.to_addr,
+                m.sent_at,
+                self._direction(m),
+                len(m.attachments),
+                m.message_id in done,
+            )
+            for m in rows[:cap]
+        ]
+
+    def import_messages(
+        self,
+        session: Session,
+        case_id: int,
+        message_ids: Sequence[str],
+        dest_folder: str,
+        on_progress: ProgressCallback | None = None,
+        stop: StopCheck | None = None,
+    ) -> ImportReport:
+        self._connected(session)
+        self._cases.get_case(session, case_id)
+        dest = Path(dest_folder)
+        if not dest.is_dir():
+            raise RootNotFoundError(dest_folder)
+        started = _now()
+        ledger = self._imported.setdefault(case_id, [])
+        done = {m.message_id for m in ledger}
+        imported = skipped = 0
+        failed: list[str] = []
+        total = len(message_ids)
+        for i, message_id in enumerate(message_ids):
+            if stop and stop():
+                raise ImportAbortedError()
+            if on_progress:
+                on_progress(Progress(MAIL_PHASE_FETCH, i, total, message_id))
+            if message_id in done:
+                skipped += 1
+                continue
+            m = self._mailbox.get(message_id)
+            if m is None:
+                failed.append(message_id)
+                continue
+            if on_progress:
+                on_progress(Progress(MAIL_PHASE_WRITE, i, total, message_id))
+            folder = (dest / re.sub(r"[^\w.-]", "_", message_id)).resolve()
+            body_lines = [
+                f"Message-Id: {m.message_id}",
+                f"From: {m.from_addr}",
+                f"To: {m.to_addr}",
+                f"Date: {m.sent_at.isoformat() if m.sent_at else ''}",
+                f"Subject: {m.subject}",
+                "",
+            ] + m.body.splitlines()
+            try:
+                files = [folder / "message.pdf"]
+                _write_bytes(files[0], _simple_pdf(body_lines))
+                for name, data in m.attachments:
+                    path = folder / re.sub(r"[^\w.-]", "_", name)
+                    _write_bytes(path, data)
+                    files.append(path)
+            except StorageError:
+                failed.append(message_id)
+                continue
+            ledger.append(
+                ImportedMessage(
+                    m.message_id,
+                    m.thread_id,
+                    m.subject,
+                    m.from_addr,
+                    m.to_addr,
+                    m.sent_at,
+                    self._direction(m),
+                    _now(),
+                    tuple(str(f) for f in files),
+                )
+            )
+            done.add(message_id)
+            imported += 1
+        return ImportReport(case_id, str(dest.resolve()), started, _now(), imported, skipped, tuple(failed))
+
+    def imported(self, session: Session, case_id: int) -> list[ImportedMessage]:
+        self._auth.current_user(session)
+        self._cases.get_case(session, case_id)
+        return list(self._imported.get(case_id, []))
+
+
+# --------------------------------------------------------------------------- #
+# Disk access (the only place src/ui touches files; see the module docstring)
+# --------------------------------------------------------------------------- #
+
+_PDF_STRING_RE = re.compile(rb"\(((?:\\.|[^\\)])*)\)\s*Tj")
+
+
+def _read_bytes(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        raise StorageError(str(exc)) from exc
+
+
+def _write_bytes(path: Path, data: bytes) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    except OSError as exc:
+        raise StorageError(str(exc)) from exc
+
+
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _read_pages(record: FileRecord) -> tuple[str, ...]:
+    """Text of an inventoried file, one entry per page (form feed separated).
+    Only plain text and the simple PDFs this module writes are readable."""
+    path = Path(record.original_path)
+    if record.medium is Medium.TEXT_DOC:
+        text = _read_bytes(path).decode("utf-8", "replace")
+    elif record.medium in (Medium.PDF_TEXT, Medium.PDF_SCANNED):
+        text = _pdf_text(_read_bytes(path))
+    else:
+        return ()
+    return tuple(text.split("\f"))
+
+
+def _pdf_escape(s: str) -> str:
+    return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _pdf_text(data: bytes) -> str:
+    """Recover the text strings of an uncompressed PDF content stream."""
+    out = []
+    for raw in _PDF_STRING_RE.findall(data):
+        s = raw.decode("latin-1")
+        out.append(s.replace("\\(", "(").replace("\\)", ")").replace("\\\\", "\\"))
+    return "\n".join(out)
+
+
+def _simple_pdf(lines: Sequence[str]) -> bytes:
+    """A valid one-page PDF with one Helvetica line of text per entry."""
+    content_lines = ["BT", "/F1 10 Tf", "12 TL", "40 800 Td"]
+    for line in list(lines)[:60]:
+        content_lines.append(f"({_pdf_escape(line[:110])}) Tj T*")
+    content_lines.append("ET")
+    content = "\n".join(content_lines).encode("latin-1", "replace")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 842] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, obj in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + obj + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for off in offsets:
+        out += b"%010d 00000 n \n" % off
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    return bytes(out)
