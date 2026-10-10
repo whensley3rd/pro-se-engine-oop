@@ -25,7 +25,6 @@ def main(argv: list[str] | None = None) -> None:
     # 2. Inject them into the UI (The Shell)
     app = MainWindow(
         authenticator=services.authenticator,
-        processor=services.processor,
         cases=services.cases,
         intake=services.intake,
     )

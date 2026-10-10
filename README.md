@@ -7,8 +7,8 @@ other's code. They share only the abstract base classes in `contracts/`.
 
 The app is a Tk window with login and, per case, a file-intake tab (Phase 1
 of the cataloging spec). The remaining subsystems have contracts and
-contract tests but no implementation or UI yet. The numeric "demo" tab is
-template scaffolding slated for removal.
+contract tests; cases and intake have production implementations, the rest
+are not built yet.
 
 ## Layout
 
@@ -16,7 +16,6 @@ template scaffolding slated for removal.
 contracts/            The Contract. ABCs, frozen dataclasses, exceptions. One module per feature.
   errors.py           AppError, StorageError
   auth.py             UserAuthenticator, User, Session
-  data.py             DataProcessor (template demo; slated for removal)
   vocab.py            Controlled-vocabulary enums (Medium, SourceContext, MatchStatus, ...)
   progress.py         Progress tick + ProgressCallback / StopCheck for long-running methods
   cases.py            CaseRegistry: case workspaces, the eight template variables, thresholds
@@ -31,12 +30,13 @@ contracts/            The Contract. ABCs, frozen dataclasses, exceptions. One mo
   notify.py           Notifier: change notifications by email
 src/
   ui/                 The Shell. Layout, events, state. No business logic.
-    main_window.py    MainWindow(authenticator, processor, cases, intake).start()
+    main_window.py    MainWindow(authenticator, cases, intake).start()
     errors.py         The only exception -> human text table
-    mocks.py          Contract-complete in-memory implementations (auth, data, cases, intake)
+    mocks.py          Contract-complete in-memory implementations (auth, cases, intake)
   features/           The Workers. Concrete implementations of contracts/.
     auth.py           ProductionAuthenticator (SQLite, PBKDF2)
-    data.py           SQLDataProcessor (SQLite)
+    cases.py          ProductionCaseRegistry (SQLite)
+    intake.py         ProductionFileIntake (SQLite, PyMuPDF OCR gate)
   container/          The Wire-Up. The only package importing both ui and features.
     wiring.py         build_mock(), build_production(db_path)
 main.py               Entry point. python main.py [--mock] [--db app.db]

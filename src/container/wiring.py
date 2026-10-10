@@ -9,9 +9,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from contracts import CaseRegistry, DataProcessor, FileIntake, UserAuthenticator
-from src.features import ProductionAuthenticator, ProductionCaseRegistry, ProductionFileIntake, SQLDataProcessor
-from src.ui.mocks import MockAuthenticator, MockCaseRegistry, MockDataProcessor, MockFileIntake
+from contracts import CaseRegistry, FileIntake, UserAuthenticator
+from src.features import ProductionAuthenticator, ProductionCaseRegistry, ProductionFileIntake
+from src.ui.mocks import MockAuthenticator, MockCaseRegistry, MockFileIntake
 
 
 @dataclass(frozen=True)
@@ -19,7 +19,6 @@ class Services:
     """Everything the UI needs, already constructed."""
 
     authenticator: UserAuthenticator
-    processor: DataProcessor
     cases: CaseRegistry
     intake: FileIntake
 
@@ -30,7 +29,6 @@ def build_mock() -> Services:
     cases = MockCaseRegistry(auth)
     return Services(
         authenticator=auth,
-        processor=MockDataProcessor(auth),
         cases=cases,
         intake=MockFileIntake(auth, cases),
     )
@@ -42,7 +40,6 @@ def build_production(db_path: str | Path) -> Services:
     cases = ProductionCaseRegistry(db_path, auth)
     return Services(
         authenticator=auth,
-        processor=SQLDataProcessor(db_path, auth),
         cases=cases,
         intake=ProductionFileIntake(db_path, auth, cases),
     )

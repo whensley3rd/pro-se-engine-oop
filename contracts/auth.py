@@ -27,7 +27,7 @@ class User:
 class Session:
     """Proof of a successful login.
 
-    Opaque to the UI: pass it back to the authenticator/processor, never
+    Opaque to the UI: pass it back to the authenticator or a feature, never
     inspect ``token``. ``expires_at`` is timezone-aware UTC.
     """
 

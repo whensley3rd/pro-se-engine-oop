@@ -14,7 +14,7 @@ delivered a class.
 Builder signatures, one per table (``tmp`` is a fresh ``tmp_path``). Every
 authenticator comes back with no seeded users; tests register their own.
 
-    IMPLEMENTATIONS[id](tmp, session_ttl)  -> (UserAuthenticator, DataProcessor)
+    IMPLEMENTATIONS[id](tmp, session_ttl)  -> UserAuthenticator
     CASE_IMPLEMENTATIONS[id](tmp)          -> (UserAuthenticator, CaseRegistry)
     INTAKE_IMPLEMENTATIONS[id](tmp)        -> (UserAuthenticator, CaseRegistry, FileIntake)
     NORMALIZE_IMPLEMENTATIONS[id](tmp)     -> (UserAuthenticator, CaseRegistry, Normalizer)
@@ -59,7 +59,6 @@ import pytest
 from contracts import (
     CaseRegistry,
     Classifier,
-    DataProcessor,
     DocType,
     DocTypeRegistry,
     FileIntake,
@@ -68,10 +67,10 @@ from contracts import (
     UserAuthenticator,
     Vocabulary,
 )
-from src.features import ProductionAuthenticator, ProductionCaseRegistry, ProductionFileIntake, SQLDataProcessor
-from src.ui.mocks import MockAuthenticator, MockCaseRegistry, MockDataProcessor, MockFileIntake
+from src.features import ProductionAuthenticator, ProductionCaseRegistry, ProductionFileIntake
+from src.ui.mocks import MockAuthenticator, MockCaseRegistry, MockFileIntake
 
-ServicesFactory = Callable[..., tuple[UserAuthenticator, DataProcessor]]
+AuthFactory = Callable[..., UserAuthenticator]
 
 
 @dataclass(frozen=True)
@@ -90,37 +89,34 @@ class CatalogHarness:
 
 
 # --------------------------------------------------------------------------- #
-# auth + data (template demo)
+# auth
 # --------------------------------------------------------------------------- #
 
 
-def _mock(_tmp: Path, ttl: timedelta) -> tuple[UserAuthenticator, DataProcessor]:
-    auth = MockAuthenticator(session_ttl=ttl, seed_demo=False)
-    return auth, MockDataProcessor(auth)
+def _mock(_tmp: Path, ttl: timedelta) -> UserAuthenticator:
+    return MockAuthenticator(session_ttl=ttl, seed_demo=False)
 
 
-def _sql(tmp: Path, ttl: timedelta) -> tuple[UserAuthenticator, DataProcessor]:
-    db = tmp / "test.db"
-    auth = ProductionAuthenticator(db, session_ttl=ttl, pbkdf2_iterations=1_000)  # fast for tests
-    return auth, SQLDataProcessor(db, auth)
+def _sql(tmp: Path, ttl: timedelta) -> UserAuthenticator:
+    return ProductionAuthenticator(tmp / "test.db", session_ttl=ttl, pbkdf2_iterations=1_000)  # fast for tests
 
 
 IMPLEMENTATIONS = {"mock": _mock, "sql": _sql}
 
 
 @pytest.fixture(params=list(IMPLEMENTATIONS), ids=list(IMPLEMENTATIONS))
-def make_services(request: pytest.FixtureRequest, tmp_path: Path) -> ServicesFactory:
-    """Factory: ``make_services(session_ttl=...)`` -> (authenticator, processor)."""
+def make_services(request: pytest.FixtureRequest, tmp_path: Path) -> AuthFactory:
+    """Factory: ``make_services(session_ttl=...)`` -> authenticator."""
     builder = IMPLEMENTATIONS[request.param]
 
-    def factory(session_ttl: timedelta = timedelta(hours=1)) -> tuple[UserAuthenticator, DataProcessor]:
+    def factory(session_ttl: timedelta = timedelta(hours=1)) -> UserAuthenticator:
         return builder(tmp_path, session_ttl)
 
     return factory
 
 
 @pytest.fixture
-def services(make_services: ServicesFactory) -> tuple[UserAuthenticator, DataProcessor]:
+def services(make_services: AuthFactory) -> UserAuthenticator:
     return make_services()
 
 

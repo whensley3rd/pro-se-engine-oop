@@ -17,7 +17,6 @@ Rules encoded by this package:
 
 Feature map (the pro se litigation engine rebuilt contract-first):
   auth        UserAuthenticator          login / sessions
-  data        DataProcessor              template demo; slated for removal
   cases       CaseRegistry               case workspaces, template variables, thresholds
   normalize   Normalizer                 Phase 0: flatten / unzip / convert / OCR + manifest
   intake      FileIntake                 Phase 1 file inventory + Phase 2 routing
@@ -69,12 +68,6 @@ from contracts.classifier import (
     StepResult,
     TextHint,
     UnknownRunError,
-)
-from contracts.data import (
-    DataProcessor,
-    EmptyInputError,
-    ProcessingError,
-    ProcessingResult,
 )
 from contracts.docket import (
     DOCKET_PHASE_CASE,
@@ -221,11 +214,6 @@ __all__ = [
     "WeakPasswordError",
     "SessionExpiredError",
     "UserAuthenticator",
-    # data
-    "ProcessingResult",
-    "ProcessingError",
-    "EmptyInputError",
-    "DataProcessor",
     # progress
     "Progress",
     "ProgressCallback",
