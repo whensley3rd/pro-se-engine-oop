@@ -25,7 +25,7 @@ authenticator comes back with no seeded users; tests register their own.
     FORMS_IMPLEMENTATIONS[id](tmp)         -> (UserAuthenticator, CaseRegistry, FormsDownloader, site)
     SCHEDULE_IMPLEMENTATIONS[id](tmp)      -> (UserAuthenticator, CaseRegistry, DocketSearcher,
                                                DocketScheduler, portal, clock)
-    SETUP_IMPLEMENTATIONS[id](tmp)         -> (SetupChecker, env)
+    DIAGNOSTICS_IMPLEMENTATIONS[id](tmp)   -> (SetupChecker, env)
 
 The features that talk to the outside world (portal, mailbox, SMTP) are
 contract-tested through a *controller* the builder also returns. A builder
@@ -178,7 +178,7 @@ MAIL_IMPLEMENTATIONS: dict[str, Builder] = {}
 NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {}
 FORMS_IMPLEMENTATIONS: dict[str, Builder] = {}
 SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {}
-SETUP_IMPLEMENTATIONS: dict[str, Builder] = {}
+DIAGNOSTICS_IMPLEMENTATIONS: dict[str, Builder] = {}
 
 
 def _feature_fixture(name: str, table: dict[str, Builder]):
@@ -198,4 +198,4 @@ mail_services = _feature_fixture("mail_services", MAIL_IMPLEMENTATIONS)
 notify_services = _feature_fixture("notify_services", NOTIFY_IMPLEMENTATIONS)
 forms_services = _feature_fixture("forms_services", FORMS_IMPLEMENTATIONS)
 schedule_services = _feature_fixture("schedule_services", SCHEDULE_IMPLEMENTATIONS)
-setup_services = _feature_fixture("setup_services", SETUP_IMPLEMENTATIONS)
+diagnostics_services = _feature_fixture("diagnostics_services", DIAGNOSTICS_IMPLEMENTATIONS)

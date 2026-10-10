@@ -140,8 +140,10 @@ class FormsDownloader(ABC):
     ) -> FormsDownloadReport:
         """Walk ``listing`` and save every PDF it links to under ``dest_folder``.
 
-        ``county`` narrows ``LOCAL_RULES`` to one county and must be empty or
-        one of ``NC_COUNTIES``; it is ignored for ``AOC_FORMS``. Files are
+        ``county`` must be empty or one of ``NC_COUNTIES`` whatever the
+        listing (the check is exact, including case). It narrows
+        ``LOCAL_RULES`` to one county; ``AOC_FORMS`` accepts a valid county
+        and ignores it, reporting ``county == ""``. Files are
         named from the document title with a ``.pdf`` suffix; a name already
         present in ``dest_folder`` is skipped, never overwritten. Progress
         phases: ``FORMS_PHASE_LISTING``, ``FORMS_PHASE_DOCUMENT``.

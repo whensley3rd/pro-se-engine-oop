@@ -26,8 +26,8 @@ from contracts import (
 
 
 @pytest.fixture
-def checker(setup_services):
-    checker, env = setup_services
+def checker(diagnostics_services):
+    checker, env = diagnostics_services
     return checker, env
 
 

@@ -128,7 +128,15 @@ def test_unknown_county_rejected_before_anything_is_fetched(published):
         downloader.download(session, case.id, FormsListing.LOCAL_RULES, str(dest), county="Narnia")
     with pytest.raises(UnknownCountyError):
         downloader.download(session, case.id, FormsListing.LOCAL_RULES, str(dest), county="mecklenburg")
+    with pytest.raises(UnknownCountyError):
+        downloader.download(session, case.id, FormsListing.AOC_FORMS, str(dest), county="Narnia")
     assert _pdfs(dest) == {}
+
+
+def test_aoc_forms_accept_and_ignore_a_valid_county(published):
+    downloader, _, session, case, dest = published
+    report = downloader.download(session, case.id, FormsListing.AOC_FORMS, str(dest), county="Wake")
+    assert (report.county, report.listed, report.downloaded) == ("", 2, 2)
 
 
 def test_empty_listing_downloads_nothing(logged_in):
