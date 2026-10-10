@@ -59,6 +59,7 @@ import pytest
 from contracts import (
     CaseRegistry,
     Classifier,
+    DocketSearcher,
     DocType,
     DocTypeRegistry,
     FileIntake,
@@ -67,8 +68,9 @@ from contracts import (
     UserAuthenticator,
     Vocabulary,
 )
-from src.features import ProductionAuthenticator, ProductionCaseRegistry, ProductionFileIntake
+from src.features import ProductionAuthenticator, ProductionCaseRegistry, ProductionDocketSearcher, ProductionFileIntake
 from src.ui.mocks import MockAuthenticator, MockCaseRegistry, MockFileIntake
+from tests.docket_fake import FakePortal
 
 AuthFactory = Callable[..., UserAuthenticator]
 
@@ -147,13 +149,19 @@ def _production_intake(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, File
     return auth, cases, ProductionFileIntake(db, auth, cases)
 
 
+def _production_docket(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, DocketSearcher, FakePortal]:
+    auth, cases = _production_cases(tmp)
+    portal = FakePortal()
+    return auth, cases, ProductionDocketSearcher(tmp / "cases.db", auth, cases, portal=portal), portal
+
+
 Builder = Callable[[Path], Any]
 
 CASE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_cases, "production": _production_cases}
 INTAKE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_intake, "production": _production_intake}
 NORMALIZE_IMPLEMENTATIONS: dict[str, Builder] = {}
 CATALOG_IMPLEMENTATIONS: dict[str, Builder] = {}
-DOCKET_IMPLEMENTATIONS: dict[str, Builder] = {}
+DOCKET_IMPLEMENTATIONS: dict[str, Builder] = {"production": _production_docket}
 MAIL_IMPLEMENTATIONS: dict[str, Builder] = {}
 NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {}
 
