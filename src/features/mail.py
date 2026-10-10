@@ -828,6 +828,16 @@ class _GmailTransport(_MailTransport):
         from google.auth.exceptions import GoogleAuthError, RefreshError, TransportError
         from googleapiclient.errors import Error as ApiClientError, HttpError
 
+        # The discovery client sends requests through httplib2, whose network
+        # failures are neither OSError nor googleapiclient errors.
+        transport_errors: tuple[type[BaseException], ...] = (ApiClientError, OSError)
+        try:
+            from httplib2 import HttpLib2Error
+        except ImportError:
+            pass
+        else:
+            transport_errors += (HttpLib2Error,)
+
         try:
             return request()
         except HttpError as exc:
@@ -841,5 +851,5 @@ class _GmailTransport(_MailTransport):
             raise MailTransportError(str(exc)) from exc
         except GoogleAuthError as exc:
             raise MailAuthError(type(exc).__name__) from exc
-        except (ApiClientError, OSError) as exc:
+        except transport_errors as exc:
             raise MailTransportError(str(exc)) from exc
