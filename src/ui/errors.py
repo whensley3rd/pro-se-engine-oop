@@ -10,7 +10,6 @@ from contracts import (
     AppError,
     CaseAlreadyExistsError,
     CaseNotFoundError,
-    EmptyInputError,
     IntakeAbortedError,
     InvalidCaseNumberError,
     InvalidCredentialsError,
@@ -42,13 +41,9 @@ _MESSAGES: list[tuple[type[BaseException], str]] = [
     (IntakeAbortedError, "Intake was stopped. Files already recorded are kept; run again to finish."),
     # cataloging
     (VocabularyError, "That value is not in the controlled vocabulary."),
-    # demo
-    (EmptyInputError, "Enter at least one number to process."),
     # generic
     (StorageError, "Could not reach storage. Try again in a moment."),
     (AppError, "Something went wrong."),
-    # Raised by the UI's own input parsing, not by a feature module.
-    (ValueError, "Enter numbers separated by commas, e.g. 1, 2.5, 3"),
 ]
 
 

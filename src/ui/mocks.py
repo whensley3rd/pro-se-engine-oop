@@ -22,7 +22,6 @@ import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Sequence
 
 from contracts import (
     INTAKE_PHASE_HASH,
@@ -34,8 +33,6 @@ from contracts import (
     CaseNotFoundError,
     CaseRegistry,
     CaseSettings,
-    DataProcessor,
-    EmptyInputError,
     FileIntake,
     FileRecord,
     IntakeAbortedError,
@@ -46,7 +43,6 @@ from contracts import (
     Medium,
     OcrQualityStatus,
     Phase2Status,
-    ProcessingResult,
     Progress,
     ProgressCallback,
     RootNotFoundError,
@@ -106,40 +102,6 @@ class MockAuthenticator(UserAuthenticator):
             self._sessions.pop(session.token, None)
             raise SessionExpiredError()
         return live.user
-
-
-class MockDataProcessor(DataProcessor):
-    """Keeps results in memory, keyed by user id.
-
-    Takes the authenticator so it can reject logged-out or expired sessions
-    exactly like the production class does.
-    """
-
-    def __init__(self, authenticator: UserAuthenticator) -> None:
-        self._auth = authenticator
-        self._ids = itertools.count(1)
-        self._records: dict[int, list[ProcessingResult]] = {}
-
-    def process(self, values: Sequence[float], session: Session) -> ProcessingResult:
-        user = self._auth.current_user(session)  # raises SessionExpiredError
-        if not values:
-            raise EmptyInputError()
-        total = float(sum(values))
-        result = ProcessingResult(
-            record_id=next(self._ids),
-            count=len(values),
-            total=total,
-            mean=total / len(values),
-            minimum=float(min(values)),
-            maximum=float(max(values)),
-            created_at=_now(),
-        )
-        self._records.setdefault(user.id, []).append(result)
-        return result
-
-    def history(self, session: Session, limit: int = 10) -> list[ProcessingResult]:
-        user = self._auth.current_user(session)
-        return list(reversed(self._records.get(user.id, [])))[:limit]
 
 
 # --------------------------------------------------------------------------- #

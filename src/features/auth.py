@@ -59,7 +59,7 @@ class ProductionAuthenticator(UserAuthenticator):
 
     Args:
         db_path: File to open or create. ``":memory:"`` works for tests but
-            cannot then be shared with ``SQLDataProcessor``.
+            cannot then be shared with the other SQLite features.
         session_ttl: How long a login stays valid.
         min_password_length: Domain rule behind ``WeakPasswordError``.
         pbkdf2_iterations: Work factor for password hashing. Lower it in

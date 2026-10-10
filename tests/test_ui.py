@@ -1,4 +1,4 @@
-"""UI tests: input parsing, error translation, and window smoke tests.
+"""UI tests: error translation and window smoke tests.
 
 The window tests drive handlers directly instead of running ``mainloop``.
 They are skipped where no display is available (headless CI).
@@ -14,41 +14,20 @@ import pytest
 from contracts import (
     AppError,
     CaseAlreadyExistsError,
-    EmptyInputError,
     InvalidCaseNumberError,
     InvalidCredentialsError,
     RootNotFoundError,
     SessionExpiredError,
 )
 from src.ui.errors import describe_error
-from src.ui.main_window import MainWindow, parse_numbers
+from src.ui.main_window import MainWindow
 from src.ui.mocks import (
     DEMO_PASSWORD,
     DEMO_USERNAME,
     MockAuthenticator,
     MockCaseRegistry,
-    MockDataProcessor,
     MockFileIntake,
 )
-
-
-@pytest.mark.parametrize(
-    "text,expected",
-    [
-        ("1, 2.5, 3", [1.0, 2.5, 3.0]),
-        ("1 2 3", [1.0, 2.0, 3.0]),
-        ("  4,,5 ", [4.0, 5.0]),
-        ("", []),
-        ("-1e3", [-1000.0]),
-    ],
-)
-def test_parse_numbers(text, expected):
-    assert parse_numbers(text) == expected
-
-
-def test_parse_numbers_rejects_junk():
-    with pytest.raises(ValueError):
-        parse_numbers("1, two, 3")
 
 
 @pytest.mark.parametrize(
@@ -56,12 +35,11 @@ def test_parse_numbers_rejects_junk():
     [
         (InvalidCredentialsError(), "incorrect"),
         (SessionExpiredError(), "expired"),
-        (EmptyInputError(), "at least one"),
         (InvalidCaseNumberError(), "case number"),
         (CaseAlreadyExistsError(), "already exists"),
         (RootNotFoundError(), "folder"),
         (AppError(), "Something went wrong"),
-        (ValueError("x"), "separated by commas"),
+        (ValueError("x"), "Unexpected"),
         (RuntimeError("x"), "Unexpected"),
     ],
 )
@@ -76,7 +54,6 @@ def window():
     try:
         win = MainWindow(
             authenticator=auth,
-            processor=MockDataProcessor(auth),
             cases=cases,
             intake=MockFileIntake(auth, cases),
         )
@@ -94,18 +71,9 @@ def _login(window: MainWindow) -> None:
     assert window._session is not None
 
 
-def test_login_process_logout_flow(window):
+def test_login_logout_flow(window):
     _login(window)
     assert "Welcome" in window._status.get()
-
-    window._numbers.insert(0, "1, 2, 3")
-    window._on_process()
-    assert "Processed 3" in window._status.get()
-    assert window._history.size() == 1
-
-    window._numbers.insert(0, "not a number")
-    window._on_process()
-    assert "separated by commas" in window._status.get()
 
     window._on_logout()
     assert window._session is None

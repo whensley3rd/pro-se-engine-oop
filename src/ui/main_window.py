@@ -17,28 +17,15 @@ from tkinter import filedialog, ttk
 from contracts import (
     AppError,
     CaseRegistry,
-    DataProcessor,
     FileIntake,
     FileRecord,
     IntakeBatch,
-    ProcessingResult,
     Session,
     SessionExpiredError,
     SourceContext,
     UserAuthenticator,
 )
 from src.ui.errors import describe_error
-
-
-def parse_numbers(text: str) -> list[float]:
-    """Turn ``"1, 2.5 3"`` into ``[1.0, 2.5, 3.0]``. Raises ValueError on junk.
-
-    Syntax validation belongs to the UI; *domain* validation (e.g. "no
-    values") belongs to the processor, which raises ``EmptyInputError``.
-    """
-    tokens = [t for t in text.replace(",", " ").split() if t]
-    return [float(t) for t in tokens]
-
 
 _FILE_COLUMNS = ("file_id", "filename", "medium", "queue", "size", "sha256")
 
@@ -48,7 +35,6 @@ class MainWindow:
 
     Args:
         authenticator: Any ``UserAuthenticator`` implementation.
-        processor: Any ``DataProcessor`` implementation (template demo tab).
         cases: Any ``CaseRegistry`` implementation.
         intake: Any ``FileIntake`` implementation.
         title: Window title.
@@ -57,13 +43,11 @@ class MainWindow:
     def __init__(
         self,
         authenticator: UserAuthenticator,
-        processor: DataProcessor,
         cases: CaseRegistry,
         intake: FileIntake,
         title: str = "Pro Se Engine",
     ) -> None:
         self._auth = authenticator
-        self._proc = processor
         self._cases = cases
         self._intake = intake
         self._session: Session | None = None
@@ -130,7 +114,6 @@ class MainWindow:
         self._tabs = ttk.Notebook(f)
         self._tabs.grid(row=1, column=0, sticky="nsew", pady=(12, 0))
         self._tabs.add(self._build_intake_tab(self._tabs), text="Intake")
-        self._tabs.add(self._build_numbers_tab(self._tabs), text="Numbers (demo)")
 
     def _build_intake_tab(self, parent: ttk.Notebook) -> ttk.Frame:
         f = ttk.Frame(parent, padding=12)
@@ -195,37 +178,6 @@ class MainWindow:
         )
         return f
 
-    def _build_numbers_tab(self, parent: ttk.Notebook) -> ttk.Frame:
-        f = ttk.Frame(parent, padding=12)
-        f.columnconfigure(0, weight=1)
-        f.rowconfigure(3, weight=1)
-
-        ttk.Label(f, text="Numbers (comma or space separated)").grid(row=0, column=0, sticky="w", pady=(0, 2))
-        entry_row = ttk.Frame(f)
-        entry_row.grid(row=1, column=0, sticky="ew")
-        entry_row.columnconfigure(0, weight=1)
-        self._numbers = ttk.Entry(entry_row)
-        self._numbers.grid(row=0, column=0, sticky="ew")
-        ttk.Button(entry_row, text="Process", command=self._on_process).grid(row=0, column=1, padx=(8, 0))
-        self._numbers.bind("<Return>", lambda _e: self._on_process())
-
-        self._result = ttk.Label(f, text="", justify="left")
-        self._result.grid(row=2, column=0, sticky="w", pady=8)
-
-        hist_box = ttk.LabelFrame(f, text="History (newest first)", padding=8)
-        hist_box.grid(row=3, column=0, sticky="nsew")
-        hist_box.columnconfigure(0, weight=1)
-        hist_box.rowconfigure(0, weight=1)
-        self._history = tk.Listbox(hist_box, height=8, activestyle="none")
-        self._history.grid(row=0, column=0, sticky="nsew")
-        scroll = ttk.Scrollbar(hist_box, orient="vertical", command=self._history.yview)
-        scroll.grid(row=0, column=1, sticky="ns")
-        self._history.configure(yscrollcommand=scroll.set)
-        ttk.Button(hist_box, text="Refresh", command=self._refresh_history).grid(
-            row=1, column=0, columnspan=2, sticky="e", pady=(8, 0)
-        )
-        return f
-
     def _build_status_bar(self) -> None:
         bar = ttk.Label(self._root, textvariable=self._status, anchor="w", relief="sunken", padding=(8, 4))
         bar.pack(side="bottom", fill="x")
@@ -245,11 +197,8 @@ class MainWindow:
         self._login_frame.pack_forget()
         self._main_frame.pack(fill="both", expand=True)
         self._whoami.configure(text=f"Logged in as {self._session.user.username}")
-        self._result.configure(text="")
-        self._numbers.delete(0, "end")
         self._batch_summary.configure(text="")
         self._refresh_cases()
-        self._refresh_history()
 
     def _set_status(self, text: str) -> None:
         self._status.set(text)
@@ -389,39 +338,6 @@ class MainWindow:
         for r in rows:
             self._files.insert("", "end", values=self._format_file_row(r))
 
-    # --- numbers (template demo) ---------------------------------------- #
-
-    def _on_process(self) -> None:
-        if self._session is None:
-            self._show_login()
-            return
-        try:
-            values = parse_numbers(self._numbers.get())
-        except ValueError as exc:
-            self._fail(exc)
-            return
-        try:
-            result = self._proc.process(values, self._session)
-        except AppError as exc:
-            self._fail(exc)
-            return
-        self._result.configure(text=self._format_result(result))
-        self._set_status(f"Processed {result.count} value(s).")
-        self._numbers.delete(0, "end")
-        self._refresh_history()
-
-    def _refresh_history(self) -> None:
-        if self._session is None:
-            return
-        try:
-            rows = self._proc.history(self._session, limit=20)
-        except AppError as exc:
-            self._fail(exc)
-            return
-        self._history.delete(0, "end")
-        for r in rows:
-            self._history.insert("end", self._format_history_row(r))
-
     # ------------------------------------------------------------------ #
     # Rendering helpers (display formatting lives in the UI, nowhere else)
     # ------------------------------------------------------------------ #
@@ -438,15 +354,3 @@ class MainWindow:
     @staticmethod
     def _format_file_row(r: FileRecord) -> tuple[str, str, str, str, str, str]:
         return (r.file_id, r.original_filename, r.medium.value, r.phase2_status.value, f"{r.byte_size:,}", r.sha256)
-
-    @staticmethod
-    def _format_result(r: ProcessingResult) -> str:
-        return (
-            f"Record #{r.record_id}: count={r.count}  total={r.total:g}  "
-            f"mean={r.mean:.4g}  min={r.minimum:g}  max={r.maximum:g}"
-        )
-
-    @staticmethod
-    def _format_history_row(r: ProcessingResult) -> str:
-        when = r.created_at.astimezone().strftime("%Y-%m-%d %H:%M:%S")
-        return f"{when}  #{r.record_id}  n={r.count}  mean={r.mean:.4g}  [{r.minimum:g} .. {r.maximum:g}]"
