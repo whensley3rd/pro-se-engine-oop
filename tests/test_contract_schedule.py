@@ -27,6 +27,7 @@ from contracts import (
     ScheduleState,
     SearchMode,
     SearchParams,
+    SearchRunStatus,
     Session,
     SessionExpiredError,
 )
@@ -240,6 +241,19 @@ def test_run_now_with_no_searches_records_an_empty_batch(logged_in):
     run = scheduler.run_now(session, case.id)
     assert (run.status, run.searches_run, run.searches_failed, run.changes_found, run.run_ids) == (ScheduledRunStatus.COMPLETE, 0, 0, 0, ())
     assert scheduler.history(session, case.id) == [run]
+
+
+def test_failed_search_does_not_stop_the_batch(with_searches):
+    searcher, scheduler, portal, _, session, case, (attorney, by_number) = with_searches
+    portal.failing.add("21CVD000001-590")  # only the attorney search lists this case
+    run = scheduler.run_now(session, case.id)
+    assert run.status is ScheduledRunStatus.PARTIAL
+    assert (run.searches_run, run.searches_failed, run.changes_found) == (2, 1, 0)
+    (ok_run,) = searcher.runs(session, case.id, by_number.id)
+    assert run.run_ids == (ok_run.id,) and ok_run.status is SearchRunStatus.COMPLETE
+    failed = searcher.runs(session, case.id, attorney.id)
+    assert all(r.status is SearchRunStatus.FAILED for r in failed)
+    assert scheduler.state(session, case.id).last_run == run
 
 
 def test_stop_aborts_and_records_the_batch(with_searches):

@@ -35,6 +35,8 @@ controller drives. The controllers' duck-typed surface, as the tests use it:
     portal.publish(case_number, *, style="", case_type="", status="",
                    filed_date=None, location="", judge="", events=())
     portal.update(case_number, **fields)          # change what the portal shows
+    portal.failing: set[str]                      # case numbers whose fetch raises PortalError, so any
+                                                  # search whose results include one is recorded FAILED
 
     mailbox.credentials_path: str                 # a path connect() accepts
     mailbox.user_email: str                       # the connected account

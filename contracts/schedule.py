@@ -67,9 +67,12 @@ class ScheduleSettings:
 class ScheduledRun:
     """One batch over a case's saved searches.
 
-    ``run_ids`` are the ``SearchRun`` ids produced, in the order the searches
-    ran; a search that raised has no entry. ``changes_found`` is the sum over
-    those runs. ``finished_at`` is set even for an ``ABORTED`` batch.
+    ``searches_run`` counts every search attempted, failures included.
+    ``run_ids`` are the ids of the ``SearchRun`` rows that completed, in the
+    order the searches ran; a search that raised has no entry (its
+    ``FAILED`` row, when the searcher recorded one, is visible through
+    ``DocketSearcher.runs``). ``changes_found`` is the sum over ``run_ids``.
+    ``finished_at`` is set even for an ``ABORTED`` batch.
     """
 
     id: int
