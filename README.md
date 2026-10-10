@@ -5,10 +5,13 @@ Contract-first rebuild of the pro se litigation engine
 feature, one session wires them together. The sessions never see each
 other's code. They share only the abstract base classes in `contracts/`.
 
-The app is a Tk window with login and, per case, a file-intake tab (Phase 1
-of the cataloging spec). The remaining subsystems have contracts and
-contract tests; cases and intake have production implementations, the rest
-are not built yet.
+The app is a Tk window with login, a shared case picker and one tab per
+subsystem: intake (Phase 1), normalize (Phase 0), classify (Phase 3, with
+the pause dialog), review (promotion, inventory, decision log), docket
+searches and mail import. Every tab runs against contract-complete mocks
+(`python main.py --mock`); cases and intake also have production
+implementations, and a tab whose production class has not merged yet is
+simply absent in `python main.py`.
 
 ## Layout
 
@@ -30,9 +33,11 @@ contracts/            The Contract. ABCs, frozen dataclasses, exceptions. One mo
   notify.py           Notifier: change notifications by email
 src/
   ui/                 The Shell. Layout, events, state. No business logic.
-    main_window.py    MainWindow(authenticator, cases, intake).start()
+    main_window.py    MainWindow(authenticator, cases, intake, normalizer=, classifier=, review=, docket=, mail=).start()
+    screens/          One module per tab (intake, normalize, classify, review, docket, mail) + shared base
+    pause_dialog.py   The classifier pause: payload in SCANNER section 3 order; Skip / Reload / Abort only
     errors.py         The only exception -> human text table
-    mocks.py          Contract-complete in-memory implementations (auth, cases, intake)
+    mocks.py          Contract-complete in-memory implementations of every contract except Notifier
   features/           The Workers. Concrete implementations of contracts/.
     auth.py           ProductionAuthenticator (SQLite, PBKDF2)
     cases.py          ProductionCaseRegistry (SQLite)
