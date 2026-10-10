@@ -1,26 +1,39 @@
-# ai-template-oop
+# pro-se-engine-oop
 
-Contract-first boilerplate for building an app with several AI sessions in
-parallel: one session owns the UI, one session per feature, one session wires
-them together. The sessions never see each other's code. They share only the
-abstract base classes in `contracts/`.
+Contract-first rebuild of the pro se litigation engine
+(`../pro-se-litigation-engine`): one session owns the UI, one session per
+feature, one session wires them together. The sessions never see each
+other's code. They share only the abstract base classes in `contracts/`.
 
-The demo app is a Tk window with login/register and a numeric batch
-processor, backed by SQLite in production and by in-memory mocks during UI
-development.
+The app is a Tk window with login and, per case, a file-intake tab (Phase 1
+of the cataloging spec). The remaining subsystems have contracts and
+contract tests but no implementation or UI yet. The numeric "demo" tab is
+template scaffolding slated for removal.
 
 ## Layout
 
 ```
 contracts/            The Contract. ABCs, frozen dataclasses, exceptions. One module per feature.
-  auth.py             UserAuthenticator, User, Session, auth exceptions
-  data.py             DataProcessor, ProcessingResult, processing exceptions
   errors.py           AppError, StorageError
+  auth.py             UserAuthenticator, User, Session
+  data.py             DataProcessor (template demo; slated for removal)
+  vocab.py            Controlled-vocabulary enums (Medium, SourceContext, MatchStatus, ...)
+  progress.py         Progress tick + ProgressCallback / StopCheck for long-running methods
+  cases.py            CaseRegistry: case workspaces, the eight template variables, thresholds
+  normalize.py        Normalizer: Phase 0 flatten / unzip / convert / OCR + manifest
+  intake.py           FileIntake: Phase 1 File_Inventory + Phase 2 routing
+  registry.py         DocTypeRegistry, Vocabulary: layers 1-2, human-authored
+  rules.py            RuleLibrary: layer 3, versioned rules, dry-run, activate, retire
+  classifier.py       Classifier: Phase 3, pause-on-unknown, proposals only
+  proposals.py        ProposalReview: human-gated promotion, Doc_Inventory, Decision_Log
+  docket.py           DocketSearcher: eCourts saved searches, runs, change detection
+  mail.py             MailImporter: mailbox search and import
+  notify.py           Notifier: change notifications by email
 src/
   ui/                 The Shell. Layout, events, state. No business logic.
-    main_window.py    MainWindow(authenticator, processor).start()
+    main_window.py    MainWindow(authenticator, processor, cases, intake).start()
     errors.py         The only exception -> human text table
-    mocks.py          Contract-complete in-memory implementations
+    mocks.py          Contract-complete in-memory implementations (auth, data, cases, intake)
   features/           The Workers. Concrete implementations of contracts/.
     auth.py           ProductionAuthenticator (SQLite, PBKDF2)
     data.py           SQLDataProcessor (SQLite)
@@ -30,21 +43,27 @@ main.py               Entry point. python main.py [--mock] [--db app.db]
 tools/
   validate_boundaries.py   Import-boundary linter, also run by pytest
 tests/
-  conftest.py              IMPLEMENTATIONS table; every test runs per implementation
-  test_contract_auth.py    Contract tests for UserAuthenticator
-  test_contract_data.py    Contract tests for DataProcessor
-  test_ui.py               Parsing, error text, window smoke test
+  conftest.py              One implementation table per feature; every test runs per implementation
+  catalog_helpers.py       Shared setup for the cataloging contract tests
+  test_contract_<feature>.py   Contract tests, one file per contracts module
+  test_ui.py               Parsing, error text, window smoke tests
   test_boundaries.py       Runs the linter
 PROMPTS.md            Prompts for each session type
 CLAUDE.md             Rules every session gets automatically
 ```
+
+Contract tests for a feature with no registered implementation *skip*
+rather than fail, so the suite stays green while feature sessions work.
+Features that talk to the outside world (portal, mailbox, SMTP) are
+contract-tested through a small controller object the test table's builder
+returns; see the docstring in `tests/conftest.py`.
 
 ## Run
 
 ```
 python main.py --mock     # in-memory services, log in with demo / demo1234
 python main.py            # SQLite in ./app.db, register a user first
-python -m pytest          # 50-ish tests: contracts x {mock, sql}, UI, linter
+python -m pytest          # contracts x every registered implementation, UI, linter
 python tools/validate_boundaries.py
 ```
 
@@ -94,9 +113,16 @@ sessions read.
 
 ## Design notes
 
-- `DataProcessor` implementations take a `UserAuthenticator` so that session
-  validation has one owner. The processor never looks inside a `Session`; it
-  asks the authenticator.
+- Every feature method takes the caller's `Session` and implementations take
+  a `UserAuthenticator` so that session validation has one owner. A feature
+  never looks inside a `Session`; it asks the authenticator. Case-scoped
+  features also take a `CaseRegistry` and raise `CaseNotFoundError` through it.
+- Controlled vocabularies: dimensions fixed by the specs are enums in
+  `contracts/vocab.py`; dimensions a human extends at runtime (`doc_type`,
+  `custodian`, `issue_tag`, ...) are strings validated by `Vocabulary`.
+- Phase 1 rows (`FileRecord`) carry no `doc_type`, and `Classifier` has no
+  method that writes the inventory. Lesson L14 is enforced by the type
+  surface, not by review.
 - `Session` is opaque to the UI by contract. The UI stores it and passes it
   back, nothing more.
 - Password hashing is stdlib PBKDF2-HMAC-SHA256 with a per-user salt. Swap

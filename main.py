@@ -23,7 +23,12 @@ def main(argv: list[str] | None = None) -> None:
     services = build_mock() if args.mock else build_production(args.db)
 
     # 2. Inject them into the UI (The Shell)
-    app = MainWindow(authenticator=services.authenticator, processor=services.processor)
+    app = MainWindow(
+        authenticator=services.authenticator,
+        processor=services.processor,
+        cases=services.cases,
+        intake=services.intake,
+    )
 
     # 3. Run
     app.start()

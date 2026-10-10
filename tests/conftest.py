@@ -1,26 +1,97 @@
 """Shared fixtures.
 
-The key idea: ``make_services`` is parametrised over *every* implementation
-(mock and production). Each ``test_contract_*`` test therefore runs once per
-implementation with identical assertions. If a feature session's class
-passes, it is substitutable for the mock the UI was built against.
+The key idea: each ``*_services`` fixture is parametrised over *every*
+implementation (mock and production) of one feature. Each
+``test_contract_*`` test therefore runs once per implementation with
+identical assertions. If a feature session's class passes, it is
+substitutable for the mock the UI was built against.
 
-To add an implementation, append one entry to ``IMPLEMENTATIONS``.
+To add an implementation, append one entry to the matching table. A table
+with no entries makes its tests *skip* (pytest's ``empty_parameter_set_mark``)
+rather than fail, so the suite stays green before a feature session has
+delivered a class.
+
+Builder signatures, one per table (``tmp`` is a fresh ``tmp_path``). Every
+authenticator comes back with no seeded users; tests register their own.
+
+    IMPLEMENTATIONS[id](tmp, session_ttl)  -> (UserAuthenticator, DataProcessor)
+    CASE_IMPLEMENTATIONS[id](tmp)          -> (UserAuthenticator, CaseRegistry)
+    INTAKE_IMPLEMENTATIONS[id](tmp)        -> (UserAuthenticator, CaseRegistry, FileIntake)
+    NORMALIZE_IMPLEMENTATIONS[id](tmp)     -> (UserAuthenticator, CaseRegistry, Normalizer)
+    CATALOG_IMPLEMENTATIONS[id](tmp)       -> CatalogHarness   (see below)
+    DOCKET_IMPLEMENTATIONS[id](tmp)        -> (UserAuthenticator, CaseRegistry, DocketSearcher, portal)
+    MAIL_IMPLEMENTATIONS[id](tmp)          -> (UserAuthenticator, CaseRegistry, MailImporter, mailbox)
+    NOTIFY_IMPLEMENTATIONS[id](tmp)        -> (UserAuthenticator, Notifier, outbox)
+
+The features that talk to the outside world (portal, mailbox, SMTP) are
+contract-tested through a *controller* the builder also returns. A builder
+for a production class must wire the class to a fake transport that the
+controller drives. The controllers' duck-typed surface, as the tests use it:
+
+    portal.publish(case_number, *, style="", case_type="", status="",
+                   filed_date=None, location="", judge="", events=())
+    portal.update(case_number, **fields)          # change what the portal shows
+
+    mailbox.credentials_path: str                 # a path connect() accepts
+    mailbox.user_email: str                       # the connected account
+    mailbox.add(message_id, *, subject, from_addr, to_addr, sent_at,
+                body="", attachments=None)        # attachments: {name: bytes}
+
+    outbox.sent: list[tuple[tuple[str, ...], str, str]]   # (recipients, subject, body)
+    outbox.master_key_present: bool               # defaults True; set False => MasterKeyMissingError
+
+``CatalogHarness`` bundles everything the cataloging contract tests need.
+``doc_type`` is one registry entry the builder guarantees exists, with at
+least one minimum anchor class and no required fields; tests build rules
+against it. The registry must also load with every ``document_family`` in
+the vocabulary and mark at least one entry ``high_risk``.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 import pytest
 
-from contracts import DataProcessor, UserAuthenticator
+from contracts import (
+    CaseRegistry,
+    Classifier,
+    DataProcessor,
+    DocType,
+    DocTypeRegistry,
+    FileIntake,
+    ProposalReview,
+    RuleLibrary,
+    UserAuthenticator,
+    Vocabulary,
+)
 from src.features import ProductionAuthenticator, SQLDataProcessor
-from src.ui.mocks import MockAuthenticator, MockDataProcessor
+from src.ui.mocks import MockAuthenticator, MockCaseRegistry, MockDataProcessor, MockFileIntake
 
 ServicesFactory = Callable[..., tuple[UserAuthenticator, DataProcessor]]
+
+
+@dataclass(frozen=True)
+class CatalogHarness:
+    """Everything the registry / rules / classifier / proposals tests need."""
+
+    auth: UserAuthenticator
+    cases: CaseRegistry
+    intake: FileIntake
+    registry: DocTypeRegistry
+    vocabulary: Vocabulary
+    rules: RuleLibrary
+    classifier: Classifier
+    review: ProposalReview
+    doc_type: DocType
+
+
+# --------------------------------------------------------------------------- #
+# auth + data (template demo)
+# --------------------------------------------------------------------------- #
 
 
 def _mock(_tmp: Path, ttl: timedelta) -> tuple[UserAuthenticator, DataProcessor]:
@@ -51,3 +122,46 @@ def make_services(request: pytest.FixtureRequest, tmp_path: Path) -> ServicesFac
 @pytest.fixture
 def services(make_services: ServicesFactory) -> tuple[UserAuthenticator, DataProcessor]:
     return make_services()
+
+
+# --------------------------------------------------------------------------- #
+# Per-feature tables
+# --------------------------------------------------------------------------- #
+
+
+def _mock_cases(_tmp: Path) -> tuple[UserAuthenticator, CaseRegistry]:
+    auth = MockAuthenticator(seed_demo=False)
+    return auth, MockCaseRegistry(auth)
+
+
+def _mock_intake(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, FileIntake]:
+    auth, cases = _mock_cases(tmp)
+    return auth, cases, MockFileIntake(auth, cases)
+
+
+Builder = Callable[[Path], Any]
+
+CASE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_cases}
+INTAKE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_intake}
+NORMALIZE_IMPLEMENTATIONS: dict[str, Builder] = {}
+CATALOG_IMPLEMENTATIONS: dict[str, Builder] = {}
+DOCKET_IMPLEMENTATIONS: dict[str, Builder] = {}
+MAIL_IMPLEMENTATIONS: dict[str, Builder] = {}
+NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {}
+
+
+def _feature_fixture(name: str, table: dict[str, Builder]):
+    @pytest.fixture(name=name, params=list(table), ids=list(table))
+    def fixture(request: pytest.FixtureRequest, tmp_path: Path) -> Any:
+        return table[request.param](tmp_path)
+
+    return fixture
+
+
+case_services = _feature_fixture("case_services", CASE_IMPLEMENTATIONS)
+intake_services = _feature_fixture("intake_services", INTAKE_IMPLEMENTATIONS)
+normalize_services = _feature_fixture("normalize_services", NORMALIZE_IMPLEMENTATIONS)
+catalog = _feature_fixture("catalog", CATALOG_IMPLEMENTATIONS)
+docket_services = _feature_fixture("docket_services", DOCKET_IMPLEMENTATIONS)
+mail_services = _feature_fixture("mail_services", MAIL_IMPLEMENTATIONS)
+notify_services = _feature_fixture("notify_services", NOTIFY_IMPLEMENTATIONS)
