@@ -62,12 +62,18 @@ from contracts import (
     DocType,
     DocTypeRegistry,
     FileIntake,
+    Normalizer,
     ProposalReview,
     RuleLibrary,
     UserAuthenticator,
     Vocabulary,
 )
-from src.features import ProductionAuthenticator, ProductionCaseRegistry, ProductionFileIntake
+from src.features import (
+    ProductionAuthenticator,
+    ProductionCaseRegistry,
+    ProductionFileIntake,
+    ProductionNormalizer,
+)
 from src.ui.mocks import MockAuthenticator, MockCaseRegistry, MockFileIntake
 
 AuthFactory = Callable[..., UserAuthenticator]
@@ -147,11 +153,17 @@ def _production_intake(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, File
     return auth, cases, ProductionFileIntake(db, auth, cases)
 
 
+def _production_normalize(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, Normalizer]:
+    db = tmp / "cases.db"
+    auth, cases = _production_cases(tmp)
+    return auth, cases, ProductionNormalizer(db, auth, cases, workspace_root=tmp / "workspace")
+
+
 Builder = Callable[[Path], Any]
 
 CASE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_cases, "production": _production_cases}
 INTAKE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_intake, "production": _production_intake}
-NORMALIZE_IMPLEMENTATIONS: dict[str, Builder] = {}
+NORMALIZE_IMPLEMENTATIONS: dict[str, Builder] = {"production": _production_normalize}
 CATALOG_IMPLEMENTATIONS: dict[str, Builder] = {}
 DOCKET_IMPLEMENTATIONS: dict[str, Builder] = {}
 MAIL_IMPLEMENTATIONS: dict[str, Builder] = {}
