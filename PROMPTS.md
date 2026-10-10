@@ -82,3 +82,116 @@ Copy the block for the session you are starting. Every session also gets
 4. The contract tests are the acceptance gate. A feature class is done when
    it passes the same tests as the mock. The boundary linter is the
    structural gate. Both run under `python -m pytest`.
+
+---
+
+# Parallel sessions (porting from pro-se-litigation-engine)
+
+Each session runs in **its own git worktree** (a sibling folder on its own
+branch), never in the main checkout and never in another session's folder.
+The working engine being ported is
+`C:\Users\hensl\Documents\GitHub\pro-se-litigation-engine`: read it, never
+edit it.
+
+## Rules every parallel session follows
+
+1. **Stay in your worktree and on your branch.** Do not switch branches, do
+   not merge into `main`, do not push. The owner merges.
+2. **Only the architect session edits `contracts/` or `tests/test_contract_*`.**
+   If the contract looks wrong or is missing something, stop and say so in
+   your final message with the exact change you propose. Do not work around it.
+3. **Port, don't reinvent.** Start from the original module named in your
+   prompt, keep its proven behaviour, and fit it to the ABC exactly.
+4. **The litigation rules carry over:** originals are never written,
+   intake is content-blind, the classifier pauses on unknown and never
+   guesses, nothing but a human-gated promotion writes `Doc_Inventory`, and
+   nothing is classified from a filename or folder path.
+5. **Shared files you will touch** (expect small merge overlaps, keep your
+   edits to your own lines): `tests/conftest.py` (your builder and table
+   entry), `src/features/__init__.py` (your export), `pyproject.toml` (your
+   dependency, with a comment saying which feature needs it).
+6. **Done means:** `python -m pytest` passes, `python tools/validate_boundaries.py`
+   is clean, your work is committed on your branch, and your final message
+   lists what you built, what you could not, and any proposed contract change.
+
+## A: Normalizer (feature)
+
+> Worktree `../oop-normalize`, branch `feature/normalize`. Implement
+> `contracts.Normalizer` as `ProductionNormalizer` in
+> `src/features/normalize.py`, porting
+> `pro-se-litigation-engine/app/normalize.py` (flatten, unzip, convert, OCR,
+> manifest). The source tree is read-only; everything derived goes in the
+> case workspace. Missing external tools raise `ToolUnavailableError` before
+> anything is written. Register the builder in `NORMALIZE_IMPLEMENTATIONS`.
+> Follow "Session B, C, ...: Feature" above.
+
+## B: Catalog stack (feature, one session for all five)
+
+> Worktree `../oop-catalog`, branch `feature/catalog`. Implement
+> `Vocabulary`, `DocTypeRegistry`, `RuleLibrary`, `Classifier` and
+> `ProposalReview` in `src/features/` (one module each), porting
+> `pro-se-litigation-engine/app/registry.py`, `matching.py`, `classifier.py`
+> (including the resume fix in commit `e29e3a6`: a resumed run pauses again
+> on the file it was aborted at) and `proposals.py`, with
+> `app/doc_types/*.yaml` and `docs/spec_gate/03_vocabulary_draft.csv` as the
+> starting registry and vocabulary. Read the original repo's
+> `SCANNER_OPERATING_RULES.md` and `CATALOGING_RULES_DESIGN.md` first. Add one
+> `CATALOG_IMPLEMENTATIONS` builder returning a `CatalogHarness`.
+> Follow "Session B, C, ...: Feature" above.
+
+## C: Docket searcher (feature)
+
+> Worktree `../oop-docket`, branch `feature/docket`. Implement
+> `contracts.DocketSearcher` as `ProductionDocketSearcher` in
+> `src/features/docket.py`, porting `pro-se-litigation-engine/app/scraper.py`
+> (saved searches, runs, change detection, docket printing). **Before
+> touching any portal selector, read
+> `pro-se-litigation-engine/reference/portal/README.md` and the saved page
+> source there. Do not guess element ids, selectors or page behaviour; if it
+> is not in those files, stop and ask the owner.** The contract tests drive
+> the class through a fake portal: wire the production class to a fake
+> transport in the `DOCKET_IMPLEMENTATIONS` builder (see `tests/conftest.py`
+> docstring). Follow "Session B, C, ...: Feature" above.
+
+## D: Mail importer (feature)
+
+> Worktree `../oop-mail`, branch `feature/mail`. Implement
+> `contracts.MailImporter` as `ProductionMailImporter` in
+> `src/features/mail.py`, porting `pro-se-litigation-engine/app/gmail_intake.py`
+> (OAuth, search, message to PDF, import). **Do not port
+> `_seed_scan_cache_detect`** or any classification: imported files are
+> classified later by the classifier, never at import. Contract tests use a
+> fake mailbox controller (see `tests/conftest.py` docstring). Never print or
+> log tokens or credentials. Follow "Session B, C, ...: Feature" above.
+
+## E: Notifier (feature)
+
+> Worktree `../oop-notify`, branch `feature/notify`. Implement
+> `contracts.Notifier` as `ProductionNotifier` in `src/features/notify.py`,
+> porting `pro-se-litigation-engine/app/notify.py` (SMTP alerts, encrypted
+> stored password, master key). Contract tests use a fake outbox (see
+> `tests/conftest.py` docstring); no real email is sent in tests. Never print
+> or log passwords or keys. Follow "Session B, C, ...: Feature" above.
+
+## F: UI screens (UI)
+
+> Worktree `../oop-ui`, branch `ui/screens`. Add Tk screens for the
+> contracts that exist today and have no screen yet: normalize, classify
+> (including a **pause dialog** that shows the `PausePayload` and offers only
+> skip / reload / abort, and never continues on its own), proposal review,
+> docket searches, mail import. Add contract-complete mocks for each to
+> `src/ui/mocks.py` and register them in `tests/conftest.py` so
+> `python main.py --mock` runs them. Do not build screens for forms,
+> scheduling or setup checks until their contracts merge. Follow
+> "Session A: UI" above.
+
+## G: Extra contracts (architect, one at a time)
+
+> Worktree `../oop-architect`, branch `architect/extra-contracts`. Write
+> contracts and contract tests for three features the original app has and
+> this repo does not: AOC forms / local-rules download
+> (`pro-se-litigation-engine/app/forms_scraper.py`), scheduled docket checks
+> (the timer in `app/gui.py` `_scheduled_run`), and setup / diagnostics checks
+> (`app/setup_check.py`). Add empty implementation tables to
+> `tests/conftest.py` so the new tests skip until a feature lands. Do not
+> change existing contracts. Follow "Session 0: Architect" above.
