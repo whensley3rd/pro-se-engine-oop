@@ -67,8 +67,9 @@ python -m pytest          # contracts x every registered implementation, UI, lin
 python tools/validate_boundaries.py
 ```
 
-Requires Python 3.11+ with `tkinter` (included in the standard installers).
-`pytest` is the only dev dependency.
+Requires Python 3.11+ with `tkinter` (included in the standard installers)
+and `pymupdf` (`pip install -e .`), which file intake uses for the OCR
+quality gate. `pytest` is the only dev dependency.
 
 ## How the pattern works
 

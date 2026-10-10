@@ -68,7 +68,7 @@ from contracts import (
     UserAuthenticator,
     Vocabulary,
 )
-from src.features import ProductionAuthenticator, SQLDataProcessor
+from src.features import ProductionAuthenticator, ProductionCaseRegistry, ProductionFileIntake, SQLDataProcessor
 from src.ui.mocks import MockAuthenticator, MockCaseRegistry, MockDataProcessor, MockFileIntake
 
 ServicesFactory = Callable[..., tuple[UserAuthenticator, DataProcessor]]
@@ -134,15 +134,27 @@ def _mock_cases(_tmp: Path) -> tuple[UserAuthenticator, CaseRegistry]:
     return auth, MockCaseRegistry(auth)
 
 
+def _production_cases(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry]:
+    db = tmp / "cases.db"
+    auth = ProductionAuthenticator(db, pbkdf2_iterations=1_000)  # fast for tests
+    return auth, ProductionCaseRegistry(db, auth)
+
+
 def _mock_intake(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, FileIntake]:
     auth, cases = _mock_cases(tmp)
     return auth, cases, MockFileIntake(auth, cases)
 
 
+def _production_intake(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, FileIntake]:
+    db = tmp / "cases.db"
+    auth, cases = _production_cases(tmp)
+    return auth, cases, ProductionFileIntake(db, auth, cases)
+
+
 Builder = Callable[[Path], Any]
 
-CASE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_cases}
-INTAKE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_intake}
+CASE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_cases, "production": _production_cases}
+INTAKE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_intake, "production": _production_intake}
 NORMALIZE_IMPLEMENTATIONS: dict[str, Builder] = {}
 CATALOG_IMPLEMENTATIONS: dict[str, Builder] = {}
 DOCKET_IMPLEMENTATIONS: dict[str, Builder] = {}

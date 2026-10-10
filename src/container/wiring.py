@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from contracts import CaseRegistry, DataProcessor, FileIntake, UserAuthenticator
-from src.features import ProductionAuthenticator, SQLDataProcessor
+from src.features import ProductionAuthenticator, ProductionCaseRegistry, ProductionFileIntake, SQLDataProcessor
 from src.ui.mocks import MockAuthenticator, MockCaseRegistry, MockDataProcessor, MockFileIntake
 
 
@@ -37,18 +37,12 @@ def build_mock() -> Services:
 
 
 def build_production(db_path: str | Path) -> Services:
-    """SQLite-backed services sharing one database file.
-
-    No feature session has delivered ``CaseRegistry`` or ``FileIntake`` yet,
-    so production runs on the in-memory mocks for those two: cases and the
-    file inventory are lost when the window closes. Replace both lines when
-    ``src/features/cases.py`` and ``src/features/intake.py`` land.
-    """
+    """SQLite-backed services sharing one database file."""
     auth = ProductionAuthenticator(db_path)
-    cases = MockCaseRegistry(auth)  # interim: see docstring
+    cases = ProductionCaseRegistry(db_path, auth)
     return Services(
         authenticator=auth,
         processor=SQLDataProcessor(db_path, auth),
         cases=cases,
-        intake=MockFileIntake(auth, cases),  # interim: see docstring
+        intake=ProductionFileIntake(db_path, auth, cases),
     )
