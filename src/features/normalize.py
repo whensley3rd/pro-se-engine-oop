@@ -330,13 +330,16 @@ class ProductionNormalizer(Normalizer):
         pending = list(plan.new_files)      # loose source files, not yet copied
         queue: list[_Item] = []             # archive members waiting their turn
         finished = 0
+        in_flight = 0
 
         def tick(step: NormalizeStep, current: str) -> None:
             if on_progress:
-                on_progress(Progress(step.value, finished, finished + len(pending) + len(queue), current))
+                total = finished + in_flight + len(pending) + len(queue)
+                on_progress(Progress(step.value, finished, total, current))
 
         while pending or queue:
             _check_stop(stop)
+            in_flight = 1
             if queue:
                 item = queue.pop(0)
             else:
@@ -347,17 +350,17 @@ class ProductionNormalizer(Normalizer):
                 except StorageError as exc:
                     self._record(case_id, ws, str(path), sha, None, NormalizeStep.FLATTEN, f"copy failed: {exc}", True)
                     counts.failed.append(str(path))
-                    finished += 1
+                    finished, in_flight = finished + 1, 0
                     continue
             try:
                 self._process(case_id, ws, item, plan, engine, done, counts, queue, tick)
-            except (NormalizeAbortedError, ToolUnavailableError):
+            except NormalizeAbortedError:
                 raise
             except Exception as exc:  # noqa: BLE001 - a per-file failure never aborts the run
                 note = f"{type(exc).__name__}: {exc}"
                 self._record(case_id, ws, item.source_path, item.sha256, None, item.step, note, True)
                 counts.failed.append(item.source_path)
-            finished += 1
+            finished, in_flight = finished + 1, 0
             tick(NormalizeStep.MANIFEST, item.source_path)
 
     def _process(
@@ -399,7 +402,7 @@ class ProductionNormalizer(Normalizer):
 
         needs_ocr, note = self._needs_ocr(item, plan)
         if needs_ocr:
-            if engine is None:    # an archive member the pre-flight could not foresee
+            if engine is None:    # an archive member the pre-flight could not foresee: a per-file failure
                 raise ToolUnavailableError(_TOOL_TESSERACT)
             item.step = NormalizeStep.OCR
             tick(item.step, item.source_path)

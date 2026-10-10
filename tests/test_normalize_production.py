@@ -283,3 +283,13 @@ def test_stop_mid_run_keeps_rows_already_written(services, source):
     assert len(kept) == 1 and kept[0].output_path.endswith(".pdf")
     report = normalizer.normalize(session, case.id, str(source))
     assert report.files_skipped == 1 and report.files_converted == 2
+
+
+def test_progress_totals_never_dip(services, source):
+    normalizer, session, case = services
+    for i in range(3):
+        (source / f"{i}.txt").write_bytes(f"file {i}\n".encode())
+    ticks = []
+    normalizer.normalize(session, case.id, str(source), on_progress=ticks.append)
+    assert {t.total for t in ticks} == {3}
+    assert ticks[-1].done == 3 and ticks[-1].phase == NormalizeStep.MANIFEST.value
