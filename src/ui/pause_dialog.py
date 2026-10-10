@@ -18,7 +18,7 @@ from typing import Callable
 
 from contracts import PausePayload, PauseReason, Resolution
 
-from src.ui.screens.base import Table
+from src.ui.widgets import Table
 
 #: What a resolution returns: the next pause to show, or ``None`` to close.
 Resolver = Callable[[Resolution], "PausePayload | None"]

@@ -31,8 +31,21 @@ class ClassifyScreen(Screen):
     def __init__(self, parent: tk.Misc, shell: Shell, classifier: Classifier) -> None:
         self._classifier = classifier
         self._run_id: str | None = None
-        self._pending: PausePayload | None = None
+        #: The pause each paused run is waiting on, kept per run so switching
+        #: between runs never loses one (the contract has no way to re-fetch it).
+        self._pauses: dict[str, PausePayload] = {}
         super().__init__(parent, shell)
+
+    @property
+    def _pending(self) -> PausePayload | None:
+        """The pause the selected run is waiting on, if any."""
+        return self._pauses.get(self._run_id) if self._run_id else None
+
+    def _remember(self, run_id: str, pause: PausePayload | None) -> None:
+        if pause is None:
+            self._pauses.pop(run_id, None)
+        else:
+            self._pauses[run_id] = pause
 
     def _build(self) -> None:
         self.columnconfigure(0, weight=1)
@@ -91,9 +104,10 @@ class ClassifyScreen(Screen):
             self._fail(exc)
             return
         self._runs.fill(rows, self._format_run)
+        paused = {r.run_id for r in rows if r.status is RunStatus.PAUSED}
+        self._pauses = {run_id: p for run_id, p in self._pauses.items() if run_id in paused}
         if self._run_id not in {r.run_id for r in rows}:
             self._run_id = None
-            self._pending = None
         if self._run_id is not None:
             self._runs.select_where(lambda r: r.run_id == self._run_id)
         self._render_current(next((r for r in rows if r.run_id == self._run_id), None))
@@ -102,9 +116,8 @@ class ClassifyScreen(Screen):
 
     def _on_run_selected(self) -> None:
         run = self._runs.first_selected()
-        if run is not None and run.run_id != self._run_id:
+        if run is not None:
             self._run_id = run.run_id
-            self._pending = None
         self._render_current(run)
 
     def _on_start(self) -> None:
@@ -118,7 +131,6 @@ class ClassifyScreen(Screen):
             self._fail(exc)
             return
         self._run_id = run.run_id
-        self._pending = None
         self._status(f"Run {run.run_id} started over {run.total} queued file(s). Click Step to begin.")
         self.refresh()
 
@@ -180,8 +192,8 @@ class ClassifyScreen(Screen):
         return session, self._run_id
 
     def _after_result(self, result: StepResult, present: bool = True) -> None:
-        self._pending = result.pause
         run = result.run
+        self._remember(run.run_id, result.pause)
         if result.pause is not None:
             p = result.pause
             self._status(f"Run {run.run_id} paused at {p.file_id} ({p.position}/{p.total}): {describe_reason(p)}")

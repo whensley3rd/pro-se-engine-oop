@@ -319,12 +319,20 @@ def test_classify_pauses_and_resolves_only_through_the_dialog(harness: Harness):
     screen._on_step()
     assert "does not fit the run's current state" in window._status.get(), "nothing continues by itself"
 
+    screen._on_start()  # a second run; the first one's pause must survive the switch
+    assert screen._pending is None and [r[1] for r in screen._runs.rows()] == ["running", "paused"]
+    screen._runs.select_where(lambda r: r.run_id == "R0001")
+    screen._on_run_selected()
+    assert screen._pending is not None and screen._pending.file_id == "F000001"
+    screen._on_resolve_pause()
+    assert presented == ["F000001", "F000001"], "Resolve pause reopens the dialog for the selected run"
+
     following = screen._resolve(Resolution.SKIP)
     assert following is not None and following.file_id == "F000002", "the next pause re-renders in place"
     assert screen._resolve(Resolution.SKIP) is None
     assert "complete" in window._status.get()
-    assert [r[1] for r in screen._runs.rows()] == ["complete"]
-    assert presented == ["F000001"], "resolutions never reopen the dialog on their own"
+    assert [r[1] for r in screen._runs.rows()] == ["running", "complete"]
+    assert presented == ["F000001", "F000001"], "resolutions never reopen the dialog on their own"
 
     review = window._review_screen
     review.refresh()  # what selecting the Review tab does

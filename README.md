@@ -36,6 +36,7 @@ src/
     main_window.py    MainWindow(authenticator, cases, intake, normalizer=, classifier=, review=, docket=, mail=).start()
     screens/          One module per tab (intake, normalize, classify, review, docket, mail) + shared base
     pause_dialog.py   The classifier pause: payload in SCANNER section 3 order; Skip / Reload / Abort only
+    widgets.py        Table, Field and the display formatters shared by screens and dialogs
     errors.py         The only exception -> human text table
     mocks.py          Contract-complete in-memory implementations of every contract except Notifier
   features/           The Workers. Concrete implementations of contracts/.
