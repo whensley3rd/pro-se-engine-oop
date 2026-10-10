@@ -27,6 +27,11 @@ def main(argv: list[str] | None = None) -> None:
         authenticator=services.authenticator,
         cases=services.cases,
         intake=services.intake,
+        normalizer=services.normalizer,
+        classifier=services.classifier,
+        review=services.review,
+        docket=services.docket,
+        mail=services.mail,
     )
 
     # 3. Run
