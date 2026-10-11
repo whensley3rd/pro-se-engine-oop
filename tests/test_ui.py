@@ -1,12 +1,16 @@
-"""UI tests: error translation and window smoke tests.
+"""UI tests: error translation, window smoke tests and one flow per screen.
 
 The window tests drive handlers directly instead of running ``mainloop``.
-They are skipped where no display is available (headless CI).
+Modal dialogs (the pause dialog, confirmations, the CAPTCHA prompt) are
+patched out so nothing blocks. They are skipped where no display is
+available (headless CI).
 """
 
 from __future__ import annotations
 
 import tkinter as tk
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -14,10 +18,21 @@ import pytest
 from contracts import (
     AppError,
     CaseAlreadyExistsError,
+    CaseRegistry,
     InvalidCaseNumberError,
     InvalidCredentialsError,
+    InvalidRuleError,
+    Medium,
+    MissingTemplateVariablesError,
+    OcrQualityStatus,
+    PausePayload,
+    PauseReason,
+    Resolution,
     RootNotFoundError,
+    RuleDiagnostic,
+    RunStartError,
     SessionExpiredError,
+    ToolUnavailableError,
 )
 from src.ui.errors import describe_error
 from src.ui.main_window import MainWindow
@@ -26,8 +41,16 @@ from src.ui.mocks import (
     DEMO_USERNAME,
     MockAuthenticator,
     MockCaseRegistry,
+    MockDocketSearcher,
     MockFileIntake,
+    MockMailbox,
+    MockMailImporter,
+    MockNormalizer,
+    MockPortal,
+    build_mock_catalog,
 )
+from src.ui.pause_dialog import PauseDialog
+from tests.catalog_helpers import FILLED
 
 
 @pytest.mark.parametrize(
@@ -38,6 +61,10 @@ from src.ui.mocks import (
         (InvalidCaseNumberError(), "case number"),
         (CaseAlreadyExistsError(), "already exists"),
         (RootNotFoundError(), "folder"),
+        (ToolUnavailableError("tesseract"), "tesseract"),
+        (MissingTemplateVariablesError(("judge_name",)), "judge_name"),
+        (RunStartError(("registry: broken",)), "registry: broken"),
+        (InvalidRuleError(("R1: no anchor",)), "R1: no anchor"),
         (AppError(), "Something went wrong"),
         (ValueError("x"), "Unexpected"),
         (RuntimeError("x"), "Unexpected"),
@@ -47,21 +74,44 @@ def test_describe_error(exc, fragment):
     assert fragment in describe_error(exc)
 
 
+@dataclass
+class Harness:
+    window: MainWindow
+    cases: CaseRegistry
+    portal: MockPortal
+    mailbox: MockMailbox
+    tmp: Path
+
+
 @pytest.fixture
-def window():
+def harness(tmp_path: Path) -> Harness:
     auth = MockAuthenticator()
     cases = MockCaseRegistry(auth)
+    intake = MockFileIntake(auth, cases)
+    _registry, _vocabulary, _rules, classifier, review = build_mock_catalog(auth, cases, intake)
+    portal = MockPortal()
+    mailbox = MockMailbox(credentials_path=str(tmp_path / "mock-credentials.json"))
     try:
         win = MainWindow(
             authenticator=auth,
             cases=cases,
-            intake=MockFileIntake(auth, cases),
+            intake=intake,
+            normalizer=MockNormalizer(auth, cases, tmp_path / "workspace"),
+            classifier=classifier,
+            review=review,
+            docket=MockDocketSearcher(auth, cases, portal),
+            mail=MockMailImporter(auth, cases, mailbox),
         )
     except tk.TclError as exc:  # no display
         pytest.skip(f"Tk unavailable: {exc}")
     win._root.withdraw()
-    yield win
+    yield Harness(win, cases, portal, mailbox, tmp_path)
     win.destroy()
+
+
+@pytest.fixture
+def window(harness: Harness) -> MainWindow:
+    return harness.window
 
 
 def _login(window: MainWindow) -> None:
@@ -71,10 +121,38 @@ def _login(window: MainWindow) -> None:
     assert window._session is not None
 
 
+def _new_case(window: MainWindow, number: str = "20-CVD-6144-590") -> None:
+    window._new_case.insert(0, number)
+    window._on_new_case()
+    assert window._case_id is not None
+
+
+def _originals(tmp: Path, **files: str) -> Path:
+    root = tmp / "originals"
+    root.mkdir(exist_ok=True)
+    for name, text in files.items():
+        (root / name).write_text(text, encoding="utf-8")
+    return root
+
+
+def _intake(window: MainWindow, root: Path) -> None:
+    screen = window._intake_screen
+    screen._folder.delete(0, "end")
+    screen._folder.insert(0, str(root))
+    screen._on_intake()
+
+
+# --------------------------------------------------------------------------- #
+# Login and cases
+# --------------------------------------------------------------------------- #
+
+
 def test_login_logout_flow(window):
     _login(window)
     assert "Welcome" in window._status.get()
-
+    assert [window._tabs.tab(t, "text") for t in window._tabs.tabs()] == [
+        "Intake", "Normalize", "Classify", "Review", "Docket", "Mail",
+    ]
     window._on_logout()
     assert window._session is None
 
@@ -87,10 +165,41 @@ def test_bad_login_stays_on_login_screen(window):
     assert "incorrect" in window._status.get()
 
 
+def test_selecting_a_tab_refreshes_it_once(window):
+    _login(window)
+    _new_case(window)
+    calls: list[str] = []
+    window._review_screen.refresh = lambda: calls.append("review")
+    window._docket_screen.refresh = lambda: calls.append("docket")
+    window._tabs.select(window._review_screen)
+    window._root.update()
+    window._tabs.select(window._docket_screen)
+    window._root.update()
+    assert calls == ["review", "docket"]
+
+
+def test_optional_services_hide_their_tabs():
+    auth = MockAuthenticator()
+    cases = MockCaseRegistry(auth)
+    try:
+        win = MainWindow(authenticator=auth, cases=cases, intake=MockFileIntake(auth, cases))
+    except tk.TclError as exc:
+        pytest.skip(f"Tk unavailable: {exc}")
+    try:
+        assert [win._tabs.tab(t, "text") for t in win._tabs.tabs()] == ["Intake"]
+    finally:
+        win.destroy()
+
+
+# --------------------------------------------------------------------------- #
+# Intake
+# --------------------------------------------------------------------------- #
+
+
 def test_intake_needs_a_case_and_a_folder(window, tmp_path: Path):
     _login(window)
     assert window._case_id is None
-    window._on_intake()
+    window._intake_screen._on_intake()
     assert "Select or create a case" in window._status.get()
 
     window._new_case.insert(0, "junk")
@@ -99,48 +208,393 @@ def test_intake_needs_a_case_and_a_folder(window, tmp_path: Path):
     assert window._case_id is None
 
     window._new_case.delete(0, "end")  # rejected text is left for the user to fix
-    window._new_case.insert(0, "20-CVD-6144-590")
-    window._on_new_case()
-    assert window._case_id is not None
+    _new_case(window)
     assert window._case_box.get() == "20CVD006144-590"
-    window._on_intake()
+    window._intake_screen._on_intake()
     assert "Choose the folder" in window._status.get()
 
 
 def test_intake_flow_populates_inventory(window, tmp_path: Path):
     _login(window)
-    window._new_case.insert(0, "20-CVD-6144-590")
-    window._on_new_case()
-
+    _new_case(window)
     root = tmp_path / "originals"
     (root / "sub").mkdir(parents=True)
     (root / "a.txt").write_bytes(b"hello")
     (root / "sub" / "b.png").write_bytes(b"\x89PNG\r\n\x1a\n")
 
-    window._folder.insert(0, str(root))
-    window._on_intake()
+    screen = window._intake_screen
+    _intake(window, root)
     assert "2 new" in window._status.get()
-    assert "2 file(s) seen" in window._batch_summary.cget("text")
-    rows = [window._files.item(i, "values") for i in window._files.get_children()]
+    assert "2 file(s) seen" in screen._batch_summary.cget("text")
+    rows = screen._files.rows()
     assert sorted(r[1] for r in rows) == ["a.txt", "b.png"]
     assert {r[3] for r in rows} == {"queued", "deferred"}
 
-    window._on_intake()
+    screen._on_intake()
     assert "0 new, 2 already known" in window._status.get()
-    assert len(window._files.get_children()) == 2
+    assert len(screen._files.rows()) == 2
 
-    window._folder.delete(0, "end")
-    window._folder.insert(0, str(tmp_path / "missing"))
-    window._on_intake()
+    _intake(window, tmp_path / "missing")
     assert "folder does not exist" in window._status.get()
 
 
 def test_expired_session_returns_to_login(window, tmp_path: Path):
     _login(window)
-    window._new_case.insert(0, "20-CVD-6144-590")
-    window._on_new_case()
+    _new_case(window)
     window._auth.logout(window._session)  # expire behind the UI's back
-    window._folder.insert(0, str(tmp_path))
-    window._on_intake()
+    _intake(window, tmp_path)
     assert window._session is None
     assert "expired" in window._status.get()
+
+
+# --------------------------------------------------------------------------- #
+# Normalize
+# --------------------------------------------------------------------------- #
+
+
+def test_normalize_flow_fills_the_manifest(harness: Harness):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    source = _originals(harness.tmp, **{"notes.txt": "alpha beta\n"})
+    screen = window._normalize_screen
+    screen._on_normalize()
+    assert "Choose the source folder" in window._status.get()
+
+    screen._source.insert(0, str(source))
+    screen._on_normalize()
+    assert "1 converted" in window._status.get()
+    (row,) = screen._manifest.rows()
+    assert row[0].endswith("notes.txt") and row[1] == "convert" and row[2].endswith(".pdf")
+    assert "Output:" in screen._report.cget("text")
+
+    screen._source.delete(0, "end")
+    screen._source.insert(0, str(harness.tmp / "missing"))
+    screen._on_normalize()
+    assert "source folder does not exist" in window._status.get()
+
+
+# --------------------------------------------------------------------------- #
+# Classify and the pause dialog
+# --------------------------------------------------------------------------- #
+
+
+def _ready_to_classify(harness: Harness, **files: str) -> None:
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    harness.cases.update_settings(window.session, window.case_id, FILLED)
+    _intake(window, _originals(harness.tmp, **files))
+
+
+def test_classify_refuses_to_start_without_template_variables(harness: Harness):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    _intake(window, _originals(harness.tmp, **{"a.txt": "alpha\n"}))
+    window._classify_screen._on_start()
+    assert "plaintiff_name" in window._status.get()
+    assert window._classify_screen._runs.rows() == []
+
+
+def test_classify_pauses_and_resolves_only_through_the_dialog(harness: Harness):
+    window = harness.window
+    _ready_to_classify(harness, **{"f1.txt": "alpha beta\n", "f2.txt": "nothing\n"})
+    screen = window._classify_screen
+    presented: list[str] = []
+    screen._present_pause = lambda: presented.append(screen._pending.file_id)  # the dialog, patched out
+
+    screen._on_step()
+    assert "Start a run" in window._status.get()
+    screen._on_start()
+    assert "started over 2 queued file(s)" in window._status.get()
+    assert [r[1] for r in screen._runs.rows()] == ["running"]
+
+    screen._on_step()
+    assert presented == ["F000001"], "the first unknown file is shown to the human"
+    assert screen._pending is not None and screen._pending.reason is PauseReason.NO_RULE_MATCHED
+    assert "paused at F000001" in window._status.get()
+    assert [r[1] for r in screen._runs.rows()] == ["paused"]
+
+    screen._on_step()
+    assert "does not fit the run's current state" in window._status.get(), "nothing continues by itself"
+
+    screen._on_start()  # a second run; the first one's pause must survive the switch
+    assert screen._pending is None and [r[1] for r in screen._runs.rows()] == ["running", "paused"]
+    screen._runs.select_where(lambda r: r.run_id == "R0001")
+    screen._on_run_selected()
+    assert screen._pending is not None and screen._pending.file_id == "F000001"
+    screen._on_resolve_pause()
+    assert presented == ["F000001", "F000001"], "Resolve pause reopens the dialog for the selected run"
+
+    following = screen._resolve(Resolution.SKIP)
+    assert following is not None and following.file_id == "F000002", "the next pause re-renders in place"
+    assert screen._resolve(Resolution.SKIP) is None
+    assert "complete" in window._status.get()
+    assert [r[1] for r in screen._runs.rows()] == ["running", "complete"]
+    assert presented == ["F000001", "F000001"], "resolutions never reopen the dialog on their own"
+
+    review = window._review_screen
+    review.refresh()  # what selecting the Review tab does
+    assert [r[3] for r in review._proposals.rows()] == ["UNKNOWN", "UNKNOWN"]
+
+
+def test_classify_abort_and_resume(harness: Harness):
+    window = harness.window
+    _ready_to_classify(harness, **{"f1.txt": "x\n", "f2.txt": "y\n"})
+    screen = window._classify_screen
+    screen._present_pause = lambda: None
+    screen._on_start()
+    screen._on_step()
+    assert screen._resolve(Resolution.ABORT) is None
+    assert "aborted at F000001" in window._status.get()
+    screen._on_resume()
+    assert "paused at F000001" in window._status.get()
+
+
+def _payload(file_id: str = "F000001", reason: PauseReason = PauseReason.NO_RULE_MATCHED) -> PausePayload:
+    return PausePayload(
+        file_id=file_id,
+        original_filename="f1.txt",
+        medium=Medium.TEXT_DOC,
+        ocr_char_count=11,
+        pages=1,
+        ocr_quality_status=OcrQualityStatus.NEEDS_REVIEW,
+        text_pages=("alpha beta\nline two",),
+        diagnostics=(RuleDiagnostic("R1", 1, 2, ("beta",), None),),
+        hints=(),
+        reason=reason,
+        conflicting_rule_ids=(),
+        missing_fields=(),
+        position=1,
+        total=3,
+        active_rule_count=1,
+    )
+
+
+def test_pause_dialog_offers_exactly_skip_reload_abort(window):
+    chosen: list[Resolution] = []
+
+    def resolve(resolution: Resolution) -> PausePayload | None:
+        chosen.append(resolution)
+        return None
+
+    dialog = PauseDialog(window._root, _payload(), resolve)
+    try:
+        assert [b.cget("text") for b in dialog._buttons] == ["Skip", "Reload", "Abort"]
+        assert "F000001" in dialog._file.cget("text") and "1 of 3" in dialog._file.cget("text")
+        assert "No existing rule matched" in dialog._reason.cget("text")
+        assert "   1  alpha beta" in dialog._text.get("1.0", "end")
+        assert dialog._diagnostics.rows() == [("R1", "1/2", "beta", "")]
+        dialog.choose(Resolution.SKIP)
+        assert chosen == [Resolution.SKIP]
+        assert not dialog.winfo_exists(), "a resolution that ends the pause closes the dialog"
+    finally:
+        if dialog.winfo_exists():
+            dialog.destroy()
+
+
+def test_pause_dialog_rerenders_the_next_pause(window):
+    answers = iter([_payload("F000002", PauseReason.CONFLICT), None])
+    dialog = PauseDialog(window._root, _payload(), lambda _r: next(answers))
+    try:
+        dialog.choose(Resolution.RELOAD)
+        assert dialog.winfo_exists() and "F000002" in dialog._file.cget("text")
+        dialog.choose(Resolution.SKIP)
+        assert not dialog.winfo_exists()
+    finally:
+        if dialog.winfo_exists():
+            dialog.destroy()
+
+
+def test_closing_the_pause_dialog_resolves_nothing(window):
+    chosen: list[Resolution] = []
+    dialog = PauseDialog(window._root, _payload(), lambda r: chosen.append(r))  # type: ignore[arg-type]
+    dialog.leave_paused()
+    assert chosen == [] and dialog.left_paused and not dialog.winfo_exists()
+
+
+# --------------------------------------------------------------------------- #
+# Review
+# --------------------------------------------------------------------------- #
+
+
+def test_review_promote_needs_override_for_unknown_then_writes_inventory(harness: Harness):
+    window = harness.window
+    _ready_to_classify(harness, **{"f1.txt": "nothing\n"})
+    classify = window._classify_screen
+    classify._present_pause = lambda: None
+    classify._on_start()
+    classify._on_step()
+    classify._resolve(Resolution.SKIP)
+
+    review = window._review_screen
+    review.refresh()
+    review._on_promote()
+    assert "Select a proposal" in window._status.get()
+    review._proposals.tree.selection_set(review._proposals.tree.get_children()[0])
+    review._on_proposal_selected()
+    assert "Match: UNKNOWN" in review._detail.get("1.0", "end")
+    assert review._reviewer.get() == DEMO_USERNAME
+
+    review._on_promote()
+    assert "doc-type override" in window._status.get()
+    review._doc_type.set("not_a_type")
+    review._on_promote()
+    assert "controlled vocabulary" in window._status.get()
+    review._doc_type.set("motion_draft")
+    review._issue_tags.set("custody, contempt")
+    review._on_promote()
+    assert "Promoted P000001" in window._status.get()
+    (doc,) = review._inventory.rows()
+    assert doc[2] == "motion_draft" and doc[8] == "custody, contempt"
+    assert review._proposals.rows() == [], "promoted rows leave the pending list"
+    assert any(r[3] == "promote" for r in review._log.rows())
+
+
+def test_review_reject_needs_a_reason(harness: Harness):
+    window = harness.window
+    _ready_to_classify(harness, **{"f1.txt": "nothing\n"})
+    classify = window._classify_screen
+    classify._present_pause = lambda: None
+    classify._on_start()
+    classify._on_step()
+    classify._resolve(Resolution.SKIP)
+
+    review = window._review_screen
+    review.refresh()
+    review._proposals.tree.selection_set(review._proposals.tree.get_children()[0])
+    review._on_reject()
+    assert "reason" in window._status.get()
+    review._notes.set("wrong file")
+    review._on_reject()
+    assert "Rejected P000001" in window._status.get()
+    review._status_filter.set("Rejected")
+    review._refresh_proposals()
+    assert [r[6] for r in review._proposals.rows()] == ["REJECTED"]
+
+
+# --------------------------------------------------------------------------- #
+# Docket
+# --------------------------------------------------------------------------- #
+
+
+def test_docket_save_run_changes_and_delete(harness: Harness):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    screen = window._docket_screen
+    harness.portal.publish(
+        "20CVD006144-590", style="HENSLEY V. CIONE", status="Pending", judge="Culler, Jena", filed_date=date(2020, 5, 1),
+        events=(("1", date(2020, 5, 1), "Complaint", "Plaintiff", "", "05/01/2020"),),
+    )
+
+    screen._on_save()
+    assert "Enter a label" in window._status.get()
+    screen._label.set("opposing counsel")
+    screen._on_save()
+    assert "fields its mode requires" in window._status.get(), "bar number missing"
+    screen._bar_number.set("12345")
+    screen._start_date.set("junk")
+    screen._on_save()
+    assert "YYYY-MM-DD" in window._status.get()
+    screen._start_date.clear()
+    screen._on_save()
+    assert "Saved search 1" in window._status.get()
+    assert [r[1:3] for r in screen._searches.rows()] == [("opposing counsel", "attorney")]
+    assert screen._searches.first_selected().id == 1
+
+    screen._on_run()
+    assert "1 case(s) seen, 0 change(s)" in window._status.get()
+    assert [r[2] for r in screen._runs.rows()] == ["complete"]
+    assert [r[:2] for r in screen._cases.rows()] == [("20CVD006144-590", "HENSLEY V. CIONE")]
+
+    harness.portal.update("20CVD006144-590", status="Disposed")
+    screen._on_run()
+    assert "1 change(s)" in window._status.get()
+    assert [r[:4] for r in screen._changes.rows()] == [("20CVD006144-590", "status", "Pending", "Disposed")]
+
+    screen._dest.insert(0, str(harness.tmp))
+    screen._on_print()
+    assert "1 saved" in window._status.get()
+    assert list((harness.tmp / "Cases" / "CaseNo20CVD006144-590").glob("*-Docket-CaseNo20CVD006144-590.pdf"))
+
+    screen._confirm = lambda _q: False
+    screen._on_delete()
+    assert screen._searches.rows() != []
+    screen._confirm = lambda _q: True
+    screen._on_delete()
+    assert "Deleted search 1" in window._status.get()
+    assert screen._searches.rows() == []
+
+
+def test_docket_captcha_is_a_human_gate(harness: Harness):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    screen = window._docket_screen
+    harness.portal.publish("20CVD006144-590", style="X V. Y")
+    harness.portal.captcha = True
+    asked = []
+    screen._on_captcha = lambda: asked.append(True)
+    screen._label.set("s")
+    screen._case_number.set("20CVD006144-590")
+    screen._mode.set("Case number")
+    screen._on_save()
+    screen._on_run()
+    assert asked == [True] and "1 case(s) seen" in window._status.get()
+
+
+# --------------------------------------------------------------------------- #
+# Mail
+# --------------------------------------------------------------------------- #
+
+
+def test_mail_connect_search_import(harness: Harness):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    sent = datetime(2024, 3, 1, 12, 0, tzinfo=timezone.utc)
+    harness.mailbox.add("m1", subject="Re: 20-CVD-6144 hearing", from_addr="white@example.com",
+                        to_addr=harness.mailbox.user_email, sent_at=sent, body="See attached.",
+                        attachments={"notice.pdf": b"%PDF-1.4\n%%EOF\n"})
+    harness.mailbox.add("m2", subject="Newsletter", from_addr="news@example.com",
+                        to_addr=harness.mailbox.user_email, sent_at=sent)
+    screen = window._mail_screen
+
+    screen._on_search()
+    assert "Enter a case number" in window._status.get()
+    screen._case_number.set("20-CVD-6144")
+    screen._on_search()
+    assert "Connect to the mailbox first" in window._status.get()
+
+    screen._credentials.insert(0, str(harness.tmp / "missing.json"))
+    screen._on_connect()
+    assert "credentials file" in window._status.get()
+    screen._credentials.delete(0, "end")
+    screen._credentials.insert(0, harness.mailbox.credentials_path)
+    screen._on_connect()
+    assert "Connected to demo@example.com" in window._status.get()
+
+    screen._on_search()
+    assert [r[0] for r in screen._messages.rows()] == ["m1"]
+    assert "1 message(s) found, 1 not yet imported" in screen._found.cget("text")
+
+    screen._on_import()
+    assert "Select at least one message" in window._status.get()
+    screen._messages.select_all()
+    screen._on_import()
+    assert "Choose the destination folder" in window._status.get()
+    dest = harness.tmp / "normalized"
+    dest.mkdir()
+    screen._dest.insert(0, str(dest))
+    screen._on_import()
+    assert "1 imported, 0 skipped, 0 failed" in window._status.get()
+    assert [r[0] for r in screen._imported.rows()] == ["m1"]
+    assert [r[7] for r in screen._messages.rows()] == ["yes"]
+    assert (dest / "m1" / "message.pdf").is_file() and (dest / "m1" / "notice.pdf").is_file()
+
+    screen._on_import()
+    assert "0 imported, 1 skipped" in window._status.get()
+    screen._on_disconnect()
+    assert "Disconnected" in window._status.get()
