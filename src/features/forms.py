@@ -346,7 +346,8 @@ class ProductionFormsDownloader(FormsDownloader):
 
         downloaded = skipped = 0
         failed: list[str] = []
-        _tick(on_progress, FORMS_PHASE_DOCUMENT, 0, len(items))
+        if items:
+            _tick(on_progress, FORMS_PHASE_DOCUMENT, 0, len(items))
         for index, (title, detail_url) in enumerate(items):
             _abort_if_stopped(stop)
             outcome = self._fetch_document(title, detail_url, dest)
