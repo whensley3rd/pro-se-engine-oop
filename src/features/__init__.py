@@ -9,5 +9,12 @@ from src.features.auth import ProductionAuthenticator
 from src.features.cases import ProductionCaseRegistry
 from src.features.intake import ProductionFileIntake
 from src.features.mail import ProductionMailImporter
+from src.features.normalize import ProductionNormalizer
 
-__all__ = ["ProductionAuthenticator", "ProductionCaseRegistry", "ProductionFileIntake", "ProductionMailImporter"]
+__all__ = [
+    "ProductionAuthenticator",
+    "ProductionCaseRegistry",
+    "ProductionFileIntake",
+    "ProductionMailImporter",
+    "ProductionNormalizer",
+]

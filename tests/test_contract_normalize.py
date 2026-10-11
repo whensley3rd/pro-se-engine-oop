@@ -11,6 +11,7 @@ import pytest
 from contracts import (
     AppError,
     CaseNotFoundError,
+    CaseSettings,
     ManifestEntry,
     NormalizeAbortedError,
     NormalizeError,
@@ -70,7 +71,10 @@ def test_steps_are_the_pipeline_in_order():
 
 def test_dataclasses_are_frozen():
     fields = {f.name for f in dataclasses.fields(NormalizeReport)}
-    assert {"files_copied", "archives_extracted", "files_converted", "files_ocred", "files_skipped", "failed_sources"} <= fields
+    assert {
+        "files_copied", "archives_extracted", "files_converted", "files_ocred",
+        "files_skipped", "files_unsupported", "failed_sources",
+    } <= fields
     assert {"source_sha256", "output_sha256", "last_step"} <= {f.name for f in dataclasses.fields(ManifestEntry)}
 
 
@@ -85,7 +89,7 @@ def test_normalize_produces_pdfs_and_a_manifest(logged_in, source):
     assert isinstance(report, NormalizeReport)
     assert report.case_id == case.id
     assert report.started_at.tzinfo is not None and report.finished_at.tzinfo is not None
-    assert report.files_skipped == 0
+    assert report.files_skipped == 0 and report.files_unsupported == 0
     assert report.failed_sources == ()
     assert report.files_copied + report.files_converted + report.files_ocred == len(TREE)
 
@@ -113,6 +117,16 @@ def test_rerun_skips_already_processed_sources(logged_in, source):
     assert second.files_skipped == len(TREE)
     assert second.files_copied + second.files_converted + second.files_ocred == 0
     assert normalizer.manifest(session, case.id) == before
+
+
+def test_workspace_setting_is_honoured(logged_in, source, tmp_path):
+    _, cases, normalizer, session, case = logged_in
+    workspace = tmp_path / "chosen workspace"
+    cases.update_settings(session, case.id, CaseSettings(case_no=case.case_number, workspace_path=str(workspace)))
+    report = normalizer.normalize(session, case.id, str(source))
+    assert Path(report.normalized_root).is_relative_to(workspace)
+    for r in normalizer.manifest(session, case.id):
+        assert Path(r.output_path).is_relative_to(workspace)
 
 
 def test_source_tree_is_untouched(logged_in, source):
