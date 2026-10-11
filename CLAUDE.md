@@ -42,7 +42,7 @@ anything, know which session you are. The prompts in `PROMPTS.md` say so.
 
 ```
 python main.py --mock     # run the UI with in-memory services (demo / demo1234)
-python main.py            # run with SQLite (app.db)
+python main.py            # run with SQLite under ~/Documents/ProSe Engine (see --help)
 python -m pytest          # contract tests + UI tests + boundary linter
 python tools/validate_boundaries.py
 ```
