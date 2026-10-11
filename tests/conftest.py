@@ -85,6 +85,7 @@ from contracts import (
     DocType,
     DocTypeRegistry,
     FileIntake,
+    MailImporter,
     Normalizer,
     ProposalReview,
     RuleLibrary,
@@ -100,8 +101,18 @@ from src.features import (
     ProductionNormalizer,
     ProductionNotifier,
 )
-
-from src.ui.mocks import MockAuthenticator, MockCaseRegistry, MockFileIntake
+from src.ui.mocks import (
+    HARNESS_DOC_TYPE,
+    MockAuthenticator,
+    MockCaseRegistry,
+    MockDocketSearcher,
+    MockFileIntake,
+    MockMailbox,
+    MockMailImporter,
+    MockNormalizer,
+    MockPortal,
+    build_mock_catalog,
+)
 from tests.mail_helpers import FakeMailbox
 from tests.docket_fake import FakePortal
 
@@ -182,6 +193,29 @@ def _production_intake(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, File
     return auth, cases, ProductionFileIntake(db, auth, cases)
 
 
+def _mock_normalize(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, Normalizer]:
+    auth, cases = _mock_cases(tmp)
+    return auth, cases, MockNormalizer(auth, cases, tmp / "workspace")
+
+
+def _mock_catalog(tmp: Path) -> CatalogHarness:
+    auth, cases, intake = _mock_intake(tmp)
+    registry, vocabulary, rules, classifier, review = build_mock_catalog(auth, cases, intake)
+    return CatalogHarness(auth, cases, intake, registry, vocabulary, rules, classifier, review, HARNESS_DOC_TYPE)
+
+
+def _mock_docket(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, DocketSearcher, MockPortal]:
+    auth, cases = _mock_cases(tmp)
+    portal = MockPortal()
+    return auth, cases, MockDocketSearcher(auth, cases, portal), portal
+
+
+def _mock_mail(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, MailImporter, MockMailbox]:
+    auth, cases = _mock_cases(tmp)
+    mailbox = MockMailbox(credentials_path=str(tmp / "mock-credentials.json"))
+    return auth, cases, MockMailImporter(auth, cases, mailbox), mailbox
+
+
 def _production_mail(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, Any, Any]:
     """The production importer wired to the fake mailbox transport."""
     db = tmp / "cases.db"
@@ -233,10 +267,10 @@ Builder = Callable[[Path], Any]
 
 CASE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_cases, "production": _production_cases}
 INTAKE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_intake, "production": _production_intake}
-NORMALIZE_IMPLEMENTATIONS: dict[str, Builder] = {"production": _production_normalize}
-CATALOG_IMPLEMENTATIONS: dict[str, Builder] = {}
-DOCKET_IMPLEMENTATIONS: dict[str, Builder] = {"production": _production_docket}
-MAIL_IMPLEMENTATIONS: dict[str, Builder] = {"production": _production_mail}
+NORMALIZE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_normalize, "production": _production_normalize}
+CATALOG_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_catalog}
+DOCKET_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_docket, "production": _production_docket}
+MAIL_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_mail, "production": _production_mail}
 NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {"production": _production_notify}
 FORMS_IMPLEMENTATIONS: dict[str, Builder] = {}
 SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {}
