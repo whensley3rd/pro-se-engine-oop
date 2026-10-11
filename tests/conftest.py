@@ -95,6 +95,7 @@ from contracts import (
 from src.features import (
     ProductionAuthenticator,
     ProductionCaseRegistry,
+    ProductionDocketScheduler,
     ProductionDocketSearcher,
     ProductionFileIntake,
     ProductionMailImporter,
@@ -269,6 +270,16 @@ def _production_docket(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, Dock
     return auth, cases, ProductionDocketSearcher(tmp / "cases.db", auth, cases, portal=portal), portal
 
 
+def _production_schedule(tmp: Path) -> tuple[Any, ...]:
+    """The production scheduler over the production searcher, the searcher
+    wired to the fake portal exactly as ``_production_docket`` does, and a
+    controllable clock as the scheduler's only source of time."""
+    auth, cases, searcher, portal = _production_docket(tmp)
+    clock = MockClock()
+    scheduler = ProductionDocketScheduler(tmp / "cases.db", auth, cases, searcher, clock)
+    return auth, cases, searcher, scheduler, portal, clock
+
+
 class _FakeOutbox:
     """Controller for the notify tests: records what the production class
     hands its transport and decides whether a master key is available."""
@@ -306,7 +317,7 @@ DOCKET_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_docket, "production"
 MAIL_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_mail, "production": _production_mail}
 NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_notify, "production": _production_notify}
 FORMS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_forms}
-SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_schedule}
+SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_schedule, "production": _production_schedule}
 DIAGNOSTICS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_diagnostics}
 
 
