@@ -10,9 +10,9 @@ subsystem: intake (Phase 1), normalize (Phase 0), classify (Phase 3, with
 the pause dialog), review (promotion, inventory, decision log), docket
 searches, mail import, the docket schedule, court-form downloads and the
 setup checks. Every tab runs against contract-complete mocks
-(`python main.py --mock`); cases and intake also have production
-implementations, and a tab whose production class has not merged yet is
-simply absent in `python main.py`.
+(`python main.py --mock`); cases, intake, normalize, docket, mail and the
+notifier also have production implementations, and a tab whose production
+class has not merged yet is simply absent in `python main.py`.
 
 ## Layout
 
@@ -45,8 +45,9 @@ src/
     cases.py          ProductionCaseRegistry (SQLite)
     intake.py         ProductionFileIntake (SQLite, PyMuPDF OCR gate)
   container/          The Wire-Up. The only package importing both ui and features.
-    wiring.py         build_mock(), build_production(db_path)
-main.py               Entry point. python main.py [--mock] [--db app.db]
+    wiring.py         build_mock(), build_production(db_path, workspace_root=, cdp_url=, token_path=)
+    notifying.py      _NotifyingScheduler: wraps a DocketScheduler and emails a batch's changes via the Notifier
+main.py               Entry point. python main.py [--mock] [--db ...] [--workspace ...] [--cdp-url ...] [--mail-token ...] [--log ...]
 tools/
   validate_boundaries.py   Import-boundary linter, also run by pytest
 tests/
@@ -54,6 +55,7 @@ tests/
   catalog_helpers.py       Shared setup for the cataloging contract tests
   test_contract_<feature>.py   Contract tests, one file per contracts module
   test_ui.py               Parsing, error text, window smoke tests
+  test_wiring.py           The two builders and the notifying scheduler decorator
   test_boundaries.py       Runs the linter
 PROMPTS.md            Prompts for each session type
 CLAUDE.md             Rules every session gets automatically
@@ -69,8 +71,9 @@ returns; see the docstring in `tests/conftest.py`.
 
 ```
 python main.py --mock     # in-memory services, log in with demo / demo1234
-python main.py            # SQLite in ./app.db, register a user first
-python -m pytest          # contracts x every registered implementation, UI, linter
+python main.py            # SQLite under ~/Documents/ProSe Engine, register a user first
+python main.py --db x.db  # ... or elsewhere; see --help for --workspace, --cdp-url, --mail-token, --log
+python -m pytest          # contracts x every registered implementation, UI, wiring, linter
 python tools/validate_boundaries.py
 ```
 

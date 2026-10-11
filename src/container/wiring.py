@@ -22,11 +22,21 @@ from contracts import (
     FormsListing,
     MailImporter,
     Normalizer,
+    Notifier,
     ProposalReview,
     SetupChecker,
     UserAuthenticator,
 )
-from src.features import ProductionAuthenticator, ProductionCaseRegistry, ProductionFileIntake
+from src.container.notifying import _NotifyingScheduler
+from src.features import (
+    ProductionAuthenticator,
+    ProductionCaseRegistry,
+    ProductionDocketSearcher,
+    ProductionFileIntake,
+    ProductionMailImporter,
+    ProductionNormalizer,
+    ProductionNotifier,
+)
 from src.ui.mocks import (
     MockAuthenticator,
     MockCaseRegistry,
@@ -39,6 +49,8 @@ from src.ui.mocks import (
     MockMailbox,
     MockMailImporter,
     MockNormalizer,
+    MockNotifier,
+    MockOutbox,
     MockPortal,
     MockSetupChecker,
     build_mock_catalog,
@@ -62,7 +74,12 @@ class _WallClock:
 @dataclass(frozen=True)
 class Services:
     """Everything the UI needs, already constructed. A service left ``None``
-    has no implementation in this environment yet and its tab is not shown."""
+    has no implementation in this environment yet and its tab is not shown.
+
+    ``notifier`` is the one service the UI never sees: it has no screen and
+    ``main.py`` does not pass it to ``MainWindow``. It is held here so the
+    container can hand it to the scheduler decorator (see ``notifying.py``)
+    and so tests can check it was built."""
 
     authenticator: UserAuthenticator
     cases: CaseRegistry
@@ -75,6 +92,7 @@ class Services:
     scheduler: DocketScheduler | None = None
     forms: FormsDownloader | None = None
     setup: SetupChecker | None = None
+    notifier: Notifier | None = None
 
 
 def build_mock() -> Services:
@@ -119,6 +137,8 @@ def build_mock() -> Services:
     env = MockEnv(log_path=str(workspace / "debug.log"), database_path="in-memory")
     env.install(CheckId.CHROME, r"C:\Program Files\Google\Chrome\Application\chrome.exe")
     env.append_log("mock services started")
+    notifier = MockNotifier(auth, MockOutbox())
+    scheduler = _NotifyingScheduler(MockDocketScheduler(auth, cases, docket, _WallClock()), docket, notifier)
     return Services(
         authenticator=auth,
         cases=cases,
@@ -128,20 +148,44 @@ def build_mock() -> Services:
         review=review,
         docket=docket,
         mail=MockMailImporter(auth, cases, mailbox),
-        scheduler=MockDocketScheduler(auth, cases, docket, _WallClock()),
+        scheduler=scheduler,
         forms=MockFormsDownloader(auth, cases, site),
         setup=MockSetupChecker(env),
+        notifier=notifier,
     )
 
 
-def build_production(db_path: str | Path) -> Services:
-    """SQLite-backed services sharing one database file. The normalize,
-    catalog, docket, mail, schedule, forms and setup services are wired here
-    once their feature branches merge; until then their tabs are absent."""
+def build_production(
+    db_path: str | Path,
+    *,
+    workspace_root: str | Path,
+    cdp_url: str,
+    token_path: str | Path,
+) -> Services:
+    """SQLite-backed services sharing one database file.
+
+    ``workspace_root`` is where the normalizer lays out each case's Phase 0
+    folders, ``cdp_url`` the debug Chrome the docket searcher attaches to
+    (it connects when a search runs, not here) and ``token_path`` where the
+    mail importer caches its Gmail OAuth token. The notifier reads its
+    master key from the environment when it needs it, through the feature's
+    own provider; the container never touches it.
+
+    Nothing here opens a browser, a socket or a mailbox; construction only
+    opens the database. The catalog, schedule, forms and setup services
+    have no production class yet and stay ``None``, so their tabs are
+    absent. Once a ``DocketScheduler`` lands it is wrapped in
+    ``_NotifyingScheduler(scheduler, docket, notifier)`` here.
+    """
     auth = ProductionAuthenticator(db_path)
     cases = ProductionCaseRegistry(db_path, auth)
+    docket = ProductionDocketSearcher(db_path, auth, cases, cdp_url=cdp_url)
     return Services(
         authenticator=auth,
         cases=cases,
         intake=ProductionFileIntake(db_path, auth, cases),
+        normalizer=ProductionNormalizer(db_path, auth, cases, workspace_root),
+        docket=docket,
+        mail=ProductionMailImporter(db_path, auth, cases, token_path=token_path),
+        notifier=ProductionNotifier(db_path, auth),
     )
