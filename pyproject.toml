@@ -13,6 +13,7 @@ dependencies = [
     "google-api-python-client>=2.100",  # ProductionMailImporter: Gmail API (read-only scope)
     "google-auth-oauthlib>=1.2",  # ProductionMailImporter: installed-app OAuth consent flow
     "playwright>=1.45",  # ProductionDocketSearcher: drives the human's debug Chrome over CDP
+    "cryptography>=42",  # ProductionNotifier: Fernet-encrypted SMTP password under the master key
 ]
 
 [project.optional-dependencies]

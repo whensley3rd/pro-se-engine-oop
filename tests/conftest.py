@@ -98,7 +98,9 @@ from src.features import (
     ProductionFileIntake,
     ProductionMailImporter,
     ProductionNormalizer,
+    ProductionNotifier,
 )
+
 from src.ui.mocks import MockAuthenticator, MockCaseRegistry, MockFileIntake
 from tests.mail_helpers import FakeMailbox
 from tests.docket_fake import FakePortal
@@ -200,6 +202,33 @@ def _production_docket(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, Dock
     return auth, cases, ProductionDocketSearcher(tmp / "cases.db", auth, cases, portal=portal), portal
 
 
+class _FakeOutbox:
+    """Controller for the notify tests: records what the production class
+    hands its transport and decides whether a master key is available."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[tuple[str, ...], str, str]] = []
+        self.master_key_present = True
+
+    def deliver(
+        self, host: str, port: int, user: str, password: str, recipients: tuple[str, ...], subject: str, body: str
+    ) -> None:
+        self.sent.append((tuple(recipients), subject, body))
+
+    def master_key(self) -> str | None:
+        return "test-master-passphrase" if self.master_key_present else None
+
+
+def _production_notify(tmp: Path) -> tuple[UserAuthenticator, Any, _FakeOutbox]:
+    db = tmp / "cases.db"
+    auth = ProductionAuthenticator(db, pbkdf2_iterations=1_000)  # fast for tests
+    outbox = _FakeOutbox()
+    notifier = ProductionNotifier(
+        db, auth, transport=outbox.deliver, master_key=outbox.master_key, kdf_iterations=1_000  # fast for tests
+    )
+    return auth, notifier, outbox
+
+
 Builder = Callable[[Path], Any]
 
 CASE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_cases, "production": _production_cases}
@@ -208,7 +237,7 @@ NORMALIZE_IMPLEMENTATIONS: dict[str, Builder] = {"production": _production_norma
 CATALOG_IMPLEMENTATIONS: dict[str, Builder] = {}
 DOCKET_IMPLEMENTATIONS: dict[str, Builder] = {"production": _production_docket}
 MAIL_IMPLEMENTATIONS: dict[str, Builder] = {"production": _production_mail}
-NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {}
+NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {"production": _production_notify}
 FORMS_IMPLEMENTATIONS: dict[str, Builder] = {}
 SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {}
 DIAGNOSTICS_IMPLEMENTATIONS: dict[str, Builder] = {}

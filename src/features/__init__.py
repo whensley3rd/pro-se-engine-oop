@@ -11,6 +11,7 @@ from src.features.docket import ProductionDocketSearcher
 from src.features.intake import ProductionFileIntake
 from src.features.mail import ProductionMailImporter
 from src.features.normalize import ProductionNormalizer
+from src.features.notify import ProductionNotifier
 
 __all__ = [
     "ProductionAuthenticator",
@@ -19,4 +20,5 @@ __all__ = [
     "ProductionFileIntake",
     "ProductionMailImporter",
     "ProductionNormalizer",
+    "ProductionNotifier",
 ]
