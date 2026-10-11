@@ -90,13 +90,27 @@ def test_database_opens_read_only_and_reports_its_path(tmp_path: Path):
 def test_missing_or_corrupt_database_is_an_error_not_an_exception(tmp_path: Path):
     missing = ProductionSetupChecker(tmp_path / "nope.db", tmp_path / "debug.log")
     result = _result(missing, CheckId.DATABASE)
-    assert result.status is CheckStatus.ERROR and result.error and result.location == ""
+    assert result.status is CheckStatus.ERROR and result.error and result.location == str(tmp_path / "nope.db")
     assert not (tmp_path / "nope.db").exists(), "a read-only open never creates the store"
 
     corrupt = tmp_path / "corrupt.db"
     corrupt.write_text("this is not a database")
     result = _result(ProductionSetupChecker(corrupt, tmp_path / "debug.log"), CheckId.DATABASE)
-    assert result.status is CheckStatus.ERROR and "not a database" in result.error
+    assert result.status is CheckStatus.ERROR and "not a database" in result.error and result.location == str(corrupt)
+
+
+def test_database_created_by_the_authenticator_opens_read_only(tmp_path: Path):
+    """The real store is made by ProductionAuthenticator; the read-only probe
+    must work while that connection is alive and after it is gone."""
+    from src.features import ProductionAuthenticator
+
+    db = tmp_path / "app.db"
+    auth = ProductionAuthenticator(db, pbkdf2_iterations=1_000)
+    checker = ProductionSetupChecker(db, tmp_path / "debug.log")
+    live = _result(checker, CheckId.DATABASE)
+    assert live.status is CheckStatus.OK and live.location == str(db)
+    del auth
+    assert _result(checker, CheckId.DATABASE).status is CheckStatus.OK
 
 
 def test_log_tail_is_read_from_disk_verbatim(tmp_path: Path):

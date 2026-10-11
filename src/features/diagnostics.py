@@ -90,6 +90,11 @@ class _Environment(ABC):
     def log_path(self) -> str:
         """Where the application log lives, whether or not it exists yet."""
 
+    @property
+    @abstractmethod
+    def database_path(self) -> str:
+        """Where the saved-data file lives, whether or not it opens."""
+
     @abstractmethod
     def locate(self, check: CheckId) -> str | None:
         """Path of an installed tool (``CHROME`` / ``TESSERACT`` /
@@ -100,9 +105,8 @@ class _Environment(ABC):
         """Whether something answers at the debug browser URL."""
 
     @abstractmethod
-    def open_database(self) -> str:
-        """Open the saved-data file read-only and return its path; raise
-        when it will not open."""
+    def open_database(self) -> None:
+        """Open the saved-data file read-only; raise when it will not open."""
 
     @abstractmethod
     def read_log(self) -> str | None:
@@ -122,6 +126,10 @@ class _RealEnvironment(_Environment):
     @property
     def log_path(self) -> str:
         return str(self._log_path)
+
+    @property
+    def database_path(self) -> str:
+        return str(self._db_path)
 
     def locate(self, check: CheckId) -> str | None:
         if check is CheckId.CHROME:
@@ -155,7 +163,7 @@ class _RealEnvironment(_Environment):
             # covers an unparseable URL.
             return False
 
-    def open_database(self) -> str:
+    def open_database(self) -> None:
         # ``mode=ro`` so a diagnostic never creates or alters the store. The
         # connect itself is lazy, so one statement forces sqlite to actually
         # read the header and reject a file that is not a database.
@@ -165,7 +173,6 @@ class _RealEnvironment(_Environment):
             conn.execute("PRAGMA schema_version").fetchone()
         finally:
             conn.close()
-        return str(self._db_path)
 
     def read_log(self) -> str | None:
         if not self._log_path.exists():
@@ -257,10 +264,11 @@ class ProductionSetupChecker(SetupChecker):
         return CheckResult(CheckId.DEBUG_BROWSER, status, required, url)
 
     def _check_database(self, required: bool) -> CheckResult:
+        path = self._env.database_path
         try:
-            path = self._env.open_database()
+            self._env.open_database()
         except (sqlite3.Error, OSError, ValueError) as exc:
-            return CheckResult(CheckId.DATABASE, CheckStatus.ERROR, required, error=str(exc))
+            return CheckResult(CheckId.DATABASE, CheckStatus.ERROR, required, path, str(exc))
         return CheckResult(CheckId.DATABASE, CheckStatus.OK, required, path)
 
     def _app_version(self) -> str:

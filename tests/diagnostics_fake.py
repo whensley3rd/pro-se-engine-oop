@@ -52,6 +52,10 @@ class FakeEnv(_Environment):
     def log_path(self) -> str:
         return self._log_path
 
+    @property
+    def database_path(self) -> str:
+        return self._found[CheckId.DATABASE][1]
+
     def locate(self, check: CheckId) -> str | None:
         status, location, error = self._found[check]
         if status is CheckStatus.ERROR:
@@ -61,11 +65,10 @@ class FakeEnv(_Environment):
     def browser_answers(self, url: str, timeout: float) -> bool:
         return self.browser_up
 
-    def open_database(self) -> str:
-        status, location, error = self._found[CheckId.DATABASE]
-        if status is CheckStatus.OK:
-            return location
-        raise OSError(error or "unable to open database file")
+    def open_database(self) -> None:
+        status, _, error = self._found[CheckId.DATABASE]
+        if status is not CheckStatus.OK:
+            raise OSError(error or "unable to open database file")
 
     def read_log(self) -> str | None:
         if self._log_error:
