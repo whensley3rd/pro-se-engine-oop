@@ -15,8 +15,12 @@ helpers in the "disk access" section and never touching a source tree:
   because matching rules against text is the contract.
 * ``MockNormalizer`` writes PDFs under the workspace it was constructed with,
   ``MockMailImporter`` writes under the destination folder it is given and
-  ``MockDocketSearcher.print_dockets`` under its destination folder, because
-  those contracts' *outputs* are files. Nothing else is written anywhere.
+  ``MockDocketSearcher.print_dockets`` and ``MockFormsDownloader`` under the
+  destination folder they are given, because those contracts' *outputs* are
+  files. Nothing else is written anywhere.
+* ``MockSetupChecker`` creates the documents folder it is asked about and
+  writes and removes a probe file there, because that check *is* a
+  file-system probe by contract.
 
 The catalog stand-ins (registry, vocabulary, rules, classifier, review) share
 one private store so that proposals, inventory and the decision log behave
@@ -30,6 +34,7 @@ import json
 import hashlib
 import itertools
 import mimetypes
+import random
 import re
 import secrets
 from collections import Counter
@@ -38,6 +43,8 @@ from pathlib import Path
 from typing import Sequence
 
 from contracts import (
+    DEFAULT_DEBUG_BROWSER_URL,
+    DEFAULT_LOG_TAIL_LINES,
     DOCKET_PHASE_CASE,
     DOCKET_PHASE_DOWNLOAD,
     DOCKET_PHASE_SEARCH,
@@ -46,8 +53,14 @@ from contracts import (
     INTAKE_PHASE_WALK,
     MAIL_PHASE_FETCH,
     MAIL_PHASE_WRITE,
+    FORMS_PHASE_DOCUMENT,
+    FORMS_PHASE_LISTING,
     MAX_REQUIRED_TERMS,
     MIN_REQUIRED_TERMS,
+    MIN_SCHEDULE_INTERVAL_MINUTES,
+    NC_COUNTIES,
+    OPTIONAL_CHECKS,
+    SCHEDULE_PHASE_SEARCH,
     TEMPLATE_VARIABLES,
     UNKNOWN_PENDING_REVIEW,
     VOCABULARY_FIELDS,
@@ -61,14 +74,20 @@ from contracts import (
     CaseRegistry,
     CaseSettings,
     ChangeRecord,
+    CheckId,
+    CheckResult,
+    CheckStatus,
     ChangeType,
     Classifier,
     ClassifierRun,
     CredentialsNotFoundError,
     DecisionLogEntry,
+    Diagnostics,
     Direction,
+    DocketError,
     DocketEvent,
     DocketPrintResult,
+    DocketScheduler,
     DocketSearcher,
     DocRecord,
     DocType,
@@ -79,6 +98,11 @@ from contracts import (
     FieldSpec,
     FileIntake,
     FileRecord,
+    FormsAbortedError,
+    FormsDownloader,
+    FormsDownloadReport,
+    FormsListing,
+    FormsSiteError,
     ImportAbortedError,
     ImportedMessage,
     ImportReport,
@@ -87,6 +111,7 @@ from contracts import (
     InvalidCaseNumberError,
     InvalidCredentialsError,
     InvalidRuleError,
+    InvalidScheduleError,
     InvalidSearchError,
     PortalError,
     InvalidSettingsError,
@@ -118,6 +143,13 @@ from contracts import (
     Proposal,
     ProposalReview,
     ProposalStateError,
+    ScheduleAbortedError,
+    ScheduledRun,
+    ScheduledRunStatus,
+    ScheduleSettings,
+    ScheduleState,
+    SetupChecker,
+    SetupReport,
     RegistryLoadError,
     Resolution,
     ReviewStatus,
@@ -147,6 +179,7 @@ from contracts import (
     StopCheck,
     StorageError,
     TextHint,
+    UnknownCountyError,
     UnknownDocTypeError,
     UnknownFileError,
     UnknownProposalError,
@@ -2256,3 +2289,361 @@ def _simple_pdf(lines: Sequence[str]) -> bytes:
         out += b"%010d 00000 n \n" % off
     out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
     return bytes(out)
+
+
+# --------------------------------------------------------------------------- #
+# Scheduled docket checks (clock stand-in)
+# --------------------------------------------------------------------------- #
+
+
+class MockClock:
+    """The scheduler's only source of time. Tests move it with ``advance``."""
+
+    def __init__(self, start: datetime | None = None) -> None:
+        self._now = start if start is not None else datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+
+    def now(self) -> datetime:
+        return self._now
+
+    def advance(self, minutes: float) -> None:
+        self._now = self._now + timedelta(minutes=minutes)
+
+
+def _validate_schedule(settings: ScheduleSettings) -> None:
+    if settings.min_interval_minutes < MIN_SCHEDULE_INTERVAL_MINUTES:
+        raise InvalidScheduleError("min_interval_minutes")
+    if settings.max_interval_minutes < settings.min_interval_minutes:
+        raise InvalidScheduleError("max_interval_minutes")
+
+
+class MockDocketScheduler(DocketScheduler):
+    """Per-case schedule over the saved searches of the ``DocketSearcher`` it
+    is built with. Every timestamp comes from ``clock``; the random wait is
+    a whole number of minutes drawn uniformly from the configured range."""
+
+    def __init__(
+        self,
+        authenticator: UserAuthenticator,
+        cases: CaseRegistry,
+        searcher: DocketSearcher,
+        clock: MockClock,
+        rng: random.Random | None = None,
+    ) -> None:
+        self._auth = authenticator
+        self._cases = cases
+        self._searcher = searcher
+        self._clock = clock
+        self._rng = rng if rng is not None else random.Random()
+        self._ids = itertools.count(1)
+        self._settings: dict[int, ScheduleSettings] = {}
+        self._next: dict[int, datetime | None] = {}
+        self._history: dict[int, list[ScheduledRun]] = {}  # case_id -> newest first
+
+    def _arm(self, case_id: int) -> None:
+        settings = self._settings.get(case_id, ScheduleSettings())
+        if not settings.enabled:
+            self._next[case_id] = None
+            return
+        wait = self._rng.randint(settings.min_interval_minutes, settings.max_interval_minutes)
+        self._next[case_id] = self._clock.now() + timedelta(minutes=wait)
+
+    def _last(self, case_id: int) -> ScheduledRun | None:
+        history = self._history.get(case_id)
+        return history[0] if history else None
+
+    def state(self, session: Session, case_id: int) -> ScheduleState:
+        self._cases.get_case(session, case_id)
+        return ScheduleState(
+            case_id,
+            self._settings.get(case_id, ScheduleSettings()),
+            self._next.get(case_id),
+            self._last(case_id),
+        )
+
+    def configure(self, session: Session, case_id: int, settings: ScheduleSettings) -> ScheduleState:
+        self._cases.get_case(session, case_id)
+        _validate_schedule(settings)
+        self._settings[case_id] = settings
+        self._arm(case_id)
+        return self.state(session, case_id)
+
+    def run_due(
+        self,
+        session: Session,
+        case_id: int,
+        on_progress: ProgressCallback | None = None,
+        stop: StopCheck | None = None,
+        on_captcha: CaptchaCallback | None = None,
+    ) -> ScheduledRun | None:
+        self._cases.get_case(session, case_id)
+        due_at = self._next.get(case_id)
+        if not self._settings.get(case_id, ScheduleSettings()).enabled or due_at is None or self._clock.now() < due_at:
+            return None
+        searches = self._searcher.searches(session, case_id)
+        if not searches:
+            self._arm(case_id)
+            return None
+        return self._batch(session, case_id, searches, on_progress, stop, on_captcha)
+
+    def run_now(
+        self,
+        session: Session,
+        case_id: int,
+        on_progress: ProgressCallback | None = None,
+        stop: StopCheck | None = None,
+        on_captcha: CaptchaCallback | None = None,
+    ) -> ScheduledRun:
+        self._cases.get_case(session, case_id)
+        searches = self._searcher.searches(session, case_id)
+        return self._batch(session, case_id, searches, on_progress, stop, on_captcha)
+
+    def history(self, session: Session, case_id: int) -> list[ScheduledRun]:
+        self._cases.get_case(session, case_id)
+        return list(self._history.get(case_id, []))
+
+    def _batch(
+        self,
+        session: Session,
+        case_id: int,
+        searches: Sequence[SavedSearch],
+        on_progress: ProgressCallback | None,
+        stop: StopCheck | None,
+        on_captcha: CaptchaCallback | None,
+    ) -> ScheduledRun:
+        """Run every search in order; one failure never stops the rest."""
+        started = self._clock.now()
+        batch_id = next(self._ids)
+        run_ids: list[int] = []
+        attempted = failed = changes = 0
+
+        def record(status: ScheduledRunStatus) -> ScheduledRun:
+            run = ScheduledRun(
+                batch_id, case_id, started, self._clock.now(), status, attempted, failed, changes, tuple(run_ids)
+            )
+            self._history.setdefault(case_id, []).insert(0, run)
+            self._arm(case_id)
+            return run
+
+        try:
+            for i, search in enumerate(searches):
+                if stop and stop():
+                    raise ScheduleAbortedError()
+                if on_progress:
+                    on_progress(Progress(SCHEDULE_PHASE_SEARCH, i, len(searches), search.label))
+                attempted += 1
+                try:
+                    result = self._searcher.run(session, case_id, search.id, on_progress, stop, on_captcha)
+                except SearchAbortedError as exc:
+                    raise ScheduleAbortedError() from exc
+                except DocketError:
+                    failed += 1
+                    continue
+                run_ids.append(result.id)
+                changes += result.changes_found
+        except ScheduleAbortedError:
+            record(ScheduledRunStatus.ABORTED)
+            raise
+        return record(ScheduledRunStatus.PARTIAL if failed else ScheduledRunStatus.COMPLETE)
+
+
+# --------------------------------------------------------------------------- #
+# Court forms (nccourts.gov stand-in)
+# --------------------------------------------------------------------------- #
+
+
+@dataclasses.dataclass(frozen=True)
+class _FormItem:
+    listing: FormsListing
+    title: str
+    pdf: bytes
+    county: str
+    broken: bool
+
+
+class MockFormsSite:
+    """What ``MockFormsDownloader`` walks. ``publish`` adds one listing item;
+    a ``broken`` item has a detail page without a PDF. Set ``online`` to
+    ``False`` to make every listing fetch fail."""
+
+    def __init__(self) -> None:
+        self._items: list[_FormItem] = []
+        self.online = True
+
+    def publish(
+        self,
+        listing: FormsListing,
+        title: str,
+        *,
+        pdf: bytes = b"%PDF-1.4\n%%EOF\n",
+        county: str = "",
+        broken: bool = False,
+    ) -> None:
+        self._items.append(_FormItem(listing, title, pdf, county, broken))
+
+    def items(self, listing: FormsListing, county: str = "") -> list[_FormItem]:
+        if not self.online:
+            raise FormsSiteError(listing.value)
+        return [i for i in self._items if i.listing is listing and (not county or i.county == county)]
+
+
+def _form_filename(title: str) -> str:
+    stem = re.sub(r'[\\/:*?"<>|]+', "_", title).strip().rstrip(".") or "form"
+    return stem + ".pdf"
+
+
+class MockFormsDownloader(FormsDownloader):
+    def __init__(self, authenticator: UserAuthenticator, cases: CaseRegistry, site: MockFormsSite) -> None:
+        self._auth = authenticator
+        self._cases = cases
+        self._site = site
+
+    def download(
+        self,
+        session: Session,
+        case_id: int,
+        listing: FormsListing,
+        dest_folder: str,
+        county: str = "",
+        on_progress: ProgressCallback | None = None,
+        stop: StopCheck | None = None,
+    ) -> FormsDownloadReport:
+        self._cases.get_case(session, case_id)
+        if county and county not in NC_COUNTIES:
+            raise UnknownCountyError(county)
+        dest = Path(dest_folder)
+        if not dest.is_dir():
+            raise RootNotFoundError(dest_folder)
+        started = _now()
+        if on_progress:
+            on_progress(Progress(FORMS_PHASE_LISTING, 0, 0, listing.value))
+        wanted = county if listing is FormsListing.LOCAL_RULES else ""
+        items = self._site.items(listing, wanted)
+        downloaded = skipped = 0
+        failed: list[str] = []
+        for i, item in enumerate(items):
+            if stop and stop():
+                raise FormsAbortedError()
+            if on_progress:
+                on_progress(Progress(FORMS_PHASE_DOCUMENT, i, len(items), item.title))
+            if item.broken:
+                failed.append(item.title)
+                continue
+            target = dest / _form_filename(item.title)
+            if target.exists():
+                skipped += 1
+                continue
+            try:
+                _write_bytes(target, item.pdf)
+            except (OSError, StorageError):
+                failed.append(item.title)
+                continue
+            downloaded += 1
+        return FormsDownloadReport(
+            case_id, listing, wanted, dest_folder, started, _now(), len(items), downloaded, skipped, tuple(failed)
+        )
+
+
+# --------------------------------------------------------------------------- #
+# Setup checks (machine stand-in)
+# --------------------------------------------------------------------------- #
+
+
+_PROBED_BY_ENV = (CheckId.CHROME, CheckId.TESSERACT, CheckId.GHOSTSCRIPT, CheckId.DATABASE)
+
+
+class MockEnv:
+    """The machine ``MockSetupChecker`` probes: which tools are installed and
+    where, whether a browser answers, and the debug log. A fresh env has the
+    database and nothing else, and no log yet."""
+
+    def __init__(self, log_path: str = "debug.log", database_path: str = "app.db") -> None:
+        self.log_path = log_path
+        self.browser_up = False
+        self._found: dict[CheckId, tuple[CheckStatus, str, str]] = {
+            check: (CheckStatus.MISSING, "", "") for check in _PROBED_BY_ENV
+        }
+        self._found[CheckId.DATABASE] = (CheckStatus.OK, database_path, "")
+        self._log: list[str] | None = None
+        self._log_error = ""
+
+    def install(self, check_id: CheckId, location: str) -> None:
+        self._found[check_id] = (CheckStatus.OK, location, "")
+
+    def remove(self, check_id: CheckId) -> None:
+        self._found[check_id] = (CheckStatus.MISSING, "", "")
+
+    def fail(self, check_id: CheckId, error: str) -> None:
+        _, location, _ = self._found.get(check_id, (CheckStatus.MISSING, "", ""))
+        self._found[check_id] = (CheckStatus.ERROR, location, error)
+
+    def append_log(self, line: str) -> None:
+        if self._log is None:
+            self._log = []
+        self._log.append(line)
+
+    def break_log(self, error: str) -> None:
+        self._log_error = error
+
+    # -- what the checker sees ----------------------------------------------- #
+
+    def probe(self, check_id: CheckId) -> tuple[CheckStatus, str, str]:
+        return self._found[check_id]
+
+    def read_log(self) -> list[str]:
+        """The log lines, or ``OSError`` with the configured text."""
+        if self._log_error:
+            raise OSError(self._log_error)
+        return list(self._log or [])
+
+
+class MockSetupChecker(SetupChecker):
+    """Reads tools, browser, database and log from a ``MockEnv``; the
+    documents-folder check really probes the path it is given, because that
+    check *is* a file-system probe."""
+
+    def __init__(self, env: MockEnv, app_version: str = "0.0.0-mock", frozen_build: bool = False) -> None:
+        self._env = env
+        self._app_version = app_version
+        self._frozen = frozen_build
+
+    def run_checks(
+        self,
+        documents_folder: str = "",
+        debug_browser_url: str = DEFAULT_DEBUG_BROWSER_URL,
+    ) -> SetupReport:
+        results = []
+        for check in CheckId:
+            required = check not in OPTIONAL_CHECKS
+            if check is CheckId.DEBUG_BROWSER:
+                status = CheckStatus.OK if self._env.browser_up else CheckStatus.UNREACHABLE
+                results.append(CheckResult(check, status, required, debug_browser_url))
+            elif check is CheckId.DOCUMENTS_FOLDER:
+                results.append(_probe_folder(documents_folder, required))
+            else:
+                status, location, error = self._env.probe(check)
+                results.append(CheckResult(check, status, required, location, error))
+        return SetupReport(_now(), tuple(results))
+
+    def diagnostics(self, max_lines: int = DEFAULT_LOG_TAIL_LINES) -> Diagnostics:
+        try:
+            lines = self._env.read_log()
+            error = ""
+        except OSError as exc:
+            lines, error = [], str(exc)
+        tail = tuple(lines[-max_lines:]) if max_lines > 0 else ()
+        return Diagnostics(_now(), self._app_version, self._frozen, self._env.log_path, tail, error)
+
+
+def _probe_folder(documents_folder: str, required: bool) -> CheckResult:
+    """Create the folder if missing, write and remove a probe file."""
+    if not documents_folder.strip():
+        return CheckResult(CheckId.DOCUMENTS_FOLDER, CheckStatus.NOT_CONFIGURED, required)
+    folder = Path(documents_folder)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        probe = folder / f".write-probe-{secrets.token_hex(4)}"
+        probe.write_bytes(b"")
+        probe.unlink()
+    except OSError as exc:
+        return CheckResult(CheckId.DOCUMENTS_FOLDER, CheckStatus.ERROR, required, str(folder), str(exc))
+    return CheckResult(CheckId.DOCUMENTS_FOLDER, CheckStatus.OK, required, str(folder))
