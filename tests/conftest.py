@@ -97,6 +97,7 @@ from src.features import (
     ProductionCaseRegistry,
     ProductionDocketSearcher,
     ProductionFileIntake,
+    ProductionFormsDownloader,
     ProductionMailImporter,
     ProductionNormalizer,
     ProductionNotifier,
@@ -123,6 +124,7 @@ from src.ui.mocks import (
 )
 from tests.mail_helpers import FakeMailbox
 from tests.docket_fake import FakePortal
+from tests.forms_fake import FakeFormsSite
 
 AuthFactory = Callable[..., UserAuthenticator]
 
@@ -269,6 +271,13 @@ def _production_docket(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, Dock
     return auth, cases, ProductionDocketSearcher(tmp / "cases.db", auth, cases, portal=portal), portal
 
 
+def _production_forms(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, Any, FakeFormsSite]:
+    """The production downloader wired to the fake nccourts.gov transport."""
+    auth, cases = _production_cases(tmp)
+    site = FakeFormsSite()
+    return auth, cases, ProductionFormsDownloader(auth, cases, transport=site), site
+
+
 class _FakeOutbox:
     """Controller for the notify tests: records what the production class
     hands its transport and decides whether a master key is available."""
@@ -305,7 +314,7 @@ CATALOG_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_catalog}
 DOCKET_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_docket, "production": _production_docket}
 MAIL_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_mail, "production": _production_mail}
 NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_notify, "production": _production_notify}
-FORMS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_forms}
+FORMS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_forms, "production": _production_forms}
 SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_schedule}
 DIAGNOSTICS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_diagnostics}
 
