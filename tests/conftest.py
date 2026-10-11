@@ -100,6 +100,7 @@ from src.features import (
     ProductionMailImporter,
     ProductionNormalizer,
     ProductionNotifier,
+    ProductionSetupChecker,
 )
 from src.ui.mocks import (
     HARNESS_DOC_TYPE,
@@ -123,6 +124,7 @@ from src.ui.mocks import (
 )
 from tests.mail_helpers import FakeMailbox
 from tests.docket_fake import FakePortal
+from tests.diagnostics_fake import FakeEnv
 
 AuthFactory = Callable[..., UserAuthenticator]
 
@@ -286,6 +288,13 @@ class _FakeOutbox:
         return "test-master-passphrase" if self.master_key_present else None
 
 
+def _production_diagnostics(tmp: Path) -> tuple[Any, ...]:
+    """The production checker wired to the fake machine; only the
+    documents-folder check touches the real file system."""
+    env = FakeEnv(log_path=str(tmp / "debug.log"), database_path=str(tmp / "app.db"))
+    return ProductionSetupChecker(tmp / "app.db", env.log_path, env=env), env
+
+
 def _production_notify(tmp: Path) -> tuple[UserAuthenticator, Any, _FakeOutbox]:
     db = tmp / "cases.db"
     auth = ProductionAuthenticator(db, pbkdf2_iterations=1_000)  # fast for tests
@@ -307,7 +316,7 @@ MAIL_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_mail, "production": _p
 NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_notify, "production": _production_notify}
 FORMS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_forms}
 SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_schedule}
-DIAGNOSTICS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_diagnostics}
+DIAGNOSTICS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_diagnostics, "production": _production_diagnostics}
 
 
 def _feature_fixture(name: str, table: dict[str, Builder]):
