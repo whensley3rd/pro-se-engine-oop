@@ -195,3 +195,172 @@ edit it.
 > (`app/setup_check.py`). Add empty implementation tables to
 > `tests/conftest.py` so the new tests skip until a feature lands. Do not
 > change existing contracts. Follow "Session 0: Architect" above.
+
+## B (rerun): Catalog stack
+
+> Section B above was never executed. Run it as written, starting from
+> current `main`: the contracts gained `Case.workspace_path`,
+> `files_unsupported` and docket amendments since it was written, and the
+> mocks for every catalog interface already exist in `src/ui/mocks.py`
+> (`build_mock_catalog`), so read them for the expected behaviour. Register
+> `CATALOG_IMPLEMENTATIONS["production"]` next to the existing "mock" entry.
+
+## D2: Integration wiring (production)
+
+> Worktree `../oop-integration`, branch `integration/production-wiring`. You
+> are the Integration session. Finish `build_production` in
+> `src/container/wiring.py` so `python main.py` runs every production class on
+> `main` today: `ProductionNormalizer`, `ProductionDocketSearcher`,
+> `ProductionMailImporter` and `ProductionNotifier`, alongside the auth /
+> cases / intake already wired.
+>
+> Constructor facts (read the classes, do not guess):
+> `ProductionNormalizer(db_path, authenticator, cases, workspace_root)`;
+> `ProductionDocketSearcher(db_path, authenticator, cases, cdp_url=...)`,
+> never pass a portal, the Playwright transport is private and built at run
+> time; `ProductionMailImporter(db_path, authenticator, cases, token_path=...)`;
+> `ProductionNotifier(db_path, authenticator)`, master key from the
+> environment through its default provider, never logged or printed.
+>
+> Constraints:
+> - `src/container/` is the only package that may import both `src.ui` and
+>   `src.features`. No module-level work at import time.
+> - Configuration (database path, workspace root, CDP URL, mail token path)
+>   is read in `main.py` or the container only, from CLI flags with defaults
+>   under the user's Documents folder. Features and UI never read env or argv.
+> - The Notifier has no screen and no slot in `Services` or `MainWindow`. Do
+>   not add UI. Add a private decorator in `src/container/` that wraps a
+>   `DocketScheduler`, delegates every method, and after `run_due` /
+>   `run_now` collects `DocketSearcher.changes` for each id in
+>   `ScheduledRun.run_ids` and calls `Notifier.send` when non-empty; a
+>   `NotifyError` goes to the application log and never fails the batch.
+>   Wire it in `build_production` once a `DocketScheduler` implementation
+>   exists; until then leave `scheduler=None` and test the decorator against
+>   `MockDocketScheduler` + `MockNotifier`.
+> - Services with no production class yet (classifier, review, scheduler,
+>   forms, setup) stay `None`; the UI hides their tabs.
+> - Add `tests/test_wiring.py`: `build_mock()` has no `None` field;
+>   `build_production(tmp_path / "app.db", ...)` constructs without network
+>   or browser and returns the four newly wired services as the right
+>   contract types.
+>
+> Done: `python main.py --mock`, `python main.py --db <tmp>` (login works,
+> tabs for wired services appear), `python -m pytest` and
+> `python tools/validate_boundaries.py` pass; committed on the branch; final
+> message lists what is wired, what is still `None`, and any contract change
+> you propose (do not make one yourself).
+
+## H: Forms downloader (feature)
+
+> Worktree `../oop-forms`, branch `feature/forms`. Implement
+> `contracts.FormsDownloader` as `ProductionFormsDownloader` in
+> `src/features/forms.py`, porting
+> `pro-se-litigation-engine/app/forms_scraper.py` (listing pagination, detail
+> page, PDF discovery, title-to-filename, skip-existing). Read
+> `contracts/forms.py`, `tests/test_contract_forms.py` and
+> `MockFormsDownloader` / `MockFormsSite` in `src/ui/mocks.py` first.
+>
+> Constraints:
+> - Counties arrive as names from `NC_COUNTIES`; the Drupal taxonomy id table
+>   stays private in your module. Unknown county => `UnknownCountyError`
+>   before any request, for both listings.
+> - Never overwrite a file in `dest_folder`; an existing name is `skipped`. A
+>   detail page without a PDF or a failed download goes in `failed` and the
+>   run continues; only an unreachable or unparseable listing raises
+>   `FormsSiteError`. `stop()` => `FormsAbortedError`.
+> - Progress phases `FORMS_PHASE_LISTING` then `FORMS_PHASE_DOCUMENT` with
+>   `total` = items listed.
+> - Put HTTP behind a private transport so the contract tests can drive the
+>   class through a fake site: register `FORMS_IMPLEMENTATIONS["production"]`
+>   in `tests/conftest.py` with a builder wiring your class to a fake
+>   transport that exposes the `site.publish(...)` / `site.online` surface
+>   from the conftest docstring. Keep both the "mock" and "production"
+>   entries.
+> - Dependency: `requests` (add to `pyproject.toml` with a comment naming this
+>   feature). No UI code, no display strings.
+>
+> Follow "Session B, C, ...: Feature" and the parallel-session rules above.
+
+## I: Docket scheduler (feature)
+
+> Worktree `../oop-schedule`, branch `feature/schedule`. Implement
+> `contracts.DocketScheduler` as `ProductionDocketScheduler` in
+> `src/features/schedule.py`. The legacy behaviour is the QTimer policy in
+> `pro-se-litigation-engine/app/gui.py` (`_scheduled_run`,
+> `_restart_schedule_timer`). Read `contracts/schedule.py`,
+> `tests/test_contract_schedule.py` and `MockDocketScheduler` in
+> `src/ui/mocks.py` first.
+>
+> Constraints:
+> - Constructor `(db_path, authenticator, cases, searcher: DocketSearcher,
+>   clock, rng=None)`. Every timestamp comes from `clock.now()` (aware UTC);
+>   the production clock is a tiny private class over `datetime.now(UTC)`
+>   that the container supplies. Nothing here starts a thread or timer; the
+>   caller polls `run_due`.
+> - Per-case settings and state in SQLite (same database file). Validate
+>   intervals: min >= `MIN_SCHEDULE_INTERVAL_MINUTES`, max >= min, else
+>   `InvalidScheduleError` with nothing saved.
+> - Batch: every saved search of the case in creation order through
+>   `searcher.run(...)`, forwarding `on_progress` / `stop` / `on_captcha`;
+>   emit `SCHEDULE_PHASE_SEARCH` ticks (total = search count, current =
+>   label). `DocketError` per search => counted failed, batch `PARTIAL`;
+>   `SearchAbortedError` => record `ABORTED`, raise `ScheduleAbortedError`.
+>   `run_ids` holds only completed runs. Re-arm after every batch; a due case
+>   with no searches re-arms silently and returns `None`.
+> - Register `SCHEDULE_IMPLEMENTATIONS["production"]` in `tests/conftest.py`:
+>   `(auth, cases, ProductionDocketSearcher wired to the fake portal exactly
+>   as DOCKET_IMPLEMENTATIONS["production"] does, your scheduler, portal,
+>   clock)` with a fake clock exposing `now()` / `advance(minutes)`. Keep both
+>   entries.
+> - No UI code, no display strings, no notifications (the container does
+>   that).
+>
+> Follow "Session B, C, ...: Feature" and the parallel-session rules above.
+
+## J: Setup checker (feature)
+
+> Worktree `../oop-diagnostics`, branch `feature/diagnostics`. Implement
+> `contracts.SetupChecker` as `ProductionSetupChecker` in
+> `src/features/diagnostics.py`, porting
+> `pro-se-litigation-engine/app/setup_check.py` and the `find_chrome` /
+> `cdp_reachable` helpers from `app/scraper.py`. Read
+> `contracts/diagnostics.py`, `tests/test_contract_diagnostics.py` and
+> `MockSetupChecker` / `MockEnv` in `src/ui/mocks.py` first.
+>
+> Constraints:
+> - Results are machine data only: `CheckId`, `CheckStatus`, `required`,
+>   `location`, raw `error`. No sentences. `run_checks` and `diagnostics`
+>   take no session and never raise; a database that will not open is a
+>   `CheckResult` with `ERROR`, not an exception.
+> - One `CheckResult` per `CheckId` in enum order. Documents folder:
+>   `NOT_CONFIGURED` when empty, else create if missing, write and remove a
+>   probe file, `OK` with the path or `ERROR` with the OSError text. Debug
+>   browser: GET `<url>/json/version` with a short timeout => `OK` or
+>   `UNREACHABLE`. Tools: `shutil.which` plus the Chrome install paths from
+>   the original => `OK` with the path or `MISSING`. Database: open the
+>   SQLite file read-only => `OK` with its path or `ERROR`.
+> - `diagnostics(max_lines)`: last lines of the application log verbatim,
+>   `log_error` with the raw text if unreadable, `frozen_build` from
+>   `sys.frozen`, `app_version` from package metadata.
+> - Put the probes behind a private environment object so the contract tests
+>   can inject a fake: register `DIAGNOSTICS_IMPLEMENTATIONS["production"]`
+>   in `tests/conftest.py` with a builder wiring your class to a fake env
+>   exposing the `env.install / remove / fail / browser_up / log_path /
+>   append_log / break_log` surface from the conftest docstring. Keep both
+>   entries. The documents-folder check hits the real file system in both.
+> - No UI code, no display strings, no print.
+>
+> Follow "Session B, C, ...: Feature" and the parallel-session rules above.
+
+## K: Notification settings screen (UI)
+
+> Worktree `../oop-ui-notify`, branch `ui/notify-settings`. Add a Tk settings
+> screen for `contracts.Notifier` (SMTP host, port, user, recipients, a
+> password field that is never read back, a "Send test" button) and an
+> optional `notifier` keyword argument to `MainWindow` and
+> `src.container.Services`, like the other services. `MockNotifier` already
+> exists; wire it in `build_mock`. Follow "Session A: UI": parse input, one
+> interface call per handler, render the result or the exception through
+> `src/ui/errors.py` (rows for the notify exceptions exist). `has_password`
+> is the only password information shown. Run `python main.py --mock` and
+> `python -m pytest` before you finish.
