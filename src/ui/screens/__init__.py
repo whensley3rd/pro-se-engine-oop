@@ -5,10 +5,13 @@ renders the result or the error through the shell (the main window)."""
 from src.ui.screens.base import Screen, Shell
 from src.ui.screens.classify import ClassifyScreen
 from src.ui.screens.docket import DocketScreen
+from src.ui.screens.forms import FormsScreen
 from src.ui.screens.intake import IntakeScreen
 from src.ui.screens.mail import MailScreen
 from src.ui.screens.normalize import NormalizeScreen
 from src.ui.screens.review import ReviewScreen
+from src.ui.screens.schedule import ScheduleScreen
+from src.ui.screens.setup import SetupScreen
 
 __all__ = [
     "Screen",
@@ -19,4 +22,7 @@ __all__ = [
     "ReviewScreen",
     "DocketScreen",
     "MailScreen",
+    "ScheduleScreen",
+    "FormsScreen",
+    "SetupScreen",
 ]

@@ -16,6 +16,8 @@ from pathlib import Path
 import pytest
 
 from contracts import (
+    CheckId,
+    FormsListing,
     InvalidScheduleError,
     UnknownCountyError,
     AppError,
@@ -43,12 +45,18 @@ from src.ui.mocks import (
     DEMO_USERNAME,
     MockAuthenticator,
     MockCaseRegistry,
+    MockClock,
+    MockDocketScheduler,
     MockDocketSearcher,
+    MockEnv,
     MockFileIntake,
+    MockFormsDownloader,
+    MockFormsSite,
     MockMailbox,
     MockMailImporter,
     MockNormalizer,
     MockPortal,
+    MockSetupChecker,
     build_mock_catalog,
 )
 from src.ui.pause_dialog import PauseDialog
@@ -84,6 +92,9 @@ class Harness:
     cases: CaseRegistry
     portal: MockPortal
     mailbox: MockMailbox
+    site: MockFormsSite
+    env: MockEnv
+    clock: MockClock
     tmp: Path
 
 
@@ -95,6 +106,10 @@ def harness(tmp_path: Path) -> Harness:
     _registry, _vocabulary, _rules, classifier, review = build_mock_catalog(auth, cases, intake)
     portal = MockPortal()
     mailbox = MockMailbox(credentials_path=str(tmp_path / "mock-credentials.json"))
+    docket = MockDocketSearcher(auth, cases, portal)
+    site = MockFormsSite()
+    env = MockEnv(log_path=str(tmp_path / "debug.log"), database_path=str(tmp_path / "app.db"))
+    clock = MockClock()
     try:
         win = MainWindow(
             authenticator=auth,
@@ -103,13 +118,16 @@ def harness(tmp_path: Path) -> Harness:
             normalizer=MockNormalizer(auth, cases, tmp_path / "workspace"),
             classifier=classifier,
             review=review,
-            docket=MockDocketSearcher(auth, cases, portal),
+            docket=docket,
             mail=MockMailImporter(auth, cases, mailbox),
+            scheduler=MockDocketScheduler(auth, cases, docket, clock),
+            forms=MockFormsDownloader(auth, cases, site),
+            setup=MockSetupChecker(env),
         )
     except tk.TclError as exc:  # no display
         pytest.skip(f"Tk unavailable: {exc}")
     win._root.withdraw()
-    yield Harness(win, cases, portal, mailbox, tmp_path)
+    yield Harness(win, cases, portal, mailbox, site, env, clock, tmp_path)
     win.destroy()
 
 
@@ -155,7 +173,7 @@ def test_login_logout_flow(window):
     _login(window)
     assert "Welcome" in window._status.get()
     assert [window._tabs.tab(t, "text") for t in window._tabs.tabs()] == [
-        "Intake", "Normalize", "Classify", "Review", "Docket", "Mail",
+        "Intake", "Normalize", "Classify", "Review", "Docket", "Mail", "Schedule", "Forms", "Setup",
     ]
     window._on_logout()
     assert window._session is None
@@ -602,3 +620,118 @@ def test_mail_connect_search_import(harness: Harness):
     assert "0 imported, 1 skipped" in window._status.get()
     screen._on_disconnect()
     assert "Disconnected" in window._status.get()
+
+
+# --------------------------------------------------------------------------- #
+# Schedule, forms, setup
+# --------------------------------------------------------------------------- #
+
+
+def test_schedule_configure_run_now_and_run_due(harness: Harness):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    screen = window._schedule_screen
+    docket = window._docket_screen
+    harness.portal.publish("20CVD006144-590", style="HENSLEY V. CIONE", status="Pending")
+    docket._label.set("my case")
+    docket._case_number.set("20CVD006144-590")
+    docket._mode.set("Case number")
+    docket._on_save()
+
+    screen._on_run_due()
+    assert "Nothing is due" in window._status.get()
+    screen._min.set("x")
+    screen._on_configure()
+    assert "whole numbers" in window._status.get()
+    screen._enabled.set(True)
+    screen._min.set("2")
+    screen._max.set("5")
+    screen._on_configure()
+    assert "at least 5" in window._status.get()
+    screen._min.set("5")
+    screen._on_configure()
+    assert "Next run" in window._status.get() and "next run" in screen._state.cget("text")
+
+    screen._on_run_now()
+    assert "Batch 1 complete: 1 search(es) run, 0 failed, 0 change(s)" in window._status.get()
+    assert [r[3] for r in screen._history.rows()] == ["complete"]
+    screen._on_run_due()
+    assert "Nothing is due" in window._status.get()
+    harness.clock.advance(5)
+    harness.portal.update("20CVD006144-590", status="Disposed")
+    screen._on_run_due()
+    assert "Batch 2 complete: 1 search(es) run, 0 failed, 1 change(s)" in window._status.get()
+    assert [r[0] for r in screen._history.rows()] == ["2", "1"]
+
+    harness.portal.failing.add("20CVD006144-590")
+    screen._on_run_now()
+    assert "Batch 3 partial: 1 search(es) run, 1 failed" in window._status.get()
+
+
+def test_forms_download_skips_and_validates_county(harness: Harness):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    screen = window._forms_screen
+    harness.site.publish(FormsListing.AOC_FORMS, "Civil Summons", pdf=b"%PDF-1.4\n%%EOF\n")
+    harness.site.publish(FormsListing.LOCAL_RULES, "Wake Rules", county="Wake")
+
+    screen._on_download()
+    assert "destination folder" in window._status.get()
+    screen._dest.insert(0, str(harness.tmp))
+    screen._on_download()
+    assert "1 saved, 0 skipped, 0 failed" in window._status.get()
+    assert (harness.tmp / "Civil Summons.pdf").read_bytes() == b"%PDF-1.4\n%%EOF\n"
+    screen._on_download()
+    assert "0 saved, 1 skipped" in window._status.get()
+
+    screen._listing.set("Local rules and forms (by county)")
+    screen._county.set("Narnia")
+    screen._on_download()
+    assert "Narnia" in window._status.get()
+    screen._county.set("Wake")
+    screen._on_download()
+    assert "1 saved" in window._status.get()
+    assert [r[1:3] for r in screen._reports.rows()] == [("local_rules", "Wake"), ("aoc_forms", ""), ("aoc_forms", "")]
+
+    harness.site.online = False
+    screen._on_download()
+    assert "NC Courts site" in window._status.get()
+
+
+def test_setup_checks_probe_and_diagnostics_tail(harness: Harness):
+    window = harness.window
+    _login(window)
+    screen = window._setup_screen
+    assert len(screen._results.rows()) == 6, "checks run when the tab refreshes"
+    screen._on_run_checks()
+    rows = screen._results.rows()
+    assert [r[0] for r in rows] == ["Chrome", "Debug browser", "Tesseract OCR", "Ghostscript", "Documents folder", "Saved data"]
+    assert "Not ready: Chrome" in window._status.get()
+    assert rows[4][2] == "Not configured" and rows[5][2] == "OK"
+
+    harness.env.install(CheckId.CHROME, r"C:\chrome.exe")
+    screen._documents.insert(0, str(harness.tmp / "Docs"))
+    screen._on_run_checks()
+    assert window._status.get() == "Ready."
+    assert (harness.tmp / "Docs").is_dir() and list((harness.tmp / "Docs").iterdir()) == []
+
+    blocker = harness.tmp / "file.txt"
+    blocker.write_text("x")
+    screen._documents.delete(0, "end")
+    screen._documents.insert(0, str(blocker))
+    screen._on_run_checks()
+    assert "Not ready: Documents folder" in window._status.get()
+    assert screen._results.rows()[4][2] == "Error" and screen._results.rows()[4][4]
+
+    harness.env.append_log("line one")
+    harness.env.append_log("line two")
+    screen._on_diagnostics()
+    assert screen.log_text() == "line one\nline two"
+    screen._max_lines.set("1")
+    screen._on_diagnostics()
+    assert screen.log_text() == "line two" and "Loaded 1 log line(s)" in window._status.get()
+    harness.env.break_log("Permission denied")
+    screen._on_diagnostics()
+    assert "Permission denied" in screen._facts.cget("text") and screen.log_text() == ""

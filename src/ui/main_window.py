@@ -23,13 +23,16 @@ from contracts import (
     AppError,
     CaseRegistry,
     Classifier,
+    DocketScheduler,
     DocketSearcher,
     FileIntake,
+    FormsDownloader,
     MailImporter,
     Normalizer,
     ProposalReview,
     Session,
     SessionExpiredError,
+    SetupChecker,
     UserAuthenticator,
 )
 
@@ -37,11 +40,14 @@ from src.ui.errors import describe_error
 from src.ui.screens import (
     ClassifyScreen,
     DocketScreen,
+    FormsScreen,
     IntakeScreen,
     MailScreen,
     NormalizeScreen,
     ReviewScreen,
+    ScheduleScreen,
     Screen,
+    SetupScreen,
 )
 
 
@@ -52,8 +58,8 @@ class MainWindow:
         authenticator: Any ``UserAuthenticator`` implementation.
         cases: Any ``CaseRegistry`` implementation.
         intake: Any ``FileIntake`` implementation.
-        normalizer, classifier, review, docket, mail: Optional services; a
-            tab appears for each one supplied.
+        normalizer, classifier, review, docket, mail, scheduler, forms, setup:
+            Optional services; a tab appears for each one supplied.
         title: Window title.
     """
 
@@ -67,6 +73,9 @@ class MainWindow:
         review: ProposalReview | None = None,
         docket: DocketSearcher | None = None,
         mail: MailImporter | None = None,
+        scheduler: DocketScheduler | None = None,
+        forms: FormsDownloader | None = None,
+        setup: SetupChecker | None = None,
         title: str = "Pro Se Engine",
     ) -> None:
         self._auth = authenticator
@@ -78,6 +87,9 @@ class MainWindow:
             "review": review,
             "docket": docket,
             "mail": mail,
+            "scheduler": scheduler,
+            "forms": forms,
+            "setup": setup,
         }
         self._session: Session | None = None
         self._case_id: int | None = None
@@ -196,6 +208,9 @@ class MainWindow:
         self._review_screen = self._optional(ReviewScreen, "review")
         self._docket_screen = self._optional(DocketScreen, "docket")
         self._mail_screen = self._optional(MailScreen, "mail")
+        self._schedule_screen = self._optional(ScheduleScreen, "scheduler")
+        self._forms_screen = self._optional(FormsScreen, "forms")
+        self._setup_screen = self._optional(SetupScreen, "setup")
 
     def _optional(self, screen_type: type, key: str) -> Screen | None:
         service = self._services[key]

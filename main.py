@@ -32,6 +32,9 @@ def main(argv: list[str] | None = None) -> None:
         review=services.review,
         docket=services.docket,
         mail=services.mail,
+        scheduler=services.scheduler,
+        forms=services.forms,
+        setup=services.setup,
     )
 
     # 3. Run
