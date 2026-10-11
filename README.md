@@ -39,7 +39,7 @@ src/
     pause_dialog.py   The classifier pause: payload in SCANNER section 3 order; Skip / Reload / Abort only
     widgets.py        Table, Field and the display formatters shared by screens and dialogs
     errors.py         The only exception -> human text table
-    mocks.py          Contract-complete in-memory implementations of every contract except Notifier
+    mocks.py          Contract-complete in-memory implementations of every contract
   features/           The Workers. Concrete implementations of contracts/.
     auth.py           ProductionAuthenticator (SQLite, PBKDF2)
     cases.py          ProductionCaseRegistry (SQLite)

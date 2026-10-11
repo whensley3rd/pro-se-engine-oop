@@ -115,6 +115,8 @@ from src.ui.mocks import (
     MockMailbox,
     MockMailImporter,
     MockNormalizer,
+    MockNotifier,
+    MockOutbox,
     MockPortal,
     MockSetupChecker,
     build_mock_catalog,
@@ -222,6 +224,12 @@ def _mock_mail(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, MailImporter
     return auth, cases, MockMailImporter(auth, cases, mailbox), mailbox
 
 
+def _mock_notify(tmp: Path) -> tuple[UserAuthenticator, Notifier, MockOutbox]:
+    auth = MockAuthenticator()
+    outbox = MockOutbox()
+    return auth, MockNotifier(auth, outbox), outbox
+
+
 def _mock_schedule(tmp: Path) -> tuple[Any, ...]:
     auth, cases = _mock_cases(tmp)
     portal = MockPortal()
@@ -296,7 +304,7 @@ NORMALIZE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_normalize, "produ
 CATALOG_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_catalog}
 DOCKET_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_docket, "production": _production_docket}
 MAIL_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_mail, "production": _production_mail}
-NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {"production": _production_notify}
+NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_notify, "production": _production_notify}
 FORMS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_forms}
 SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_schedule}
 DIAGNOSTICS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_diagnostics}

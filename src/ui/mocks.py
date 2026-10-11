@@ -82,6 +82,7 @@ from contracts import (
     ClassifierRun,
     CredentialsNotFoundError,
     DecisionLogEntry,
+    DeliveryError,
     Diagnostics,
     Direction,
     DocketError,
@@ -108,6 +109,7 @@ from contracts import (
     ImportReport,
     IntakeAbortedError,
     IntakeBatch,
+    InvalidRecipientError,
     InvalidCaseNumberError,
     InvalidCredentialsError,
     InvalidRuleError,
@@ -120,6 +122,7 @@ from contracts import (
     MailImporter,
     MailQuery,
     MailSummary,
+    MasterKeyMissingError,
     ManifestEntry,
     MatchMode,
     MatchStatus,
@@ -128,8 +131,13 @@ from contracts import (
     NormalizeAbortedError,
     NormalizeReport,
     Normalizer,
+    NoChangesError,
     NormalizeStep,
+    NotConfiguredError,
     NotConnectedError,
+    NotificationReceipt,
+    NotificationSettings,
+    Notifier,
     OcrQualityStatus,
     Party,
     PartyRole,
@@ -2209,6 +2217,104 @@ class MockMailImporter(MailImporter):
         self._auth.current_user(session)
         self._cases.get_case(session, case_id)
         return list(self._imported.get(case_id, []))
+
+
+# --------------------------------------------------------------------------- #
+# Change notifications (SMTP stand-in)
+# --------------------------------------------------------------------------- #
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class MockOutbox:
+    """What ``MockNotifier`` delivers through. ``sent`` records every message
+    as ``(recipients, subject, body)``. ``master_key_present`` is the machine
+    having a master key to encrypt the SMTP password with; ``offline`` makes
+    delivery fail."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[tuple[str, ...], str, str]] = []
+        self.master_key_present = True
+        self.offline = False
+
+    def deliver(self, recipients: Sequence[str], subject: str, body: str) -> None:
+        if self.offline:
+            raise OSError("smtp unreachable")
+        self.sent.append((tuple(recipients), subject, body))
+
+
+class MockNotifier(Notifier):
+    """Settings in memory, one message per ``send``. The password is held
+    only as "stored or not": it is never returned, never put in a message
+    and never written anywhere."""
+
+    def __init__(self, authenticator: UserAuthenticator, outbox: MockOutbox) -> None:
+        self._auth = authenticator
+        self._outbox = outbox
+        self._settings = NotificationSettings()
+        self._password: str | None = None
+
+    def _view(self) -> NotificationSettings:
+        return dataclasses.replace(self._settings, has_password=self._password is not None)
+
+    def settings(self, session: Session) -> NotificationSettings:
+        self._auth.current_user(session)
+        return self._view()
+
+    def configure(
+        self, session: Session, settings: NotificationSettings, password: str | None = None
+    ) -> NotificationSettings:
+        self._auth.current_user(session)
+        if not 1 <= settings.smtp_port <= 65535:
+            raise InvalidRecipientError(str(settings.smtp_port))
+        for recipient in settings.recipients:
+            if not _EMAIL_RE.match(recipient):
+                raise InvalidRecipientError(recipient)
+        self._settings = dataclasses.replace(
+            settings,
+            smtp_host=settings.smtp_host.strip(),
+            smtp_user=settings.smtp_user.strip(),
+            recipients=tuple(r.strip() for r in settings.recipients),
+            has_password=False,
+        )
+        if password is None:
+            return self._view()
+        if password == "":
+            self._password = None
+            return self._view()
+        if not self._outbox.master_key_present:
+            raise MasterKeyMissingError()
+        self._password = password
+        return self._view()
+
+    def _ready(self) -> NotificationSettings:
+        s = self._settings
+        if not s.smtp_user or self._password is None or not s.recipients:
+            raise NotConfiguredError()
+        if not self._outbox.master_key_present:
+            raise MasterKeyMissingError()
+        return s
+
+    def _deliver(self, subject: str, body: str, change_count: int) -> NotificationReceipt:
+        s = self._ready()
+        try:
+            self._outbox.deliver(s.recipients, subject, body)
+        except OSError as exc:
+            raise DeliveryError(str(exc)) from exc
+        return NotificationReceipt(_now(), s.recipients, change_count)
+
+    def send(self, session: Session, changes: Sequence[ChangeRecord]) -> NotificationReceipt:
+        self._auth.current_user(session)
+        if not changes:
+            raise NoChangesError()
+        lines = [f"{c.case_number}: {c.change_type.value} {c.old_value!r} -> {c.new_value!r}" for c in changes]
+        cases = sorted({c.case_number for c in changes})
+        subject = f"Docket changes: {len(changes)} change(s) in {', '.join(cases)}"
+        return self._deliver(subject, "\n".join(lines), len(changes))
+
+    def send_test(self, session: Session) -> NotificationReceipt:
+        self._auth.current_user(session)
+        return self._deliver("Test notification", "Notifications are configured correctly.", 0)
 
 
 # --------------------------------------------------------------------------- #
