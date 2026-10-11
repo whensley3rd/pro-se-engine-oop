@@ -1,0 +1,195 @@
+"""Behaviour of ``ProductionDocketSearcher`` beyond the contract tests:
+failure recording, CAPTCHA gating, docket printing. Driven through the
+``FakePortal`` knobs, so these are production-only."""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from contracts import (
+    BrowserUnavailableError,
+    CaptchaUnsolvedError,
+    ChangeType,
+    InvalidSearchError,
+    PortalError,
+    RootNotFoundError,
+    SearchAbortedError,
+    SearchMode,
+    SearchParams,
+    SearchRunStatus,
+)
+from src.features import ProductionAuthenticator, ProductionCaseRegistry, ProductionDocketSearcher
+from src.features.docket import _parse_portal_date, _resolve_status
+from tests.docket_fake import FakePortal
+
+PARAMS = SearchParams(mode=SearchMode.ATTORNEY, bar_number="12345")
+EVENT = ("1", date(2020, 5, 1), "Complaint", "Plaintiff", "", "05/01/2020 09:00 AM")
+
+
+@pytest.fixture
+def world(tmp_path: Path):
+    db = tmp_path / "cases.db"
+    auth = ProductionAuthenticator(db, pbkdf2_iterations=1_000)
+    cases = ProductionCaseRegistry(db, auth)
+    portal = FakePortal()
+    searcher = ProductionDocketSearcher(db, auth, cases, portal=portal)
+    auth.register("alice", "correct horse")
+    session = auth.login("alice", "correct horse")
+    case = cases.create_case(session, "20-CVD-6144-590")
+    portal.publish("20CVD006144-590", style="HENSLEY V. CIONE", status="03/31/2026 · Pending",
+                   filed_date=date(2020, 5, 1), judge="Culler, Jena", events=(EVENT,))
+    search = searcher.save_search(session, case.id, "s", PARAMS)
+    return searcher, portal, session, case, search
+
+
+# --------------------------------------------------------------------------- #
+# runs
+# --------------------------------------------------------------------------- #
+
+
+def test_browser_down_records_no_run(world):
+    searcher, portal, session, case, search = world
+    portal.browser_available = False
+    with pytest.raises(BrowserUnavailableError):
+        searcher.run(session, case.id, search.id)
+    assert searcher.runs(session, case.id, search.id) == []
+
+
+def test_portal_failure_records_failed_run_with_case_number(world):
+    searcher, portal, session, case, search = world
+    portal.publish("21CVD000001-590", status="Pending")
+    portal.failing.add("21CVD000001-590")
+    with pytest.raises(PortalError):
+        searcher.run(session, case.id, search.id)
+    (run,) = searcher.runs(session, case.id, search.id)
+    assert run.status is SearchRunStatus.FAILED
+    assert "21CVD000001-590" in run.error and run.finished_at is not None
+    assert run.cases_seen == 1, "the case fetched before the failure stays persisted"
+    assert [c.case_number for c in searcher.cases(session, case.id, search.id)] == ["20CVD006144-590"]
+    assert not portal.connected, "the browser is released on failure"
+
+
+def test_captcha_without_hook_fails_the_run(world):
+    searcher, portal, session, case, search = world
+    portal.captcha_pending = True
+    with pytest.raises(CaptchaUnsolvedError):
+        searcher.run(session, case.id, search.id)
+    (run,) = searcher.runs(session, case.id, search.id)
+    assert run.status is SearchRunStatus.FAILED
+
+
+def test_captcha_hook_blocks_until_solved(world):
+    searcher, portal, session, case, search = world
+    portal.captcha_pending = True
+
+    def solve() -> None:
+        portal.captcha_pending = False
+
+    run = searcher.run(session, case.id, search.id, on_captcha=solve)
+    assert run.status is SearchRunStatus.COMPLETE and portal.captchas_solved == 1
+
+
+def test_aborted_first_run_does_not_become_the_baseline(world):
+    searcher, portal, session, case, search = world
+    portal.publish("21CVD000001-590", status="Pending")
+    calls = iter([False, False, True])  # search, first case, then stop
+    with pytest.raises(SearchAbortedError):
+        searcher.run(session, case.id, search.id, stop=lambda: next(calls))
+    assert len(searcher.cases(session, case.id, search.id)) == 1, "an aborted run keeps what it got"
+    run = searcher.run(session, case.id, search.id)
+    assert run.changes_found == 0, "the first complete run is the baseline"
+    portal.update("21CVD000001-590", status="Disposed")
+    run = searcher.run(session, case.id, search.id)
+    assert {c.change_type for c in searcher.changes(session, case.id, run.id)} == {ChangeType.STATUS}
+
+
+def test_status_date_prefix_is_stripped_and_dates_parsed(world):
+    searcher, portal, session, case, search = world
+    searcher.run(session, case.id, search.id)
+    (rec,) = searcher.cases(session, case.id, search.id)
+    assert rec.status == "Pending" and rec.filed_date == date(2020, 5, 1)
+    assert rec.events[0].event_date == date(2020, 5, 1) and rec.events[0].created_text == "05/01/2020 09:00 AM"
+
+
+def test_every_field_change_is_typed(world):
+    searcher, portal, session, case, search = world
+    searcher.run(session, case.id, search.id)
+    portal.update("20CVD006144-590", style="X V. Y", case_type="CVD", filed_date=date(2020, 6, 1),
+                  location="Wake", judge="Someone Else")
+    run = searcher.run(session, case.id, search.id)
+    changes = searcher.changes(session, case.id, run.id)
+    assert [c.change_type for c in changes] == [
+        ChangeType.STYLE, ChangeType.CASE_TYPE, ChangeType.FILED_DATE, ChangeType.LOCATION, ChangeType.JUDGE
+    ]
+    filed = next(c for c in changes if c.change_type is ChangeType.FILED_DATE)
+    assert (filed.old_value, filed.new_value) == ("2020-05-01", "2020-06-01")
+
+
+def test_interrupted_run_is_failed_on_next_start(tmp_path: Path, world):
+    searcher, portal, session, case, search = world
+    portal.failing.add("20CVD006144-590")
+    with pytest.raises(PortalError):
+        searcher.run(session, case.id, search.id)
+    searcher._db.execute("UPDATE docket_runs SET status = 'running', finished_at = NULL")  # simulate a crash
+    searcher._db.commit()
+    reopened = ProductionDocketSearcher(tmp_path / "cases.db", searcher._auth, searcher._cases, portal=portal)
+    (run,) = reopened.runs(session, case.id, search.id)
+    assert run.status is SearchRunStatus.FAILED and run.error == "interrupted" and run.finished_at is not None
+
+
+def test_unknown_status_rejected_and_labels_resolve(world):
+    searcher, portal, session, case, search = world
+    with pytest.raises(InvalidSearchError):
+        searcher.save_search(session, case.id, "x", SearchParams(mode=SearchMode.ATTORNEY, bar_number="1", status="Bogus"))
+    saved = searcher.save_search(session, case.id, "x", SearchParams(mode=SearchMode.ATTORNEY, bar_number="1", status="Pending"))
+    assert saved.params.status == "Pending", "params round-trip as given; the code is resolved at portal time"
+    assert _resolve_status("pending") == _resolve_status("PEND") == "PEND" and _resolve_status("") == ""
+    assert _parse_portal_date("5/1/2020") == date(2020, 5, 1) and _parse_portal_date("not a date") is None
+
+
+# --------------------------------------------------------------------------- #
+# docket printing
+# --------------------------------------------------------------------------- #
+
+
+def test_print_dockets_skips_a_case_that_already_has_a_docket(world, tmp_path: Path):
+    searcher, portal, session, case, search = world
+    dest = tmp_path / "out"
+    with pytest.raises(RootNotFoundError):
+        searcher.print_dockets(session, case.id, search.id, str(dest))
+    dest.mkdir()
+
+    result = searcher.print_dockets(session, case.id, search.id, str(dest))
+    case_dir = dest / "Cases" / "CaseNo20CVD006144-590"
+    files = sorted(p.name for p in case_dir.iterdir())
+    assert (result.saved, result.failed, result.dest_folder) == (1, 0, str(dest))
+    assert result.finished_at.tzinfo is not None
+    assert len(files) == 1 and files[0].endswith("-Docket-CaseNo20CVD006144-590.pdf")
+    assert (case_dir / files[0]).read_bytes().startswith(b"%PDF-")
+
+    portal.update("20CVD006144-590", status="Disposed")
+    again = searcher.print_dockets(session, case.id, search.id, str(dest))
+    assert (again.saved, again.failed) == (0, 0), "an existing docket PDF skips the case, changed or not"
+    assert sorted(p.name for p in case_dir.iterdir()) == files
+    assert not portal.connected
+
+    (case_dir / files[0]).unlink()
+    forced = searcher.print_dockets(session, case.id, search.id, str(dest))
+    assert forced.saved == 1 and len(list(case_dir.iterdir())) == 1, "deleting the PDF forces a re-print"
+    assert searcher.runs(session, case.id, search.id) == [], "printing records no run"
+
+
+def test_print_dockets_counts_failures_and_honours_stop(world, tmp_path: Path):
+    searcher, portal, session, case, search = world
+    portal.publish("21CVD000001-590", status="Pending")
+    portal.failing.add("21CVD000001-590")
+    ticks = []
+    result = searcher.print_dockets(session, case.id, search.id, str(tmp_path), on_progress=ticks.append)
+    assert (result.saved, result.failed) == (1, 1)
+    assert ticks and {t.phase for t in ticks} == {"download"}
+    with pytest.raises(SearchAbortedError):
+        searcher.print_dockets(session, case.id, search.id, str(tmp_path), stop=lambda: True)
+    assert not portal.connected

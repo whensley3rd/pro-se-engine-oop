@@ -1,0 +1,1546 @@
+"""SQLite-backed implementation of ``contracts.DocketSearcher``.
+
+Ported from ``pro-se-litigation-engine/app/scraper.py`` (saved searches, runs,
+change detection, docket printing). Two halves:
+
+* ``ProductionDocketSearcher`` owns storage, validation, the run loop and the
+  diff. It reaches the court portal only through the private ``_Portal`` seam,
+  so the contract tests drive it with a fake portal.
+* ``_PlaywrightPortal`` is the only code that knows Playwright, CDP and the
+  portal's DOM. Every Smart Search, results-grid and WAF selector in it is
+  quoted from ``pro-se-litigation-engine/reference/portal/`` (see that
+  folder's README). The Register of Actions page has **no saved source**; its
+  selectors and text patterns are carried over verbatim from the working
+  scraper and marked ``(scraper)`` where they appear.
+
+Litigation rules that carry over: the portal is read-only, CAPTCHA is never
+automated (the ``on_captcha`` hook blocks until a human solves it), and the
+first run of a search is a silent baseline.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import math
+import os
+import random
+import re
+import shutil
+import sqlite3
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from contracts import (
+    DOCKET_PHASE_CASE,
+    DOCKET_PHASE_DOWNLOAD,
+    DOCKET_PHASE_SEARCH,
+    BrowserUnavailableError,
+    CaptchaCallback,
+    CaptchaUnsolvedError,
+    CaseRecord,
+    CaseRegistry,
+    ChangeRecord,
+    ChangeType,
+    DocketError,
+    DocketEvent,
+    DocketPrintResult,
+    DocketSearcher,
+    InvalidSearchError,
+    PartyRole,
+    PortalError,
+    Progress,
+    ProgressCallback,
+    RootNotFoundError,
+    RunNotFoundError,
+    SavedSearch,
+    SearchAbortedError,
+    SearchMode,
+    SearchNotFoundError,
+    SearchParams,
+    SearchRun,
+    SearchRunStatus,
+    Session,
+    StopCheck,
+    StorageError,
+    UserAuthenticator,
+)
+
+# --------------------------------------------------------------------------- #
+# Portal facts (reference/portal/README.md, captured 2026-10-04)
+# --------------------------------------------------------------------------- #
+
+PORTAL_HOST = "https://portal-nc.tylertech.cloud"
+PORTAL_BASE = f"{PORTAL_HOST}/Portal"
+SEARCH_URL = f"{PORTAL_BASE}/Home/Dashboard/29"  # Smart Search (scraper)
+DEFAULT_CDP_URL = "http://127.0.0.1:9222"
+
+#: ``caseCriteria_CaseStatus`` combobox, (Text, Value), copied from
+#: ``smart_search_form_excerpt.html``. ``SearchParams.status`` may be either side.
+CASE_STATUSES: tuple[tuple[str, str], ...] = (
+    ("Active Reopened", "AR"),
+    ("Adjudicated Incompetent", "AINC"),
+    ("Administrative Closure", "ADMC"),
+    ("ADR - Alternative Dispute Resolution", "ADR"),
+    ("Appealed", "APL"),
+    ("Appealed - Appellate", "APTAP"),
+    ("Archived", "ARCV"),
+    ("Closed", "CLO"),
+    ("Competency Restored", "CR"),
+    ("Complete", "CMP"),
+    ("Completed", "COMP"),
+    ("Consolidated", "CNSLD"),
+    ("Disposed", "DIS"),
+    ("Disposed - Clerk of Superior Court", "DCLER"),
+    ("Disposed - Discontinued", "DDISC"),
+    ("Disposed - Dismissal on Order of the Court", "DCTDS"),
+    ("Disposed - Final Judgment No Trial", "DFJNT"),
+    ("Disposed - Other", "DOTHR"),
+    ("Disposed - Post Disposition Activity", "DPOST"),
+    ("Disposed - Trial by Judge", "DTRJU"),
+    ("Disposed - Trial by Jury", "DTRJR"),
+    ("Disposed - Trial by Magistrate", "DTRMG"),
+    ("Disposed - Voluntary Dismissal", "DVOLD"),
+    ("Filed", "FIL"),
+    ("Inactive", "INA"),
+    ("Incompetent to Stand Trial (Incapable to Proceed)", "IST"),
+    ("Inpatient Involuntarily Committed", "IIC"),
+    ("IVC: No Longer Meets Criteria", "IVCNLMC"),
+    ("IVC: Signed Voluntary", "IVCSV"),
+    ("Match", "MATCH"),
+    ("No Match", "NM"),
+    ("Not Complete", "NC"),
+    ("Not Guilty by Reason of Insanity", "NGRI"),
+    ("Outpatient Commitment Dangerous", "OCD"),
+    ("Pending", "PEND"),
+    ("Pending - Reported to DMV", "PRTDMV"),
+    ("Pending Expungement", "PE"),
+    ("Received", "RCV"),
+    ("Rejected", "RJCT"),
+    ("Remanded", "REM"),
+    ("Removal of Mental Health Bar", "RMHB"),
+    ("Reopened", "REOP"),
+    ("Return to SBI", "RTSBI"),
+    ("Small Claims Appeal", "SCA"),
+    ("SPC Index Conversion", "SIC"),
+    ("Stayed", "STAY"),
+    ("Substance Abuse Commitment", "SAC"),
+    ("Transfer of SPC File", "TSPC"),
+    ("Transfer to Another County", "TTAC"),
+    ("Transferred to Superior Court", "TTSC"),
+    ("Transferred to Superior Court - Juvenile", "TTSCJ"),
+    ("Transferred to US District Court", "TTUSDC"),
+    ("Trial De Novo", "ATDN"),
+    ("Unserved", "US"),
+    ("Verified", "VRF"),
+    ("Voluntarily Dismissed with Leave", "VL"),
+    ("Will/Codicil for Safekeeping Withdrawn", "WCSW"),
+)
+
+#: ``caseCriteria_SearchBy`` combobox values (smart_search_form_excerpt.html).
+_SEARCH_BY = {
+    SearchMode.ATTORNEY: "AttorneyBarNumber",
+    SearchMode.CASE_NUMBER: "CaseNumber",
+    SearchMode.PARTY: "PartyName",
+    SearchMode.DATE_RANGE: "SmartSearch",
+}
+
+_STATUS_DATE_PREFIX = re.compile(r"^\d{2}/\d{2}/\d{4}\s*[·\xa0\s]+")  # "03/31/2026 · Pending" (scraper)
+_PORTAL_DATE = re.compile(r"^\s*(\d{1,2})/(\d{1,2})/(\d{4})")
+_WIN_ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_MULTI_SPACE = re.compile(r"\s+")
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS docket_searches (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id            INTEGER NOT NULL,
+    label              TEXT    NOT NULL,
+    mode               TEXT    NOT NULL,
+    params_json        TEXT    NOT NULL,
+    tracked_party      TEXT    NOT NULL DEFAULT '',
+    tracked_party_role TEXT    NOT NULL DEFAULT '',
+    created_at         TEXT    NOT NULL,
+    last_run_at        TEXT
+);
+CREATE TABLE IF NOT EXISTS docket_runs (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    search_id     INTEGER NOT NULL REFERENCES docket_searches(id) ON DELETE CASCADE,
+    started_at    TEXT    NOT NULL,
+    finished_at   TEXT,
+    status        TEXT    NOT NULL,
+    cases_seen    INTEGER NOT NULL DEFAULT 0,
+    changes_found INTEGER NOT NULL DEFAULT 0,
+    error         TEXT    NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS docket_cases (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    search_id     INTEGER NOT NULL REFERENCES docket_searches(id) ON DELETE CASCADE,
+    case_number   TEXT    NOT NULL,
+    style         TEXT    NOT NULL DEFAULT '',
+    case_type     TEXT    NOT NULL DEFAULT '',
+    status        TEXT    NOT NULL DEFAULT '',
+    filed_date    TEXT    NOT NULL DEFAULT '',
+    location      TEXT    NOT NULL DEFAULT '',
+    judge         TEXT    NOT NULL DEFAULT '',
+    events_json   TEXT    NOT NULL DEFAULT '[]',
+    first_seen_at TEXT    NOT NULL,
+    last_seen_at  TEXT    NOT NULL,
+    UNIQUE (search_id, case_number)
+);
+CREATE TABLE IF NOT EXISTS docket_changes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id      INTEGER NOT NULL REFERENCES docket_runs(id) ON DELETE CASCADE,
+    case_number TEXT    NOT NULL,
+    change_type TEXT    NOT NULL,
+    old_value   TEXT    NOT NULL DEFAULT '',
+    new_value   TEXT    NOT NULL DEFAULT '',
+    detected_at TEXT    NOT NULL
+);
+"""
+
+_SEARCH_COLUMNS = "id, case_id, label, mode, params_json, tracked_party, tracked_party_role, created_at, last_run_at"
+_RUN_COLUMNS = "id, search_id, started_at, finished_at, status, cases_seen, changes_found, error"
+_CASE_COLUMNS = (
+    "id, search_id, case_number, style, case_type, status, filed_date, location, judge, events_json,"
+    " first_seen_at, last_seen_at"
+)
+_CHANGE_COLUMNS = "id, run_id, case_number, change_type, old_value, new_value, detected_at"
+
+#: Scalar fields diffed between runs, in the order their changes are recorded.
+_FIELD_CHANGES = (
+    ("style", ChangeType.STYLE),
+    ("case_type", ChangeType.CASE_TYPE),
+    ("status", ChangeType.STATUS),
+    ("filed_date", ChangeType.FILED_DATE),
+    ("location", ChangeType.LOCATION),
+    ("judge", ChangeType.JUDGE),
+)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _tick(on_progress: ProgressCallback | None, phase: str, done: int, total: int, current: str = "") -> None:
+    if on_progress:
+        on_progress(Progress(phase, done, total, current))
+
+
+def _resolve_status(text: str) -> str | None:
+    """Portal code for a status label or code; ``None`` when unknown, ``""`` for empty."""
+    if not text or not text.strip():
+        return ""
+    needle = text.strip().lower()
+    for label, code in CASE_STATUSES:
+        if needle in (label.lower(), code.lower()):
+            return code
+    return None
+
+
+def _parse_portal_date(text: str) -> date | None:
+    """``MM/DD/YYYY`` (the portal) or ISO ``YYYY-MM-DD`` to a date; anything else is ``None``."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    m = _PORTAL_DATE.match(text)
+    if m:
+        month, day, year = (int(g) for g in m.groups())
+        try:
+            return date(year, month, day)
+        except ValueError:
+            return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def _sanitize(text: str) -> str:
+    return _MULTI_SPACE.sub(" ", _WIN_ILLEGAL.sub(" ", text)).strip()
+
+
+# --------------------------------------------------------------------------- #
+# The portal seam
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class _CaseDetail:
+    """One case as the portal shows it, before normalisation: ``status`` and
+    ``filed_date`` are the portal's own text."""
+
+    case_number: str
+    style: str = ""
+    case_type: str = ""
+    status: str = ""
+    filed_date: str = ""
+    location: str = ""
+    judge: str = ""
+    events: tuple[DocketEvent, ...] = ()
+
+
+class _Portal(ABC):
+    """What the searcher needs from the court portal. ``connect`` is called
+    once per run with that run's CAPTCHA hook; ``search`` must precede
+    ``fetch_case`` / ``print_docket`` for the case numbers it returned."""
+
+    @abstractmethod
+    def connect(self, on_captcha: CaptchaCallback | None) -> None:
+        """Raises ``BrowserUnavailableError``."""
+
+    @abstractmethod
+    def close(self) -> None:
+        """Release the browser; never raises."""
+
+    @abstractmethod
+    def search(self, params: SearchParams) -> list[str]:
+        """Case numbers in portal order, de-duplicated.
+
+        Raises ``PortalError``, ``CaptchaUnsolvedError``, ``BrowserUnavailableError``.
+        """
+
+    @abstractmethod
+    def fetch_case(self, case_number: str) -> _CaseDetail:
+        """Register of Actions of one case from the last ``search``. Same exceptions."""
+
+    @abstractmethod
+    def print_docket(self, case_number: str) -> bytes:
+        """The Register of Actions as PDF bytes. Same exceptions."""
+
+
+# --------------------------------------------------------------------------- #
+# The searcher
+# --------------------------------------------------------------------------- #
+
+
+class ProductionDocketSearcher(DocketSearcher):
+    """Saved searches, runs, change detection and docket printing on SQLite.
+
+    Args:
+        db_path: Database file, normally the one the authenticator uses.
+            Tables are prefixed ``docket_`` so they coexist with the case
+            registry's ``cases`` table.
+        authenticator: Kept for parity with the other features; sessions are
+            validated through ``cases.get_case`` before any other check.
+        cases: Resolves the case (``CaseNotFoundError``).
+        portal: The portal transport. ``None`` means a Playwright portal on
+            ``cdp_url`` is built when a run starts; tests inject a fake.
+        cdp_url: Chrome DevTools endpoint of the human's debug browser.
+        delay_range: Seconds to wait between case pages (politeness), as in
+            the original scraper's ``scrape_delay_min/max`` settings.
+
+    The connection is shared across threads (``check_same_thread=False``)
+    because the UI runs ``run`` / ``print_dockets`` off its own loop; the
+    sqlite3 module serialises access.
+    """
+
+    def __init__(
+        self,
+        db_path: str | Path,
+        authenticator: UserAuthenticator,
+        cases: CaseRegistry,
+        portal: _Portal | None = None,
+        cdp_url: str = DEFAULT_CDP_URL,
+        delay_range: tuple[float, float] = (5.0, 10.0),
+    ) -> None:
+        self._auth = authenticator
+        self._cases = cases
+        self._portal = portal
+        self._cdp_url = cdp_url
+        self._delay_range = delay_range
+        try:
+            self._db = sqlite3.connect(str(db_path), check_same_thread=False)
+            self._db.execute("PRAGMA foreign_keys = ON")
+            self._db.executescript(_SCHEMA)
+            with self._db:  # a run left RUNNING by a crashed process can never finish
+                self._db.execute(
+                    "UPDATE docket_runs SET status = ?, finished_at = ?, error = ? WHERE status = ?",
+                    (SearchRunStatus.FAILED.value, _now().isoformat(), "interrupted", SearchRunStatus.RUNNING.value),
+                )
+        except sqlite3.Error as exc:
+            raise StorageError(str(exc)) from exc
+
+    # ------------------------------------------------------------------ #
+    # Contract: saved searches
+    # ------------------------------------------------------------------ #
+
+    def save_search(
+        self,
+        session: Session,
+        case_id: int,
+        label: str,
+        params: SearchParams,
+        tracked_party: str = "",
+        tracked_party_role: PartyRole = PartyRole.NONE,
+    ) -> SavedSearch:
+        self._cases.get_case(session, case_id)
+        _validate_search(label, params)
+        created = _now()
+        row_id = self._write(
+            "INSERT INTO docket_searches (case_id, label, mode, params_json, tracked_party, tracked_party_role,"
+            " created_at, last_run_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
+            (
+                case_id, label.strip(), SearchMode(params.mode).value, _dump_params(params),
+                tracked_party.strip(), PartyRole(tracked_party_role).value, created.isoformat(),
+            ),
+        )
+        return self._search(case_id, row_id)
+
+    def searches(self, session: Session, case_id: int) -> list[SavedSearch]:
+        self._cases.get_case(session, case_id)
+        rows = self._query(f"SELECT {_SEARCH_COLUMNS} FROM docket_searches WHERE case_id = ? ORDER BY id", (case_id,))
+        return [_search_from_row(row) for row in rows]
+
+    def delete_search(self, session: Session, case_id: int, search_id: int) -> None:
+        self._get_search(session, case_id, search_id)
+        self._write("DELETE FROM docket_searches WHERE id = ?", (search_id,))  # runs, cases, changes cascade
+
+    # ------------------------------------------------------------------ #
+    # Contract: runs
+    # ------------------------------------------------------------------ #
+
+    def run(
+        self,
+        session: Session,
+        case_id: int,
+        search_id: int,
+        on_progress: ProgressCallback | None = None,
+        stop: StopCheck | None = None,
+        on_captcha: CaptchaCallback | None = None,
+    ) -> SearchRun:
+        search = self._get_search(session, case_id, search_id)
+        portal = self._portal_for_run()
+        portal.connect(on_captcha)  # BrowserUnavailableError here records nothing
+        run_id = self._write(
+            "INSERT INTO docket_runs (search_id, started_at, status) VALUES (?, ?, ?)",
+            (search_id, _now().isoformat(), SearchRunStatus.RUNNING.value),
+        )
+        seen = changes = 0
+        try:
+            _check_stop(stop)
+            _tick(on_progress, DOCKET_PHASE_SEARCH, 0, 0)
+            numbers = portal.search(search.params)
+            total = len(numbers)
+            _tick(on_progress, DOCKET_PHASE_SEARCH, total, total)
+            baseline = not self._has_complete_run(search_id)
+            for i, number in enumerate(numbers):
+                _check_stop(stop)
+                _tick(on_progress, DOCKET_PHASE_CASE, i, total, number)
+                try:
+                    detail = portal.fetch_case(number)
+                except PortalError as exc:
+                    raise PortalError(f"{number}: {exc}") from exc
+                changes += self._store_case(search_id, run_id, detail, baseline)
+                seen += 1
+            _tick(on_progress, DOCKET_PHASE_CASE, total, total)
+        except SearchAbortedError:
+            self._finish_run(run_id, SearchRunStatus.ABORTED, seen, changes)
+            raise
+        except (PortalError, CaptchaUnsolvedError, BrowserUnavailableError) as exc:
+            self._finish_run(run_id, SearchRunStatus.FAILED, seen, changes, str(exc))
+            raise
+        finally:
+            portal.close()
+        self._finish_run(run_id, SearchRunStatus.COMPLETE, seen, changes)
+        self._write("UPDATE docket_searches SET last_run_at = ? WHERE id = ?", (_now().isoformat(), search_id))
+        return self._run(run_id)
+
+    def cases(self, session: Session, case_id: int, search_id: int) -> list[CaseRecord]:
+        self._get_search(session, case_id, search_id)
+        rows = self._query(
+            f"SELECT {_CASE_COLUMNS} FROM docket_cases WHERE search_id = ? ORDER BY case_number", (search_id,)
+        )
+        return [_case_from_row(row) for row in rows]
+
+    def runs(self, session: Session, case_id: int, search_id: int) -> list[SearchRun]:
+        self._get_search(session, case_id, search_id)
+        rows = self._query(f"SELECT {_RUN_COLUMNS} FROM docket_runs WHERE search_id = ? ORDER BY id DESC", (search_id,))
+        return [_run_from_row(row) for row in rows]
+
+    def changes(self, session: Session, case_id: int, run_id: int) -> list[ChangeRecord]:
+        self._cases.get_case(session, case_id)
+        owned = self._query(
+            "SELECT 1 FROM docket_runs r JOIN docket_searches s ON s.id = r.search_id WHERE r.id = ? AND s.case_id = ?",
+            (run_id, case_id),
+        )
+        if not owned:
+            raise RunNotFoundError(run_id)
+        rows = self._query(f"SELECT {_CHANGE_COLUMNS} FROM docket_changes WHERE run_id = ? ORDER BY id", (run_id,))
+        return [_change_from_row(row) for row in rows]
+
+    # ------------------------------------------------------------------ #
+    # Contract: docket printing
+    # ------------------------------------------------------------------ #
+
+    def print_dockets(
+        self,
+        session: Session,
+        case_id: int,
+        search_id: int,
+        dest_folder: str,
+        on_progress: ProgressCallback | None = None,
+        stop: StopCheck | None = None,
+        on_captcha: CaptchaCallback | None = None,
+    ) -> DocketPrintResult:
+        search = self._get_search(session, case_id, search_id)
+        dest = Path(dest_folder)
+        if not dest.is_dir():
+            raise RootNotFoundError(dest_folder)
+        portal = self._portal_for_run()
+        portal.connect(on_captcha)
+        saved = failed = 0
+        today = datetime.now().strftime("%Y-%m-%d")  # local date: a file name for the human, not a timestamp
+        try:
+            _check_stop(stop)
+            numbers = portal.search(search.params)
+            total = len(numbers)
+            for i, number in enumerate(numbers):
+                _check_stop(stop)
+                _tick(on_progress, DOCKET_PHASE_DOWNLOAD, i, total, number)
+                clean = _sanitize(number)
+                folder = dest / "Cases" / f"CaseNo{clean}"
+                if _has_docket_pdf(folder):
+                    continue  # already printed: neither saved nor failed; the human deletes it to force a re-print
+                try:
+                    data = portal.print_docket(number)
+                except PortalError:
+                    failed += 1
+                    continue
+                if _save_versioned(folder, f"{today}-Docket-CaseNo{clean}.pdf", _DOCKET_PDF_GLOB, data):
+                    saved += 1
+            _tick(on_progress, DOCKET_PHASE_DOWNLOAD, total, total)
+        finally:
+            portal.close()
+        return DocketPrintResult(search_id=search_id, dest_folder=str(dest), saved=saved, failed=failed, finished_at=_now())
+
+    # ------------------------------------------------------------------ #
+    # Private: lookups
+    # ------------------------------------------------------------------ #
+
+    def _portal_for_run(self) -> _Portal:
+        if self._portal is not None:
+            return self._portal
+        return _PlaywrightPortal(self._cdp_url, self._delay_range)
+
+    def _get_search(self, session: Session, case_id: int, search_id: int) -> SavedSearch:
+        self._cases.get_case(session, case_id)
+        return self._search(case_id, search_id)
+
+    def _search(self, case_id: int, search_id: int) -> SavedSearch:
+        rows = self._query(
+            f"SELECT {_SEARCH_COLUMNS} FROM docket_searches WHERE id = ? AND case_id = ?", (search_id, case_id)
+        )
+        if not rows:
+            raise SearchNotFoundError(search_id)
+        return _search_from_row(rows[0])
+
+    def _run(self, run_id: int) -> SearchRun:
+        rows = self._query(f"SELECT {_RUN_COLUMNS} FROM docket_runs WHERE id = ?", (run_id,))
+        return _run_from_row(rows[0])
+
+    def _has_complete_run(self, search_id: int) -> bool:
+        rows = self._query(
+            "SELECT 1 FROM docket_runs WHERE search_id = ? AND status = ? LIMIT 1",
+            (search_id, SearchRunStatus.COMPLETE.value),
+        )
+        return bool(rows)
+
+    # ------------------------------------------------------------------ #
+    # Private: storing and diffing
+    # ------------------------------------------------------------------ #
+
+    def _store_case(self, search_id: int, run_id: int, detail: _CaseDetail, baseline: bool) -> int:
+        """Upsert the case as just seen and, unless this run is the baseline,
+        record every difference from the previous snapshot. Returns the number
+        of changes recorded. One transaction per case, so an aborted run keeps
+        what it got."""
+        new = _normalise(detail)
+        now = _now().isoformat()
+        try:
+            with self._db:
+                old_rows = self._db.execute(
+                    "SELECT style, case_type, status, filed_date, location, judge, events_json"
+                    " FROM docket_cases WHERE search_id = ? AND case_number = ?",
+                    (search_id, detail.case_number),
+                ).fetchall()
+                self._db.execute(
+                    "INSERT INTO docket_cases (search_id, case_number, style, case_type, status, filed_date,"
+                    " location, judge, events_json, first_seen_at, last_seen_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    " ON CONFLICT(search_id, case_number) DO UPDATE SET style = excluded.style,"
+                    " case_type = excluded.case_type, status = excluded.status, filed_date = excluded.filed_date,"
+                    " location = excluded.location, judge = excluded.judge, events_json = excluded.events_json,"
+                    " last_seen_at = excluded.last_seen_at",
+                    (search_id, detail.case_number, *(new[k] for k, _ in _FIELD_CHANGES), new["events_json"], now, now),
+                )
+                if baseline:
+                    return 0
+                if not old_rows:
+                    diffs = [(ChangeType.NEW_CASE, "", detail.case_number)]
+                else:
+                    old = dict(zip((k for k, _ in _FIELD_CHANGES), old_rows[0][:6]))
+                    old["events_json"] = old_rows[0][6]
+                    diffs = [(kind, old[k], new[k]) for k, kind in _FIELD_CHANGES if old[k] != new[k]]
+                    if old["events_json"] != new["events_json"]:
+                        diffs.append((ChangeType.EVENTS, old["events_json"], new["events_json"]))
+                self._db.executemany(
+                    "INSERT INTO docket_changes (run_id, case_number, change_type, old_value, new_value, detected_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    [(run_id, detail.case_number, kind.value, old_v, new_v, now) for kind, old_v, new_v in diffs],
+                )
+                return len(diffs)
+        except sqlite3.Error as exc:
+            raise StorageError(str(exc)) from exc
+
+    def _finish_run(self, run_id: int, status: SearchRunStatus, seen: int, changes: int, error: str = "") -> None:
+        self._write(
+            "UPDATE docket_runs SET finished_at = ?, status = ?, cases_seen = ?, changes_found = ?, error = ?"
+            " WHERE id = ?",
+            (_now().isoformat(), status.value, seen, changes, error, run_id),
+        )
+
+    # ------------------------------------------------------------------ #
+    # Private: storage plumbing
+    # ------------------------------------------------------------------ #
+
+    def _query(self, sql: str, params: tuple = ()) -> list[tuple]:
+        try:
+            return self._db.execute(sql, params).fetchall()
+        except sqlite3.Error as exc:
+            raise StorageError(str(exc)) from exc
+
+    def _write(self, sql: str, params: tuple) -> int:
+        try:
+            with self._db:
+                return int(self._db.execute(sql, params).lastrowid)
+        except sqlite3.Error as exc:
+            raise StorageError(str(exc)) from exc
+
+
+# --------------------------------------------------------------------------- #
+# Private: validation, normalisation, (de)serialisation
+# --------------------------------------------------------------------------- #
+
+
+def _check_stop(stop: StopCheck | None) -> None:
+    if stop and stop():
+        raise SearchAbortedError()
+
+
+def _validate_search(label: str, params: SearchParams) -> None:
+    if not label or not label.strip():
+        raise InvalidSearchError("label")
+    mode = SearchMode(params.mode)
+    if mode is SearchMode.ATTORNEY and not params.bar_number.strip():
+        raise InvalidSearchError("bar_number")
+    if mode is SearchMode.CASE_NUMBER and not params.case_number.strip():
+        raise InvalidSearchError("case_number")
+    if mode is SearchMode.PARTY and not params.last_name.strip():
+        raise InvalidSearchError("last_name")
+    if mode is SearchMode.PARTY and not params.first_name.strip():
+        raise InvalidSearchError("first_name")  # the portal refuses a party search without one (README, 2026-10-04)
+    if mode is SearchMode.DATE_RANGE:
+        if params.start_date is None or params.end_date is None:
+            raise InvalidSearchError("start_date/end_date")
+        if params.start_date > params.end_date:
+            raise InvalidSearchError("start_date after end_date")
+    if _resolve_status(params.status) is None:
+        raise InvalidSearchError("status")
+
+
+def _normalise(detail: _CaseDetail) -> dict[str, str]:
+    """Storage form of a portal snapshot: stripped strings, ISO filed date
+    (``""`` when the portal text is not a date), canonical events JSON."""
+    status = _STATUS_DATE_PREFIX.sub("", detail.status or "").strip()
+    filed = _parse_portal_date(detail.filed_date)
+    return {
+        "style": (detail.style or "").strip(),
+        "case_type": (detail.case_type or "").strip(),
+        "status": status,
+        "filed_date": filed.isoformat() if filed else "",
+        "location": (detail.location or "").strip(),
+        "judge": (detail.judge or "").strip(),
+        "events_json": _dump_events(detail.events),
+    }
+
+
+def _dump_events(events: tuple[DocketEvent, ...]) -> str:
+    return json.dumps(
+        [
+            {
+                "index": e.index,
+                "event_date": e.event_date.isoformat() if e.event_date else "",
+                "description": e.description,
+                "filing_party": e.filing_party,
+                "judicial_officer": e.judicial_officer,
+                "created_text": e.created_text,
+            }
+            for e in events
+        ],
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+
+
+def _load_events(text: str) -> tuple[DocketEvent, ...]:
+    return tuple(
+        DocketEvent(
+            index=item.get("index", ""),
+            event_date=_parse_portal_date(item.get("event_date", "")),
+            description=item.get("description", ""),
+            filing_party=item.get("filing_party", ""),
+            judicial_officer=item.get("judicial_officer", ""),
+            created_text=item.get("created_text", ""),
+        )
+        for item in json.loads(text or "[]")
+    )
+
+
+def _dump_params(params: SearchParams) -> str:
+    return json.dumps(
+        {
+            "bar_number": params.bar_number,
+            "case_number": params.case_number,
+            "first_name": params.first_name,
+            "last_name": params.last_name,
+            "start_date": params.start_date.isoformat() if params.start_date else None,
+            "end_date": params.end_date.isoformat() if params.end_date else None,
+            "status": params.status,
+        },
+        sort_keys=True,
+    )
+
+
+def _load_params(mode: str, text: str) -> SearchParams:
+    data = json.loads(text)
+    return SearchParams(
+        mode=SearchMode(mode),
+        bar_number=data.get("bar_number", ""),
+        case_number=data.get("case_number", ""),
+        first_name=data.get("first_name", ""),
+        last_name=data.get("last_name", ""),
+        start_date=date.fromisoformat(data["start_date"]) if data.get("start_date") else None,
+        end_date=date.fromisoformat(data["end_date"]) if data.get("end_date") else None,
+        status=data.get("status", ""),
+    )
+
+
+def _search_from_row(row: tuple) -> SavedSearch:
+    row_id, case_id, label, mode, params_json, party, role, created, last_run = row
+    return SavedSearch(
+        id=int(row_id),
+        case_id=int(case_id),
+        label=label,
+        params=_load_params(mode, params_json),
+        tracked_party=party,
+        tracked_party_role=PartyRole(role),
+        created_at=datetime.fromisoformat(created),
+        last_run_at=datetime.fromisoformat(last_run) if last_run else None,
+    )
+
+
+def _run_from_row(row: tuple) -> SearchRun:
+    row_id, search_id, started, finished, status, seen, changes, error = row
+    return SearchRun(
+        id=int(row_id),
+        search_id=int(search_id),
+        started_at=datetime.fromisoformat(started),
+        finished_at=datetime.fromisoformat(finished) if finished else None,
+        status=SearchRunStatus(status),
+        cases_seen=int(seen),
+        changes_found=int(changes),
+        error=error or "",
+    )
+
+
+def _case_from_row(row: tuple) -> CaseRecord:
+    row_id, search_id, number, style, case_type, status, filed, location, judge, events_json, first, last = row
+    return CaseRecord(
+        id=int(row_id),
+        search_id=int(search_id),
+        case_number=number,
+        style=style,
+        case_type=case_type,
+        status=status,
+        filed_date=_parse_portal_date(filed),
+        location=location,
+        judge=judge,
+        events=_load_events(events_json),
+        first_seen_at=datetime.fromisoformat(first),
+        last_seen_at=datetime.fromisoformat(last),
+    )
+
+
+def _change_from_row(row: tuple) -> ChangeRecord:
+    row_id, run_id, number, kind, old_v, new_v, detected = row
+    return ChangeRecord(
+        id=int(row_id),
+        run_id=int(run_id),
+        case_number=number,
+        change_type=ChangeType(kind),
+        old_value=old_v or "",
+        new_value=new_v or "",
+        detected_at=datetime.fromisoformat(detected),
+    )
+
+
+_DOCKET_PDF_GLOB = "*-Docket-CaseNo*.pdf"
+
+
+def _has_docket_pdf(folder: Path) -> bool:
+    """Whether ``folder`` already holds a printed docket (``_DOCKET_PDF_GLOB``).
+    A printed PDF carries timestamps, so bytes cannot tell an unchanged docket
+    from a changed one; the contract therefore skips the case outright."""
+    try:
+        return folder.is_dir() and any(folder.glob(_DOCKET_PDF_GLOB))
+    except OSError as exc:
+        raise StorageError(str(exc)) from exc
+
+
+def _save_versioned(folder: Path, name: str, pattern: str, data: bytes) -> bool:
+    """Write ``data`` as ``folder/name`` unless a file matching ``pattern`` in
+    the folder already has identical bytes. A name collision with different
+    bytes gets `` v02``, `` v03``... (``filestore.save_pdf_bytes``). Returns
+    ``True`` when a file was written."""
+    digest = hashlib.sha256(data).hexdigest()
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        for existing in folder.glob(pattern):
+            if hashlib.sha256(existing.read_bytes()).hexdigest() == digest:
+                return False
+        dest = folder / name
+        version = 2
+        while dest.exists():
+            dest = folder / f"{Path(name).stem} v{version:02d}{Path(name).suffix}"
+            version += 1
+        dest.write_bytes(data)
+    except OSError as exc:
+        raise StorageError(str(exc)) from exc
+    return True
+
+
+# --------------------------------------------------------------------------- #
+# Private: the Playwright portal
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class _ResultRow:
+    """One ``a.caseLink`` row of the results grid."""
+
+    case_number: str
+    data_url: str  # absolute Register of Actions URL
+    style: str = ""
+    filed_date: str = ""
+    case_type: str = ""
+    status: str = ""
+    location: str = ""
+
+
+_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+#: How the WAF pages announce themselves (reference/portal/waf_*.html) plus
+#: the generic indicators the original scraper checked (scraper).
+_CAPTCHA_TITLE_WORDS = ("captcha", "human verification", "verify")
+_CAPTCHA_SELECTORS = (
+    "#captcha-container",  # waf_human_verification_page.html
+    "#amzn-captcha-verify-button",
+    "button[id*='captcha']",
+    "iframe[src*='recaptcha']",
+    "iframe[src*='hcaptcha']",
+    ".g-recaptcha",
+    "#captcha",
+    "input[name='captcha']",
+)
+_SILENT_CHALLENGE_SELECTOR = "#challenge-container"  # waf_silent_challenge_page.html; reloads on its own
+
+# Text inputs the scraper fills; ids from smart_search_form_excerpt.html. The
+# portal restores the previous search, so anything not cleared would be
+# resubmitted with the next one.
+_MANAGED_TEXT_IDS = (
+    "caseCriteria_SearchCriteria", "caseCriteria_NameLast", "caseCriteria_NameFirst",
+    "caseCriteria_NameMiddle", "caseCriteria.FileDateStart", "caseCriteria.FileDateEnd",
+    "caseCriteria.DOBFrom", "caseCriteria.DOBTo",
+)
+_MANAGED_COMBO_IDS = ("caseCriteria_CaseType", "caseCriteria_CaseStatus")
+
+# Per-person result grids (results_grid_templates_excerpt.html): each person
+# gets <div id="CaseResultsGrid_<PartyId>"> with its own pager and
+# "a - b of N items" label; the next link is a[title="Go to the next page"]
+# and carries k-state-disabled on the last page.
+_GRID_SELECTOR = 'div[id^="CaseResultsGrid_"]'
+
+_CLEAR_FIELDS_JS = """([textIds, comboIds]) => {
+    let cleared = 0;
+    for (const id of textIds) {
+        const el = document.getElementById(id);
+        if (el && el.value) {
+            el.value = "";
+            el.dispatchEvent(new Event("input", {bubbles: true}));
+            el.dispatchEvent(new Event("change", {bubbles: true}));
+            cleared++;
+        }
+    }
+    if (window.jQuery) {
+        for (const id of comboIds) {
+            const w = jQuery("#" + id).data("kendoComboBox");
+            if (w && w.value()) { w.value(""); w.trigger("change"); cleared++; }
+        }
+    }
+    return cleared;
+}"""
+
+_SET_COMBO_JS = """([selector, value]) => {
+    const input = document.querySelector(selector);
+    if (!input || !window.jQuery) return "no-jquery-or-input";
+    const widget = jQuery(input).data("kendoComboBox");
+    if (!widget) return "no-widget";
+    if (widget.value() === value) return "already";
+    widget.value(value);
+    widget.trigger("change");
+    return "set";
+}"""
+
+_VALIDATION_MESSAGES_JS = """() => Array.from(
+    document.querySelectorAll('[data-valmsg-summary="true"] li')
+).map(li => li.textContent.trim()).filter(t => t)"""
+
+_GRID_TOTAL_JS = r"""(scope) => {
+    const g = document.querySelector(scope);
+    if (!g) return 0;
+    const info = g.querySelector('.k-pager-info');
+    const m = info && info.innerText.match(/of\s+(\d+)/i);
+    return m ? parseInt(m[1]) : g.querySelectorAll('a.caseLink').length;
+}"""
+
+_FIRST_CASE_JS = """(scope) => {
+    const el = document.querySelector((scope ? scope + ' ' : '') + 'a.caseLink');
+    return el ? el.textContent.trim() : '';
+}"""
+
+_CASE_CHANGED_JS = """([scope, old]) => {
+    const el = document.querySelector((scope ? scope + ' ' : '') + 'a.caseLink');
+    return el && el.textContent.trim() !== old;
+}"""
+
+_GRID_NEXT_JS = """(scope) => {
+    const g = document.querySelector(scope);
+    const next = g && g.querySelector('.k-pager-wrap a[title="Go to the next page"]');
+    if (!next || next.classList.contains('k-state-disabled')) return false;
+    next.click();
+    return true;
+}"""
+
+_PAGE_TOTAL_JS = r"""() => {
+    const m = document.body.innerText.match(/\d+\s*[-–]\s*\d+\s+of\s+(\d+)/i);
+    return m ? parseInt(m[1]) : document.querySelectorAll('a.caseLink').length;
+}"""
+
+_SINGLE_PAGER_NAV_JS = """(pageNum) => {
+    const numLinks = document.querySelectorAll('.k-pager-numbers .k-link, .k-pager-numbers a');
+    for (const a of numLinks) {
+        if (a.textContent.trim() === String(pageNum)) { a.click(); return 'page-num'; }
+    }
+    const navBtns = Array.from(document.querySelectorAll(
+        '.k-pager-wrap a.k-pager-nav, .k-pager-wrap a.k-link.k-pager-nav'));
+    const nextBtn = navBtns.find(a => /next/i.test(a.title || a.getAttribute('aria-label') || ''))
+        || (navBtns.length >= 3 ? navBtns[2] : null);
+    if (nextBtn) { nextBtn.click(); return 'next-btn'; }
+    return 'no-nav-found';
+}"""
+
+# Result rows: a.caseLink[data-url], td.party-case-* cells and
+# .big-search-type[title] are all in results_grid_templates_excerpt.html.
+_RESULT_ROWS_JS = """(scope) => Array.from(
+    document.querySelectorAll((scope ? scope + ' ' : '') + 'a.caseLink')
+).map(a => {
+    const row = a.closest('tr');
+    const cell = cls => { const c = row && row.querySelector('td.' + cls); return c ? c.innerText.trim() : ''; };
+    const styleEl = row && row.querySelector('.big-search-type');
+    return {
+        case_number: a.textContent.trim(),
+        data_url: a.getAttribute('data-url') || '',
+        style: styleEl ? (styleEl.getAttribute('title') || styleEl.innerText.trim()) : '',
+        filed_date: cell('party-case-filedate'),
+        case_type: cell('party-case-type'),
+        status: cell('party-case-status'),
+        location: cell('party-case-location'),
+    };
+})"""
+
+# Register of Actions page (scraper): there is no saved source for it. These
+# selectors and patterns are exactly what the working scraper used.
+_ROA_LABEL_SELECTOR = ".roa-label"
+_ROA_SECTIONS = ("#case-events", "#hearings")
+_ROA_SECTION_READY = "{sec} .roa-event-info, {sec} .roa-pad-0"
+_ROA_LABEL_VALUES_JS = """() => {
+    const labels = Array.from(document.querySelectorAll('.roa-label'));
+    const values = Array.from(document.querySelectorAll('.roa-value'));
+    const out = {};
+    labels.forEach((l, i) => {
+        const k = l.innerText.trim();
+        if (k && !(k in out) && values[i]) out[k] = values[i].innerText.trim();
+    });
+    return out;
+}"""
+_ROA_HEARINGS_TEXT_JS = """() => {
+    const h = document.querySelector('#hearings');
+    const section = h && h.closest('section');
+    return section ? section.innerText : '';
+}"""
+_ROA_EVENT_TEXTS_JS = """() => Array.from(
+    document.querySelectorAll('.roa-event-info-event')
+).map(d => d.innerText.trim())"""
+_JUDGE_RE = re.compile(r"Judicial Officer:\s*([A-Z][A-Z ,\.]+)")
+_EVENT_INDEX_RE = re.compile(r"Index\s*#\s*(\d+)")
+_EVENT_DATE_LINE_RE = re.compile(r"^\d{1,2}/\d{1,2}/\d{4}$")
+_EVENT_CREATED_RE = re.compile(r"Created[:\s]+(\d{1,2}/\d{1,2}/\d{4}\s+\d{1,2}:\d{2}\s*(?:AM|PM))", re.I)
+_EVENT_FILED_BY_RE = re.compile(r"^Filed\s+By:\s*(.*)$", re.I)
+_EVENT_OFFICER_RE = re.compile(r"^Judicial Officer:\s*(.*)$", re.I)
+_EVENT_META_LINE_RES = (
+    re.compile(r"^Created[:\s]", re.I),
+    re.compile(r"^Index\s*#", re.I),
+)
+
+# Print control on the ROA page (scraper): any visible Print link/button,
+# preferring one whose label mentions "all"; CDP print of the page otherwise.
+_PRINT_CONTROL_SELECTOR = (
+    "a[title*='rint'], button[title*='rint'], a[aria-label*='rint'], button[aria-label*='rint'],"
+    " a:has-text('Print'), button:has-text('Print')"
+)
+_NEUTER_PRINT_JS = "window.print = function(){}"
+
+
+def _cdp_reachable(cdp_url: str, timeout: float = 2.0) -> bool:
+    try:
+        with urllib.request.urlopen(f"{cdp_url.rstrip('/')}/json/version", timeout=timeout):
+            return True
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+
+
+def _find_chrome() -> str | None:
+    local = os.environ.get("LOCALAPPDATA", "")
+    candidates = [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        os.path.join(local, "Google", "Chrome", "Application", "chrome.exe") if local else "",
+        shutil.which("chrome") or "",
+        shutil.which("google-chrome") or "",
+    ]
+    return next((c for c in candidates if c and os.path.exists(c)), None)
+
+
+def _ensure_debug_browser(cdp_url: str, wait_s: float) -> None:
+    """Start Chrome with remote debugging on the portal page when nothing
+    answers on ``cdp_url``. Only a local endpoint is auto-started, with the
+    dedicated profile the original ``scripts/chrome-debug.bat`` used."""
+    if _cdp_reachable(cdp_url):
+        return
+    parsed = urllib.parse.urlparse(cdp_url)
+    if (parsed.hostname or "") not in _LOCAL_HOSTS or not parsed.port:
+        raise BrowserUnavailableError(cdp_url)
+    exe = _find_chrome()
+    if not exe:
+        raise BrowserUnavailableError("chrome.exe not found")
+    profile = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "pro-se-engine", "chrome-debug")
+    try:
+        subprocess.Popen([exe, f"--remote-debugging-port={parsed.port}", f"--user-data-dir={profile}", SEARCH_URL])
+    except OSError as exc:
+        raise BrowserUnavailableError(str(exc)) from exc
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        if _cdp_reachable(cdp_url):
+            time.sleep(1.5)  # let the first tab finish opening
+            return
+        time.sleep(0.5)
+    raise BrowserUnavailableError(cdp_url)
+
+
+def _is_browser_closed(exc: BaseException) -> bool:
+    """Playwright reports a closed tab/context/browser as 'Target page,
+    context or browser has been closed'."""
+    return "has been closed" in str(exc)
+
+
+class _PlaywrightPortal(_Portal):
+    """Drives the human's debug Chrome over CDP. One instance per run."""
+
+    def __init__(self, cdp_url: str, delay_range: tuple[float, float] = (5.0, 10.0), launch_wait_s: float = 30.0) -> None:
+        self._cdp_url = cdp_url
+        self._delay_range = delay_range
+        self._launch_wait_s = launch_wait_s
+        self._on_captcha: CaptchaCallback | None = None
+        self._pw: Any = None
+        self._browser: Any = None
+        self._ctx: Any = None
+        self._page: Any = None
+        self._timeout_error: type[BaseException] = TimeoutError
+        self._rows: dict[str, _ResultRow] = {}
+        self._pages_opened = 0
+
+    # ------------------------------------------------------------------ #
+    # _Portal
+    # ------------------------------------------------------------------ #
+
+    def connect(self, on_captcha: CaptchaCallback | None) -> None:
+        self._on_captcha = on_captcha
+        try:
+            from playwright.sync_api import TimeoutError as PWTimeout, sync_playwright
+        except ImportError as exc:
+            raise BrowserUnavailableError("playwright is not installed") from exc
+        self._timeout_error = PWTimeout
+        _ensure_debug_browser(self._cdp_url, self._launch_wait_s)
+        try:
+            self._pw = sync_playwright().start()
+            self._browser = self._pw.chromium.connect_over_cdp(self._cdp_url)
+            contexts = self._browser.contexts
+            self._ctx = contexts[0] if contexts else self._browser.new_context()
+            pages = self._ctx.pages
+            portal_pages = [p for p in pages if "tylertech" in (p.url or "")]  # prefer the portal tab
+            self._page = portal_pages[0] if portal_pages else (pages[0] if pages else self._ctx.new_page())
+        except Exception as exc:
+            self.close()
+            raise BrowserUnavailableError(str(exc)) from exc
+
+    def close(self) -> None:
+        pw, self._pw = self._pw, None
+        self._browser = self._ctx = self._page = None
+        if pw is not None:
+            try:
+                pw.stop()
+            except Exception:  # the browser stays the human's; a failed detach changes nothing
+                pass
+
+    def search(self, params: SearchParams) -> list[str]:
+        return self._guarded(self._do_search, params)
+
+    def fetch_case(self, case_number: str) -> _CaseDetail:
+        return self._guarded(self._do_fetch_case, case_number)
+
+    def print_docket(self, case_number: str) -> bytes:
+        return self._guarded(self._do_print_docket, case_number)
+
+    def _guarded(self, fn, *args):
+        """Run one portal operation, translating transport failures: contract
+        errors pass through, a closed browser is ``BrowserUnavailableError``,
+        anything else Playwright raises is ``PortalError``."""
+        if self._page is None:
+            raise BrowserUnavailableError("not connected")
+        try:
+            return fn(*args)
+        except DocketError:
+            raise
+        except Exception as exc:
+            if _is_browser_closed(exc):
+                raise BrowserUnavailableError(str(exc)) from exc
+            raise PortalError(f"{type(exc).__name__}: {exc}") from exc
+
+    # ------------------------------------------------------------------ #
+    # Smart Search form
+    # ------------------------------------------------------------------ #
+
+    def _do_search(self, params: SearchParams) -> list[str]:
+        page = self._page
+        self._rows = {}
+        mode = SearchMode(params.mode)
+        if mode is SearchMode.PARTY and not params.first_name.strip():
+            # Owner-confirmed 2026-10-04: the portal answers "Please enter a first name."
+            raise PortalError("party name search needs a first name")
+        page.goto(SEARCH_URL, wait_until="domcontentloaded", timeout=30_000)
+        self._handle_captcha()
+        try:
+            page.wait_for_selector("#caseCriteria_SearchBy", state="attached", timeout=15_000)
+            page.wait_for_function(
+                "() => window.jQuery && jQuery('#caseCriteria_SearchBy').data('kendoComboBox')", timeout=15_000
+            )
+        except self._timeout_error as exc:
+            raise PortalError("search form did not load") from exc
+
+        page.evaluate(_CLEAR_FIELDS_JS, [list(_MANAGED_TEXT_IDS), list(_MANAGED_COMBO_IDS)])
+        self._open_advanced(page)
+        self._set_combo(page, "[name='caseCriteria.SearchBy']", _SEARCH_BY[mode])
+
+        if mode is SearchMode.PARTY:
+            # Name fields are disabled until the search type is PartyName (run log, README).
+            self._wait_enabled(page, "#caseCriteria_NameLast", 8_000)
+            self._fill(page, "caseCriteria_NameLast", params.last_name.strip())
+            self._fill(page, "caseCriteria_NameFirst", params.first_name.strip())
+        elif mode is SearchMode.ATTORNEY:
+            self._wait_enabled(page, "#caseCriteria_SearchCriteria", 15_000)
+            self._fill(page, "caseCriteria_SearchCriteria", params.bar_number.strip())
+        elif mode is SearchMode.CASE_NUMBER:
+            self._wait_enabled(page, "#caseCriteria_SearchCriteria", 15_000)
+            self._fill(page, "caseCriteria_SearchCriteria", params.case_number.strip())
+
+        if params.start_date:
+            self._fill(page, "caseCriteria.FileDateStart", params.start_date.strftime("%m/%d/%Y"))
+        if params.end_date:
+            self._fill(page, "caseCriteria.FileDateEnd", params.end_date.strftime("%m/%d/%Y"))
+        status_code = _resolve_status(params.status)
+        if status_code is None:
+            raise PortalError(f"unknown case status {params.status!r}")
+        if status_code:
+            self._set_combo(page, "#caseCriteria_CaseStatus", status_code)
+
+        submit = page.query_selector("#btnSSSubmit")
+        if not submit or not submit.is_visible():
+            raise PortalError("submit button not visible")
+        submit.click()
+
+        # The portal navigates to WorkspaceMode and loads results via AJAX
+        # behind a .loading spinner (scraper).
+        for waiter in (
+            lambda: page.wait_for_url("**/WorkspaceMode*", timeout=20_000),
+            lambda: page.wait_for_selector(".loading", timeout=10_000),
+            lambda: page.wait_for_selector(".loading", state="hidden", timeout=60_000),
+        ):
+            try:
+                waiter()
+            except self._timeout_error:
+                pass  # already there / spinner already gone; the caseLink wait below is the real gate
+        self._handle_captcha()
+        try:
+            page.wait_for_selector("a.caseLink", timeout=15_000)
+        except self._timeout_error:
+            messages = page.evaluate(_VALIDATION_MESSAGES_JS) or []
+            if messages:
+                raise PortalError("portal rejected the search: " + " | ".join(messages)) from None
+            return []  # zero matches
+        rows = self._collect_all_rows(page)
+        self._rows = {r.case_number: r for r in rows}
+        return [r.case_number for r in rows]
+
+    def _wait_enabled(self, page: Any, selector: str, timeout_ms: int) -> None:
+        try:
+            page.wait_for_selector(f"{selector}:not([disabled])", state="visible", timeout=timeout_ms)
+        except self._timeout_error as exc:
+            raise PortalError(f"{selector} did not become available") from exc
+
+    def _fill(self, page: Any, field_id: str, value: str) -> None:
+        """Fill an input by id; ids with a literal dot need the attribute form (README)."""
+        el = page.query_selector(f"#{field_id}") or page.query_selector(f"[id='{field_id}']")
+        if el is None:
+            raise PortalError(f"field {field_id} not found")
+        el.fill(value)
+
+    def _open_advanced(self, page: Any) -> None:
+        """Expand #AdvOptionsMask via #AdvOptions; FileDateStart becomes visible when open."""
+        date_start = page.query_selector("[id='caseCriteria.FileDateStart']")
+        if date_start and date_start.is_visible():
+            return
+        link = page.query_selector("#AdvOptions")
+        if not link or not link.is_visible():
+            raise PortalError("#AdvOptions link not found")
+        link.click()
+        try:
+            page.wait_for_selector("[id='caseCriteria.FileDateStart']", state="visible", timeout=5_000)
+        except self._timeout_error as exc:
+            raise PortalError("advanced panel did not expand") from exc
+
+    def _set_combo(self, page: Any, selector: str, value: str) -> None:
+        result = page.evaluate(_SET_COMBO_JS, [selector, value])
+        if result not in ("set", "already"):
+            raise PortalError(f"{selector}: {result}")
+
+    # ------------------------------------------------------------------ #
+    # Results collection
+    # ------------------------------------------------------------------ #
+
+    def _collect_all_rows(self, page: Any) -> list[_ResultRow]:
+        """Every case from every per-person grid, paging each grid on its own
+        (issue #12 in the original). A page without per-person grids falls
+        back to the single-pager logic."""
+        grid_ids: list[str] = page.evaluate(
+            "(sel) => Array.from(document.querySelectorAll(sel)).map(g => g.id)", _GRID_SELECTOR
+        ) or []
+        if not grid_ids:
+            return self._collect_rows_single_pager(page)
+        rows: list[_ResultRow] = []
+        seen: set[str] = set()
+        for gid in grid_ids:
+            scope = f"#{gid}"
+            total = page.evaluate(_GRID_TOTAL_JS, scope) or 0
+            got = 0
+            guard = max(1, math.ceil(total / 10)) + 1  # pageSize is 10 in the grid config
+            for _ in range(guard):
+                batch = self._parse_result_rows(page, scope)
+                got += len(batch)
+                for r in batch:
+                    if r.case_number not in seen:
+                        seen.add(r.case_number)
+                        rows.append(r)
+                if got >= total or not self._grid_next_page(page, scope):
+                    break
+                self._handle_captcha()
+        return rows
+
+    def _grid_next_page(self, page: Any, scope: str) -> bool:
+        first = page.evaluate(_FIRST_CASE_JS, scope)
+        if not page.evaluate(_GRID_NEXT_JS, scope):
+            return False
+        try:
+            page.wait_for_function(_CASE_CHANGED_JS, arg=[scope, first], timeout=15_000)
+        except self._timeout_error:
+            return False
+        return True
+
+    def _collect_rows_single_pager(self, page: Any) -> list[_ResultRow]:
+        total_items = page.evaluate(_PAGE_TOTAL_JS) or 0
+        per_page = len(page.query_selector_all("a.caseLink"))
+        if per_page == 0:
+            return []
+        total_pages = max(1, math.ceil(total_items / per_page))
+        rows: list[_ResultRow] = []
+        seen: set[str] = set()
+        for page_num in range(1, total_pages + 1):
+            if page_num > 1:
+                first = page.evaluate(_FIRST_CASE_JS, "")
+                if page.evaluate(_SINGLE_PAGER_NAV_JS, page_num) == "no-nav-found":
+                    break
+                try:
+                    page.wait_for_function(_CASE_CHANGED_JS, arg=["", first], timeout=15_000)
+                except self._timeout_error:
+                    break
+                self._handle_captcha()
+            for r in self._parse_result_rows(page, ""):
+                if r.case_number not in seen:
+                    seen.add(r.case_number)
+                    rows.append(r)
+        return rows
+
+    def _parse_result_rows(self, page: Any, scope: str) -> list[_ResultRow]:
+        rows: list[_ResultRow] = []
+        seen: set[str] = set()
+        for item in page.evaluate(_RESULT_ROWS_JS, scope) or []:
+            number = item.get("case_number", "")
+            if not number or number in seen:
+                continue
+            seen.add(number)
+            raw_url = item.get("data_url", "")
+            rows.append(
+                _ResultRow(
+                    case_number=number,
+                    data_url=(PORTAL_HOST + raw_url) if raw_url.startswith("/") else raw_url,
+                    style=item.get("style", ""),
+                    filed_date=item.get("filed_date", ""),
+                    case_type=item.get("case_type", ""),
+                    status=item.get("status", ""),
+                    location=item.get("location", ""),
+                )
+            )
+        return rows
+
+    # ------------------------------------------------------------------ #
+    # Register of Actions (scraper: no saved source)
+    # ------------------------------------------------------------------ #
+
+    def _open_case(self, case_number: str) -> _ResultRow:
+        row = self._rows.get(case_number)
+        if row is None or not row.data_url:
+            raise PortalError(f"{case_number} is not in the last result list")
+        self._pause()
+        page = self._page
+        page.goto(row.data_url, wait_until="domcontentloaded", timeout=30_000)
+        self._handle_captcha()
+        # Sections load independently via AJAX; an empty section never shows
+        # these nodes, so each wait is best-effort.
+        try:
+            page.wait_for_selector(_ROA_LABEL_SELECTOR, timeout=15_000)
+        except self._timeout_error:
+            pass
+        for sec in _ROA_SECTIONS:
+            try:
+                page.wait_for_selector(_ROA_SECTION_READY.format(sec=sec), timeout=8_000)
+            except self._timeout_error:
+                pass
+        return row
+
+    def _pause(self) -> None:
+        """Politeness delay before every case page but the first."""
+        if self._pages_opened and self._delay_range[1] > 0:
+            time.sleep(random.uniform(*self._delay_range))
+        self._pages_opened += 1
+
+    def _do_fetch_case(self, case_number: str) -> _CaseDetail:
+        row = self._open_case(case_number)
+        page = self._page
+        lv: dict[str, str] = page.evaluate(_ROA_LABEL_VALUES_JS) or {}
+        return _CaseDetail(
+            case_number=row.case_number,
+            style=row.style,
+            case_type=lv.get("Case\xa0Type:") or lv.get("Case Type:") or row.case_type,
+            status=lv.get("Case\xa0Status:") or lv.get("Case Status:") or row.status,
+            filed_date=lv.get("Filed on:") or lv.get("Filed on") or row.filed_date,
+            location=lv.get("Location:") or lv.get("Location") or row.location,
+            judge=self._parse_judge(page),
+            events=self._parse_events(page),
+        )
+
+    def _parse_judge(self, page: Any) -> str:
+        m = _JUDGE_RE.search(page.evaluate(_ROA_HEARINGS_TEXT_JS) or "")
+        return m.group(1).strip() if m else ""
+
+    def _parse_events(self, page: Any) -> tuple[DocketEvent, ...]:
+        """Case Events from ``.roa-event-info-event`` blocks. The portal renders
+        each event twice, so blocks are de-duplicated on ``Index #``. Field
+        patterns are the ones the original scraper matched in these blocks."""
+        events: list[DocketEvent] = []
+        seen: set[str] = set()
+        for text in page.evaluate(_ROA_EVENT_TEXTS_JS) or []:
+            if not text:
+                continue
+            index = ""
+            m = _EVENT_INDEX_RE.search(text)
+            if m:
+                index = m.group(1)
+                if index in seen:
+                    continue
+                seen.add(index)
+            lines = [line.strip() for line in text.splitlines() if line.strip()]
+            event_date = None
+            if lines and _EVENT_DATE_LINE_RE.match(lines[0]):
+                event_date = _parse_portal_date(lines.pop(0))
+            created = _EVENT_CREATED_RE.search(text)
+            filed_by = officer = ""
+            description: list[str] = []
+            for line in lines:
+                fm = _EVENT_FILED_BY_RE.match(line)
+                om = _EVENT_OFFICER_RE.match(line)
+                if fm:
+                    filed_by = filed_by or fm.group(1).strip()
+                elif om:
+                    officer = officer or om.group(1).strip()
+                elif any(p.match(line) for p in _EVENT_META_LINE_RES):
+                    continue
+                elif len(line) > 1 or line.isalnum():  # drop lone icon glyphs
+                    description.append(line)
+            events.append(
+                DocketEvent(
+                    index=index,
+                    event_date=event_date,
+                    description=" | ".join(description),
+                    filing_party=filed_by,
+                    judicial_officer=officer,
+                    created_text=created.group(1).strip() if created else "",
+                )
+            )
+        return tuple(events)
+
+    # ------------------------------------------------------------------ #
+    # Docket printing
+    # ------------------------------------------------------------------ #
+
+    def _do_print_docket(self, case_number: str) -> bytes:
+        self._open_case(case_number)
+        page = self._page
+        page.evaluate(_NEUTER_PRINT_JS)  # no native dialog can hang the browser; CDP prints
+        handle = self._print_control(page)
+        if handle is None:
+            return self._pdf_via_cdp(page)
+        popup = None
+        try:
+            with self._ctx.expect_page(timeout=8_000) as pop_info:
+                handle.click()
+            popup = pop_info.value
+            popup.evaluate(_NEUTER_PRINT_JS)
+            try:
+                popup.wait_for_load_state("networkidle", timeout=10_000)
+            except self._timeout_error:
+                pass
+            return self._pdf_via_cdp(popup)
+        except self._timeout_error:
+            # The control navigated in place or was inert: the current page is the best capture.
+            return self._pdf_via_cdp(page)
+        finally:
+            if popup is not None:
+                try:
+                    popup.close()
+                except Exception:
+                    pass
+
+    def _print_control(self, page: Any) -> Any:
+        visible = [el for el in page.query_selector_all(_PRINT_CONTROL_SELECTOR) if el.is_visible()]
+
+        def label(el: Any) -> str:
+            return " ".join(filter(None, (el.get_attribute("title"), el.get_attribute("aria-label"), el.inner_text()))).lower()
+
+        preferred = [el for el in visible if "all" in label(el)]
+        return (preferred or visible or [None])[0]
+
+    @staticmethod
+    def _pdf_via_cdp(page: Any) -> bytes:
+        """Print the page to PDF bytes over raw CDP (works in headed Chrome)."""
+        client = page.context.new_cdp_session(page)
+        try:
+            result = client.send(
+                "Page.printToPDF",
+                {
+                    "printBackground": True, "preferCSSPageSize": True,
+                    "paperWidth": 8.5, "paperHeight": 11,
+                    "marginTop": 0.4, "marginBottom": 0.4, "marginLeft": 0.4, "marginRight": 0.4,
+                },
+            )
+        finally:
+            client.detach()
+        data = result.get("data", "")
+        if not data:
+            raise PortalError("Page.printToPDF returned no data")
+        return base64.b64decode(data)
+
+    # ------------------------------------------------------------------ #
+    # WAF / CAPTCHA
+    # ------------------------------------------------------------------ #
+
+    def _handle_captcha(self) -> None:
+        """Block on the human while the page is a CAPTCHA. The silent WAF
+        challenge reloads on its own and is simply waited out."""
+        page = self._page
+        self._wait_out_silent_challenge(page)
+        if not self._captcha_present(page):
+            return
+        if self._on_captcha is None:
+            raise CaptchaUnsolvedError()
+        self._on_captcha()
+        try:
+            page.wait_for_load_state("domcontentloaded", timeout=15_000)
+        except self._timeout_error:
+            pass
+        self._wait_out_silent_challenge(page)
+        if self._captcha_present(page):
+            raise CaptchaUnsolvedError()
+
+    def _wait_out_silent_challenge(self, page: Any, wait_s: float = 20.0) -> None:
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:
+            try:
+                if page.query_selector(_SILENT_CHALLENGE_SELECTOR) is None:
+                    return
+            except Exception as exc:  # the challenge page reloads itself mid-query
+                if _is_browser_closed(exc):
+                    raise
+            time.sleep(0.5)
+        raise PortalError("WAF challenge did not clear")
+
+    @staticmethod
+    def _captcha_present(page: Any) -> bool:
+        title = (page.title() or "").lower()
+        if any(word in title for word in _CAPTCHA_TITLE_WORDS):
+            return True
+        for selector in _CAPTCHA_SELECTORS:
+            try:
+                el = page.query_selector(selector)
+            except Exception:
+                continue
+            if el is not None and el.is_visible():
+                return True
+        return False
