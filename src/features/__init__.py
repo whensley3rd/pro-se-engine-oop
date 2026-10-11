@@ -13,10 +13,12 @@ from src.features.intake import ProductionFileIntake
 from src.features.mail import ProductionMailImporter
 from src.features.normalize import ProductionNormalizer
 from src.features.notify import ProductionNotifier
+from src.features.schedule import ProductionDocketScheduler
 
 __all__ = [
     "ProductionAuthenticator",
     "ProductionCaseRegistry",
+    "ProductionDocketScheduler",
     "ProductionDocketSearcher",
     "ProductionFormsDownloader",
     "ProductionFileIntake",
