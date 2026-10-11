@@ -27,6 +27,9 @@ Feature map (the pro se litigation engine rebuilt contract-first):
   docket      DocketSearcher             eCourts saved searches, runs, change detection
   mail        MailImporter               mailbox search and import
   notify      Notifier                   change notifications by email
+  forms       FormsDownloader            AOC forms and county local rules from nccourts.gov
+  schedule    DocketScheduler            timed re-runs of a case's saved searches
+  diagnostics SetupChecker               is-this-computer-ready checks, log tail
   vocab       (enums)                    controlled vocabularies
   progress    Progress, callbacks        long-running method plumbing
 """
@@ -69,6 +72,17 @@ from contracts.classifier import (
     TextHint,
     UnknownRunError,
 )
+from contracts.diagnostics import (
+    DEFAULT_DEBUG_BROWSER_URL,
+    DEFAULT_LOG_TAIL_LINES,
+    OPTIONAL_CHECKS,
+    CheckId,
+    CheckResult,
+    CheckStatus,
+    Diagnostics,
+    SetupChecker,
+    SetupReport,
+)
 from contracts.docket import (
     DOCKET_PHASE_CASE,
     DOCKET_PHASE_DOWNLOAD,
@@ -96,6 +110,18 @@ from contracts.docket import (
     SearchRunStatus,
 )
 from contracts.errors import AppError, StorageError
+from contracts.forms import (
+    FORMS_PHASE_DOCUMENT,
+    FORMS_PHASE_LISTING,
+    NC_COUNTIES,
+    FormsAbortedError,
+    FormsDownloader,
+    FormsDownloadReport,
+    FormsError,
+    FormsListing,
+    FormsSiteError,
+    UnknownCountyError,
+)
 from contracts.intake import (
     INTAKE_PHASE_HASH,
     INTAKE_PHASE_OCR_GATE,
@@ -167,6 +193,18 @@ from contracts.registry import (
     UnknownDocTypeError,
     Vocabulary,
     VocabularyEntry,
+)
+from contracts.schedule import (
+    MIN_SCHEDULE_INTERVAL_MINUTES,
+    SCHEDULE_PHASE_SEARCH,
+    DocketScheduler,
+    InvalidScheduleError,
+    ScheduleAbortedError,
+    ScheduledRun,
+    ScheduledRunStatus,
+    ScheduleError,
+    ScheduleSettings,
+    ScheduleState,
 )
 from contracts.rules import (
     MAX_REQUIRED_TERMS,
@@ -364,4 +402,36 @@ __all__ = [
     "NoChangesError",
     "DeliveryError",
     "Notifier",
+    # forms
+    "FORMS_PHASE_LISTING",
+    "FORMS_PHASE_DOCUMENT",
+    "NC_COUNTIES",
+    "FormsListing",
+    "FormsDownloadReport",
+    "FormsError",
+    "UnknownCountyError",
+    "FormsSiteError",
+    "FormsAbortedError",
+    "FormsDownloader",
+    # schedule
+    "MIN_SCHEDULE_INTERVAL_MINUTES",
+    "SCHEDULE_PHASE_SEARCH",
+    "ScheduledRunStatus",
+    "ScheduleSettings",
+    "ScheduledRun",
+    "ScheduleState",
+    "ScheduleError",
+    "InvalidScheduleError",
+    "ScheduleAbortedError",
+    "DocketScheduler",
+    # diagnostics
+    "DEFAULT_DEBUG_BROWSER_URL",
+    "DEFAULT_LOG_TAIL_LINES",
+    "OPTIONAL_CHECKS",
+    "CheckId",
+    "CheckStatus",
+    "CheckResult",
+    "SetupReport",
+    "Diagnostics",
+    "SetupChecker",
 ]

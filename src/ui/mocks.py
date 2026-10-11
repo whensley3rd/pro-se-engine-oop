@@ -26,6 +26,7 @@ like a single backing database, which is what the contract tests require.
 from __future__ import annotations
 
 import dataclasses
+import json
 import hashlib
 import itertools
 import mimetypes
@@ -87,6 +88,7 @@ from contracts import (
     InvalidCredentialsError,
     InvalidRuleError,
     InvalidSearchError,
+    PortalError,
     InvalidSettingsError,
     LogAction,
     MailAccount,
@@ -1608,16 +1610,37 @@ def build_mock_catalog(
 
 _PORTAL_FIELDS = ("style", "case_type", "status", "filed_date", "location", "judge", "events")
 
+#: The portal's Case Status list as (label, code); ``SearchParams.status``
+#: must be one of either, matched case-insensitively.
+_CASE_STATUSES = (
+    ("Pending", "PEND"),
+    ("Disposed", "DISP"),
+    ("Closed", "CLSD"),
+    ("Reopened", "REOP"),
+    ("Inactive", "INAC"),
+)
+
+
+def _status_label(text: str) -> str | None:
+    """The canonical label for a Case Status label or code, or ``None``."""
+    wanted = text.strip().lower()
+    for label, code in _CASE_STATUSES:
+        if wanted in (label.lower(), code.lower()):
+            return label
+    return None
+
 
 class MockPortal:
     """What ``MockDocketSearcher`` fetches from. Tests and the demo publish
     cases here; every published case matches any search except a
     ``CASE_NUMBER`` search, which matches by number. Set ``captcha`` to make
-    the next run ask for a human."""
+    the next run ask for a human; add a case number to ``failing`` to make
+    fetching it raise ``PortalError``."""
 
     def __init__(self) -> None:
         self._cases: dict[str, dict[str, object]] = {}
         self.captcha = False
+        self.failing: set[str] = set()
 
     def publish(
         self,
@@ -1655,10 +1678,13 @@ class MockPortal:
             wanted = _squash(params.case_number)
             numbers = [n for n in numbers if _squash(n) == wanted or _squash(n).startswith(wanted + "-")]
         if params.status:
-            numbers = [n for n in numbers if str(self._cases[n]["status"]).lower() == params.status.lower()]
+            label = _status_label(params.status)
+            numbers = [n for n in numbers if _status_label(str(self._cases[n]["status"])) == label]
         return numbers
 
     def fetch(self, case_number: str) -> dict[str, object]:
+        if case_number in self.failing:
+            raise PortalError(case_number)
         return dict(self._cases[case_number])
 
 
@@ -1678,17 +1704,36 @@ def _event(e: tuple) -> DocketEvent:
     )
 
 
+def _events_json(events: Sequence[DocketEvent]) -> str:
+    """The ``ChangeRecord`` value for ``EVENTS``: a JSON array of event objects."""
+    return json.dumps(
+        [
+            {
+                "index": e.index,
+                "event_date": e.event_date.isoformat() if e.event_date else "",
+                "description": e.description,
+                "filing_party": e.filing_party,
+                "judicial_officer": e.judicial_officer,
+                "created_text": e.created_text,
+            }
+            for e in events
+        ]
+    )
+
+
 def _validate_params(label: str, p: SearchParams) -> None:
     if not label.strip():
         raise InvalidSearchError("label")
     complete = {
         SearchMode.ATTORNEY: bool(p.bar_number.strip()),
         SearchMode.CASE_NUMBER: bool(p.case_number.strip()),
-        SearchMode.PARTY: bool(p.last_name.strip()),
+        SearchMode.PARTY: bool(p.last_name.strip()) and bool(p.first_name.strip()),
         SearchMode.DATE_RANGE: p.start_date is not None and p.end_date is not None and p.start_date <= p.end_date,
     }
     if not complete[p.mode]:
         raise InvalidSearchError(p.mode.value)
+    if p.status and _status_label(p.status) is None:
+        raise InvalidSearchError(p.status)
 
 
 class MockDocketSearcher(DocketSearcher):
@@ -1817,6 +1862,10 @@ class MockDocketSearcher(DocketSearcher):
             failed = SearchRun(run_id, search_id, started, _now(), SearchRunStatus.FAILED, seen, 0, "captcha unsolved")
             self._finish(search, failed, [])
             raise
+        except PortalError as exc:
+            failed = SearchRun(run_id, search_id, started, _now(), SearchRunStatus.FAILED, seen, 0, f"portal: {exc}")
+            self._finish(search, failed, [])
+            raise
         run = SearchRun(run_id, search_id, started, _now(), SearchRunStatus.COMPLETE, seen, len(changes))
         self._finish(search, run, changes)
         return run
@@ -1842,9 +1891,7 @@ class MockDocketSearcher(DocketSearcher):
             after = new.filed_date.isoformat() if new.filed_date else ""
             out.append(change(ChangeType.FILED_DATE, before, after))
         if old.events != new.events:
-            added = [e for e in new.events if e not in old.events]
-            summary = "; ".join(f"{e.index}: {e.description}" for e in added) or f"{len(new.events)} events"
-            out.append(change(ChangeType.EVENTS, f"{len(old.events)} events", summary))
+            out.append(change(ChangeType.EVENTS, _events_json(old.events), _events_json(new.events)))
         return out
 
     def cases(self, session: Session, case_id: int, search_id: int) -> list[CaseRecord]:
@@ -1888,13 +1935,18 @@ class MockDocketSearcher(DocketSearcher):
                 "",
             ] + [f"{e.index}  {e.event_date or ''}  {e.description}  {e.filing_party}" for e in events]
             pdf = _simple_pdf(lines)
-            folder = dest / re.sub(r"[^\w.-]", "_", number)
+            folder = dest / "Cases" / ("CaseNo" + re.sub(r"[^\w.-]", "_", number))
             try:
+                if folder.is_dir() and any(folder.glob("*.pdf")):
+                    continue  # already printed; delete the PDF to force a re-print
                 folder.mkdir(parents=True, exist_ok=True)
-                existing = sorted(folder.glob("docket_v*.pdf"))
-                if any(_read_bytes(p) == pdf for p in existing):
-                    continue
-                _write_bytes(folder / f"docket_v{len(existing) + 1:03d}.pdf", pdf)
+                stem = f"{_now().date().isoformat()}-Docket-CaseNo{number}"
+                target = folder / f"{stem}.pdf"
+                version = 1
+                while target.exists():
+                    version += 1
+                    target = folder / f"{stem} v{version:02d}.pdf"
+                _write_bytes(target, pdf)
                 saved += 1
             except (OSError, StorageError):
                 failed += 1

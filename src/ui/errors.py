@@ -117,7 +117,11 @@ _MESSAGES: list[tuple[type[BaseException], Message]] = [
     (ProposalStateError, "That proposal is not pending, or it needs a doc-type override before it can be promoted."),
     (UnknownDocError, "That inventory row is not in this case."),
     # docket
-    (InvalidSearchError, "The search needs a label and the fields its mode requires, with dates in order."),
+    (
+        InvalidSearchError,
+        "The search needs a label and the fields its mode requires: a party search needs both names, "
+        "dates must be in order, and the case status must be one from the portal's list.",
+    ),
     (SearchNotFoundError, "That saved search no longer exists. Refresh the list."),
     (RunNotFoundError, "That search run no longer exists."),
     (BrowserUnavailableError, "The browser could not be reached. Launch it and try again."),
