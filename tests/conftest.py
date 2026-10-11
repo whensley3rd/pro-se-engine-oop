@@ -22,6 +22,10 @@ authenticator comes back with no seeded users; tests register their own.
     DOCKET_IMPLEMENTATIONS[id](tmp)        -> (UserAuthenticator, CaseRegistry, DocketSearcher, portal)
     MAIL_IMPLEMENTATIONS[id](tmp)          -> (UserAuthenticator, CaseRegistry, MailImporter, mailbox)
     NOTIFY_IMPLEMENTATIONS[id](tmp)        -> (UserAuthenticator, Notifier, outbox)
+    FORMS_IMPLEMENTATIONS[id](tmp)         -> (UserAuthenticator, CaseRegistry, FormsDownloader, site)
+    SCHEDULE_IMPLEMENTATIONS[id](tmp)      -> (UserAuthenticator, CaseRegistry, DocketSearcher,
+                                               DocketScheduler, portal, clock)
+    DIAGNOSTICS_IMPLEMENTATIONS[id](tmp)   -> (SetupChecker, env)
 
 The features that talk to the outside world (portal, mailbox, SMTP) are
 contract-tested through a *controller* the builder also returns. A builder
@@ -31,6 +35,8 @@ controller drives. The controllers' duck-typed surface, as the tests use it:
     portal.publish(case_number, *, style="", case_type="", status="",
                    filed_date=None, location="", judge="", events=())
     portal.update(case_number, **fields)          # change what the portal shows
+    portal.failing: set[str]                      # case numbers whose fetch raises PortalError, so any
+                                                  # search whose results include one is recorded FAILED
 
     mailbox.credentials_path: str                 # a path connect() accepts
     mailbox.user_email: str                       # the connected account
@@ -39,6 +45,22 @@ controller drives. The controllers' duck-typed surface, as the tests use it:
 
     outbox.sent: list[tuple[tuple[str, ...], str, str]]   # (recipients, subject, body)
     outbox.master_key_present: bool               # defaults True; set False => MasterKeyMissingError
+
+    site.publish(listing, title, *, pdf=b"...", county="", broken=False)
+                                                  # one nccourts.gov item; broken => its page has no PDF
+    site.online: bool                             # defaults True; set False => FormsSiteError
+
+    clock.now() -> datetime                       # timezone-aware UTC; the scheduler's only source of time
+    clock.advance(minutes)                        # move the clock forward
+
+    env.install(check_id, location)               # CHROME / TESSERACT / GHOSTSCRIPT / DATABASE found there
+    env.remove(check_id)                          # ... not found (MISSING)
+    env.fail(check_id, error)                     # ... found but failing (ERROR with that raw text)
+    env.browser_up: bool                          # whether anything answers at the debug URL
+    env.log_path: str                             # where the checker looks for the debug log
+    env.append_log(line)                          # write one line to it
+    env.break_log(error)                          # make reading it fail with that raw text
+                                                  # (a fresh env: DATABASE ok, everything else missing, no log)
 
 ``CatalogHarness`` bundles everything the cataloging contract tests need.
 ``doc_type`` is one registry entry the builder guarantees exists, with at
@@ -165,6 +187,9 @@ CATALOG_IMPLEMENTATIONS: dict[str, Builder] = {}
 DOCKET_IMPLEMENTATIONS: dict[str, Builder] = {}
 MAIL_IMPLEMENTATIONS: dict[str, Builder] = {"production": _production_mail}
 NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {}
+FORMS_IMPLEMENTATIONS: dict[str, Builder] = {}
+SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {}
+DIAGNOSTICS_IMPLEMENTATIONS: dict[str, Builder] = {}
 
 
 def _feature_fixture(name: str, table: dict[str, Builder]):
@@ -182,3 +207,6 @@ catalog = _feature_fixture("catalog", CATALOG_IMPLEMENTATIONS)
 docket_services = _feature_fixture("docket_services", DOCKET_IMPLEMENTATIONS)
 mail_services = _feature_fixture("mail_services", MAIL_IMPLEMENTATIONS)
 notify_services = _feature_fixture("notify_services", NOTIFY_IMPLEMENTATIONS)
+forms_services = _feature_fixture("forms_services", FORMS_IMPLEMENTATIONS)
+schedule_services = _feature_fixture("schedule_services", SCHEDULE_IMPLEMENTATIONS)
+diagnostics_services = _feature_fixture("diagnostics_services", DIAGNOSTICS_IMPLEMENTATIONS)

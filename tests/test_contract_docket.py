@@ -7,6 +7,7 @@ Driven through the ``portal`` controller the builder returns (see
 from __future__ import annotations
 
 import dataclasses
+import json
 from datetime import date
 
 import pytest
@@ -92,6 +93,7 @@ def test_save_search_round_trips(logged_in):
         ("x", SearchParams(mode=SearchMode.ATTORNEY)),
         ("x", SearchParams(mode=SearchMode.CASE_NUMBER)),
         ("x", SearchParams(mode=SearchMode.PARTY, first_name="John")),
+        ("x", SearchParams(mode=SearchMode.PARTY, last_name="Doe")),
         ("x", SearchParams(mode=SearchMode.DATE_RANGE, start_date=date(2024, 1, 1))),
         ("x", SearchParams(mode=SearchMode.DATE_RANGE, start_date=date(2024, 2, 1), end_date=date(2024, 1, 1))),
     ],
@@ -153,6 +155,13 @@ def test_second_run_reports_changes(saved):
     assert ("21CVD000001-590", ChangeType.NEW_CASE) in kinds
     status_change = next(c for c in changes if c.change_type is ChangeType.STATUS)
     assert (status_change.old_value, status_change.new_value) == ("Pending", "Disposed")
+    events_change = next(c for c in changes if c.change_type is ChangeType.EVENTS and c.case_number == "20CVD006144-590")
+    old_events, new_events = json.loads(events_change.old_value), json.loads(events_change.new_value)
+    assert isinstance(old_events, list) and len(old_events) == 1 and len(new_events) == 2, "EVENTS values are JSON arrays"
+    assert set(new_events[1]) == {"index", "event_date", "description", "filing_party", "judicial_officer", "created_text"}
+    assert (new_events[1]["description"], new_events[1]["event_date"]) == ("Order", "2021-03-02")
+    new_case = next(c for c in changes if c.change_type is ChangeType.NEW_CASE)
+    assert new_case.old_value == ""
     assert all(c.run_id == run.id and c.detected_at.tzinfo is not None for c in changes)
     assert [r.id for r in searcher.runs(session, case.id, search.id)][0] == run.id, "newest first"
     by_number = {c.case_number: c for c in searcher.cases(session, case.id, search.id)}

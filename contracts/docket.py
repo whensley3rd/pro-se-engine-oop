@@ -79,9 +79,16 @@ class ChangeType(str, Enum):
 class SearchParams:
     """What to search for. Which fields matter depends on ``mode``:
     ``ATTORNEY`` needs ``bar_number``; ``CASE_NUMBER`` needs ``case_number``;
-    ``PARTY`` needs ``last_name`` (``first_name`` optional); ``DATE_RANGE``
-    needs ``start_date`` and ``end_date``. ``status`` optionally narrows
-    any mode to the portal's case-status filter."""
+    ``PARTY`` needs both ``last_name`` and ``first_name`` (the portal
+    refuses a party search without a first name); ``DATE_RANGE`` needs
+    ``start_date`` and ``end_date``.
+
+    ``status`` optionally narrows any mode to the portal's Case Status
+    filter. Empty means no filter. Otherwise it is a label or a code from
+    the portal's own Case Status list (``"Pending"`` or ``"PEND"``),
+    matched case-insensitively; a value not on that list is rejected by
+    ``save_search``. The list is portal data the implementation carries,
+    not part of this contract."""
 
     mode: SearchMode
     bar_number: str = ""
@@ -138,7 +145,17 @@ class CaseRecord:
 
 @dataclass(frozen=True)
 class ChangeRecord:
-    """One detected difference between two runs."""
+    """One detected difference between two runs.
+
+    ``old_value`` and ``new_value`` are raw, never display text. For a
+    field change (``STYLE``, ``CASE_TYPE``, ``STATUS``, ``FILED_DATE``,
+    ``LOCATION``, ``JUDGE``) they are the portal's values as stored on
+    ``CaseRecord``, dates as ISO ``YYYY-MM-DD``. For ``EVENTS`` they are
+    JSON arrays of event objects with the ``DocketEvent`` field names as
+    keys (``index``, ``event_date`` as ISO or empty, ``description``,
+    ``filing_party``, ``judicial_officer``, ``created_text``). For
+    ``NEW_CASE`` ``old_value`` is empty.
+    """
 
     id: int
     run_id: int
@@ -184,8 +201,9 @@ class DocketError(AppError):
 
 
 class InvalidSearchError(DocketError):
-    """``params`` lacks the field(s) its ``mode`` requires, a ``DATE_RANGE``
-    starts after it ends, or ``label`` is empty."""
+    """``params`` lacks the field(s) its ``mode`` requires (for ``PARTY``,
+    either name), a ``DATE_RANGE`` starts after it ends, ``status`` is not
+    on the portal's Case Status list, or ``label`` is empty."""
 
 
 class SearchNotFoundError(DocketError):
@@ -235,7 +253,8 @@ class DocketSearcher(ABC):
         """Store a search for later runs.
 
         Raises:
-            InvalidSearchError: ``label`` empty or ``params`` incomplete for its mode.
+            InvalidSearchError: ``label`` empty, ``params`` incomplete for its
+                mode, or ``status`` not on the portal's Case Status list.
             CaseNotFoundError: No such case.
             SessionExpiredError: ``session`` is not valid.
             StorageError: The search could not be persisted.
@@ -333,9 +352,18 @@ class DocketSearcher(ABC):
         on_captcha: CaptchaCallback | None = None,
     ) -> DocketPrintResult:
         """Save the Register of Actions of every case of the search as a PDF
-        under ``dest_folder`` (one sub-folder per case). An existing identical
-        PDF is skipped; a changed one is saved as a new version, never
-        overwritten. Progress phase: ``DOCKET_PHASE_DOWNLOAD``.
+        under ``dest_folder``. Layout::
+
+            <dest_folder>/Cases/CaseNo<case number, path-safe>/
+                <YYYY-MM-DD>-Docket-CaseNo<case number>.pdf
+
+        with ``" v02"``, ``" v03"``... appended on a same-day name
+        collision. A case whose folder already holds any docket PDF is
+        skipped and counted in neither ``saved`` nor ``failed``; nothing
+        is ever overwritten. Deleting the PDF forces a re-print. (Printed
+        PDFs carry creation timestamps, so byte comparison cannot tell an
+        unchanged docket from a changed one.) Progress phase:
+        ``DOCKET_PHASE_DOWNLOAD``.
 
         Raises:
             RootNotFoundError: ``dest_folder`` is not an existing directory.
