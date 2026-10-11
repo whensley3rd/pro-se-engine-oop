@@ -1,0 +1,45 @@
+# app/doc_types/motion_draft.yaml
+
+doc_type: motion_draft
+document_family: court_record_draft
+version: 1
+description: |
+  A motion in draft form. NO court markers (no file stamp, no entered
+  date, no case caption necessarily). May have track-changes, redlines,
+  or "DRAFT" watermarks. Distinct from motion_filed.
+
+fields:
+  author:
+    kind: string
+    required: false
+  date_drafted:
+    kind: date
+    required: false
+  intended_court:
+    kind: string
+    required: false
+  intended_filer:
+    kind: party_ref
+    required: false
+  motion_type:
+    kind: enum
+    enum_ref: motion_filed.motion_type
+    required: false
+  case_no_intended:
+    kind: string
+    required: false
+
+minimum_anchor_classes:
+  - draft_marker                # e.g., "DRAFT", "[DRAFT]", "Track Changes"
+                                # OR absence of file-stamp markers (negative anchor)
+
+canonical_event_date:
+  field: date_drafted
+  basis: drafted
+
+default_extractors:
+  date_drafted:
+    pattern: 'Drafted on:?\s*(\d{1,2}/\d{1,2}/\d{2,4})'
+    flags: IGNORECASE
+
+default_privilege_class: work_product
