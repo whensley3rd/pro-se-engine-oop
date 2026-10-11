@@ -66,7 +66,7 @@ _CASE_LIKE_RE = re.compile(
 _FLAG_NAMES = {"IGNORECASE": "i", "DOTALL": "s", "MULTILINE": "m"}
 _DATE_FORMATS = ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%B %d, %Y")
 _TEXT_EXTENSIONS = (".txt", ".md")
-_DOCX_TEXT_RE = re.compile(r"<w:tab/>|<w:br/>|<w:p[ >]|</w:p>|<[^>]+>")
+_DOCX_TEXT_RE = re.compile(r"<w:tab/>|<w:br/>|</w:p>|<[^>]+>")  # paragraph ends become newlines
 _RTF_CONTROL_RE = re.compile(r"\\[a-zA-Z]+-?\d* ?|[{}]|\\'[0-9a-f]{2}")
 
 AllowedCheck = Callable[[str, str], bool]
