@@ -16,6 +16,8 @@ from pathlib import Path
 import pytest
 
 from contracts import (
+    InvalidScheduleError,
+    UnknownCountyError,
     AppError,
     CaseAlreadyExistsError,
     CaseRegistry,
@@ -65,6 +67,8 @@ from tests.catalog_helpers import FILLED
         (MissingTemplateVariablesError(("judge_name",)), "judge_name"),
         (RunStartError(("registry: broken",)), "registry: broken"),
         (InvalidRuleError(("R1: no anchor",)), "R1: no anchor"),
+        (UnknownCountyError("Narnia"), "Narnia"),
+        (InvalidScheduleError(), "at least 5"),
         (AppError(), "Something went wrong"),
         (ValueError("x"), "Unexpected"),
         (RuntimeError("x"), "Unexpected"),

@@ -97,12 +97,18 @@ from src.ui.mocks import (
     HARNESS_DOC_TYPE,
     MockAuthenticator,
     MockCaseRegistry,
+    MockClock,
+    MockDocketScheduler,
     MockDocketSearcher,
+    MockEnv,
     MockFileIntake,
+    MockFormsDownloader,
+    MockFormsSite,
     MockMailbox,
     MockMailImporter,
     MockNormalizer,
     MockPortal,
+    MockSetupChecker,
     build_mock_catalog,
 )
 from tests.mail_helpers import FakeMailbox
@@ -207,6 +213,25 @@ def _mock_mail(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, MailImporter
     return auth, cases, MockMailImporter(auth, cases, mailbox), mailbox
 
 
+def _mock_schedule(tmp: Path) -> tuple[Any, ...]:
+    auth, cases = _mock_cases(tmp)
+    portal = MockPortal()
+    searcher = MockDocketSearcher(auth, cases, portal)
+    clock = MockClock()
+    return auth, cases, searcher, MockDocketScheduler(auth, cases, searcher, clock), portal, clock
+
+
+def _mock_forms(tmp: Path) -> tuple[Any, ...]:
+    auth, cases = _mock_cases(tmp)
+    site = MockFormsSite()
+    return auth, cases, MockFormsDownloader(auth, cases, site), site
+
+
+def _mock_diagnostics(tmp: Path) -> tuple[Any, ...]:
+    env = MockEnv(log_path=str(tmp / "debug.log"), database_path=str(tmp / "app.db"))
+    return MockSetupChecker(env), env
+
+
 def _production_mail(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, Any, Any]:
     """The production importer wired to the fake mailbox transport."""
     db = tmp / "cases.db"
@@ -224,9 +249,9 @@ CATALOG_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_catalog}
 DOCKET_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_docket}
 MAIL_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_mail, "production": _production_mail}
 NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {}
-FORMS_IMPLEMENTATIONS: dict[str, Builder] = {}
-SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {}
-DIAGNOSTICS_IMPLEMENTATIONS: dict[str, Builder] = {}
+FORMS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_forms}
+SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_schedule}
+DIAGNOSTICS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_diagnostics}
 
 
 def _feature_fixture(name: str, table: dict[str, Builder]):
