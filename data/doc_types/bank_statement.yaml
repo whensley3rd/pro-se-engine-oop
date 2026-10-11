@@ -1,0 +1,70 @@
+# app/doc_types/bank_statement.yaml
+
+doc_type: bank_statement                  # MUST exist in Vocabulary sheet
+document_family: financial                # MUST exist in Vocabulary
+version: 1
+description: |
+  Periodic statement issued by a financial institution for a deposit,
+  credit, loan, or investment account.
+
+# ─── Field shape ─────────────────────────────────────────────
+fields:
+  institution:
+    kind: string
+    required: true
+    description: "Name of the bank or financial institution."
+  holder:
+    kind: party_ref
+    required: true
+    description: "Account holder. If joint, use 'joint' and capture both names in holder_names."
+  holder_names:
+    kind: string
+    required: false
+  account_type:
+    kind: enum
+    enum_values: [checking, savings, credit_card, loan, investment, money_market, other]
+    required: false
+  account_last4:
+    kind: string
+    required: false
+    privacy: financial_pii
+  period_start:
+    kind: date
+    required: false
+  period_end:
+    kind: date
+    required: true
+
+# ─── Minimum anchor classes a rule must include ──────────────
+# A rule binding bank_statement must have at least one required_term
+# of each of these classes. Prevents rules whose 6 terms are all
+# institution-name variants and miss the structural anchors.
+minimum_anchor_classes:
+  - institution_anchor          # e.g., "Bank of America"
+  - period_anchor               # e.g., "Statement Period", "Closing Date"
+  - holder_anchor               # e.g., "{defendant_name}", "Account Holder:"
+
+# ─── Canonical event date ────────────────────────────────────
+canonical_event_date:
+  field: period_end
+  basis: statement_period_end
+
+# ─── Default extractors ──────────────────────────────────────
+default_extractors:
+  account_last4:
+    pattern: 'Account Number\s+(?:ending in|\.\.\.\.|x{0,4})\s*(\d{4})'
+    flags: IGNORECASE
+  period_end:
+    pattern: 'Statement Period.*?(?:to|through|–|-)\s*(\d{1,2}/\d{1,2}/\d{2,4})'
+    flags: IGNORECASE | DOTALL
+  period_start:
+    pattern: 'Statement Period\s*(\d{1,2}/\d{1,2}/\d{2,4})'
+    flags: IGNORECASE
+
+# ─── Privilege defaults ──────────────────────────────────────
+default_privilege_class: financial_pii
+
+# ─── Sub-group axes (for cluster review) ─────────────────────
+subgroup_axes:
+  - holder
+  - account_last4

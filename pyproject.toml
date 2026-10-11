@@ -15,6 +15,7 @@ dependencies = [
     "playwright>=1.45",  # ProductionDocketSearcher: drives the human's debug Chrome over CDP
     "cryptography>=42",  # ProductionNotifier: Fernet-encrypted SMTP password under the master key
     "requests>=2.31",  # ProductionFormsDownloader: nccourts.gov listing, detail and PDF fetches
+    "PyYAML>=6.0",  # ProductionDocTypeRegistry: the human-authored doc-type registry files (data/doc_types/*.yaml)
 ]
 
 [project.optional-dependencies]

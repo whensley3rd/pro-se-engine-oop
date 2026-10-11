@@ -1,0 +1,10 @@
+doc_type: unknown_pending_review
+document_family: unknown
+version: 1
+description: "Sentinel for files no rule has identified. Not a real classification."
+fields: {}
+minimum_anchor_classes: []
+canonical_event_date:
+  field: null
+  basis: unknown
+default_privilege_class: none

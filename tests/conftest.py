@@ -95,15 +95,21 @@ from contracts import (
 from src.features import (
     ProductionAuthenticator,
     ProductionCaseRegistry,
+    ProductionClassifier,
     ProductionDocketScheduler,
     ProductionDocketSearcher,
+    ProductionDocTypeRegistry,
     ProductionFileIntake,
     ProductionFormsDownloader,
     ProductionMailImporter,
     ProductionNormalizer,
     ProductionNotifier,
+    ProductionProposalReview,
+    ProductionRuleLibrary,
     ProductionSetupChecker,
+    ProductionVocabulary,
 )
+from src.features.registry import load_registry
 from src.ui.mocks import (
     HARNESS_DOC_TYPE,
     MockAuthenticator,
@@ -130,6 +136,11 @@ from tests.forms_fake import FakeFormsSite
 from tests.diagnostics_fake import FakeEnv
 
 AuthFactory = Callable[..., UserAuthenticator]
+
+#: The starter registry and vocabulary the repo ships (ported from the original engine).
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+DOC_TYPES_DIR = DATA_DIR / "doc_types"
+VOCABULARY_CSV = DATA_DIR / "vocabulary.csv"
 
 
 @dataclass(frozen=True)
@@ -215,6 +226,20 @@ def _mock_catalog(tmp: Path) -> CatalogHarness:
     auth, cases, intake = _mock_intake(tmp)
     registry, vocabulary, rules, classifier, review = build_mock_catalog(auth, cases, intake)
     return CatalogHarness(auth, cases, intake, registry, vocabulary, rules, classifier, review, HARNESS_DOC_TYPE)
+
+
+def _production_catalog(tmp: Path) -> CatalogHarness:
+    """The five production catalog classes on one database, reading the
+    repo's starter registry and vocabulary."""
+    db = tmp / "cases.db"
+    auth, cases, intake = _production_intake(tmp)
+    registry = ProductionDocTypeRegistry(auth, DOC_TYPES_DIR, VOCABULARY_CSV)
+    vocabulary = ProductionVocabulary(db, auth, cases, VOCABULARY_CSV)
+    rules = ProductionRuleLibrary(db, auth, cases, intake, registry, vocabulary)
+    classifier = ProductionClassifier(db, auth, cases, intake, registry, rules, vocabulary)
+    review = ProductionProposalReview(db, auth, cases, intake, registry, vocabulary)
+    doc_type = load_registry(DOC_TYPES_DIR, VOCABULARY_CSV)[HARNESS_DOC_TYPE.name].doc_type
+    return CatalogHarness(auth, cases, intake, registry, vocabulary, rules, classifier, review, doc_type)
 
 
 def _mock_docket(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, DocketSearcher, MockPortal]:
@@ -330,7 +355,7 @@ Builder = Callable[[Path], Any]
 CASE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_cases, "production": _production_cases}
 INTAKE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_intake, "production": _production_intake}
 NORMALIZE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_normalize, "production": _production_normalize}
-CATALOG_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_catalog}
+CATALOG_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_catalog, "production": _production_catalog}
 DOCKET_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_docket, "production": _production_docket}
 MAIL_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_mail, "production": _production_mail}
 NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_notify, "production": _production_notify}
