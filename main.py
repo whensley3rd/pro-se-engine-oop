@@ -66,7 +66,8 @@ def main(argv: list[str] | None = None) -> None:
             filename=args.log, level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
         )
         services = build_production(
-            args.db, workspace_root=args.workspace, cdp_url=args.cdp_url, token_path=args.mail_token
+            args.db, workspace_root=args.workspace, cdp_url=args.cdp_url, token_path=args.mail_token,
+            log_path=args.log,
         )
 
     # 2. Inject them into the UI (The Shell). The notifier has no screen and

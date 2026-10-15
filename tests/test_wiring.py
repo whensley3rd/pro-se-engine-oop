@@ -17,20 +17,32 @@ from pathlib import Path
 import pytest
 
 from contracts import (
+    Classifier,
+    DocketScheduler,
     DocketSearcher,
+    FormsDownloader,
+    LogAction,
     MailImporter,
+    MatchStatus,
     Normalizer,
     NotificationSettings,
     Notifier,
     PartyRole,
+    PromotionOverrides,
+    ProposalReview,
+    Resolution,
+    RunStatus,
     ScheduleAbortedError,
     ScheduledRunStatus,
     ScheduleSettings,
     SearchMode,
     SearchParams,
+    SetupChecker,
+    SourceContext,
 )
 from src.container import Services, build_mock, build_production
 from src.container.notifying import _NotifyingScheduler
+from src.features import ProductionDocketScheduler
 from src.ui.main_window import MainWindow
 from src.ui.mocks import (
     MockAuthenticator,
@@ -42,6 +54,7 @@ from src.ui.mocks import (
     MockOutbox,
     MockPortal,
 )
+from tests.catalog_helpers import FILLED
 
 CASE_NUMBER = "20CVD006144-590"
 CONFIGURED = NotificationSettings(smtp_user="me@example.com", recipients=("me@example.com",))
@@ -69,21 +82,30 @@ def _production(tmp_path: Path) -> Services:
     )
 
 
-def test_build_production_wires_the_four_new_services(tmp_path: Path):
+def test_build_production_wires_all_services(tmp_path: Path):
     services = _production(tmp_path)
     assert isinstance(services.normalizer, Normalizer)
     assert isinstance(services.docket, DocketSearcher)
     assert isinstance(services.mail, MailImporter)
     assert isinstance(services.notifier, Notifier)
+    assert isinstance(services.classifier, Classifier)
+    assert isinstance(services.review, ProposalReview)
+    assert isinstance(services.scheduler, DocketScheduler)
+    assert isinstance(services.forms, FormsDownloader)
+    assert isinstance(services.setup, SetupChecker)
     assert (tmp_path / "app.db").is_file()
     assert not (tmp_path / "workspace").exists(), "the workspace is created per case, not at start-up"
     assert not (tmp_path / "gmail_token.json").exists(), "no OAuth flow at start-up"
 
 
-def test_build_production_leaves_unimplemented_services_none(tmp_path: Path):
+def test_build_production_leaves_nothing_none_and_notifies(tmp_path: Path):
     services = _production(tmp_path)
     unwired = {f.name for f in dataclasses.fields(Services) if getattr(services, f.name) is None}
-    assert unwired == {"classifier", "review", "scheduler", "forms", "setup"}
+    assert unwired == set()
+    assert isinstance(services.scheduler, _NotifyingScheduler)
+    assert isinstance(services.scheduler._inner, ProductionDocketScheduler)
+    assert services.scheduler._searcher is services.docket
+    assert services.scheduler._notifier is services.notifier
 
 
 def test_production_services_log_in_and_share_one_database(tmp_path: Path):
@@ -95,9 +117,64 @@ def test_production_services_log_in_and_share_one_database(tmp_path: Path):
     assert services.mail.imported(session, case.id) == []
     assert services.normalizer.manifest(session, case.id) == []
     assert services.notifier.settings(session) == NotificationSettings()
+    assert services.scheduler.history(session, case.id) == []
+    assert services.review.inventory(session, case.id) == []
+    services.cases.update_settings(session, case.id, FILLED)
+    run = services.classifier.start(session, case.id)
+    assert services.classifier.step(session, run.run_id).run.status is RunStatus.COMPLETE
 
 
-def test_production_window_shows_only_wired_tabs(tmp_path: Path):
+def test_production_catalog_shares_intake_proposals_and_persistent_inventory(tmp_path: Path, monkeypatch):
+    # Launching outside the repo must still find the starter registry and vocabulary.
+    monkeypatch.chdir(tmp_path)
+    services = _production(tmp_path)
+    services.authenticator.register("alice", "correct horse")
+    session = services.authenticator.login("alice", "correct horse")
+    case = services.cases.create_case(session, CASE_NUMBER)
+    services.cases.update_settings(session, case.id, FILLED)
+    source = tmp_path / "originals"
+    source.mkdir()
+    original = source / "unknown.txt"
+    original.write_text("An unfamiliar document for human review.\n", encoding="utf-8")
+    services.intake.intake(session, case.id, str(source), SourceContext.LOCAL_DISK)
+    (record,) = services.intake.files(session, case.id)
+    run = services.classifier.start(session, case.id)
+    result = services.classifier.step(session, run.run_id)
+    assert result.run.status is RunStatus.PAUSED
+    assert result.pause.file_id == record.file_id
+    assert services.review.inventory(session, case.id) == []
+    result = services.classifier.resolve(session, run.run_id, Resolution.SKIP)
+    assert result.run.status is RunStatus.COMPLETE
+    (proposal,) = services.review.proposals(session, case.id)
+    assert proposal.file_id == record.file_id and proposal.match_status is MatchStatus.UNKNOWN
+    doc = services.review.promote(
+        session, case.id, proposal.proposal_id, "alice",
+        overrides=PromotionOverrides(doc_type="bank_statement"),
+    )
+    assert doc.parent_file_id == record.file_id and doc.content_hash == record.sha256
+    assert any(e.action is LogAction.PROMOTE for e in services.review.decision_log(session, case.id))
+    assert original.read_text(encoding="utf-8") == "An unfamiliar document for human review.\n"
+
+    reopened = _production(tmp_path)
+    again = reopened.authenticator.login("alice", "correct horse")
+    assert reopened.review.inventory(again, case.id) == [doc]
+
+
+@pytest.mark.parametrize("custom_log", [False, True])
+def test_production_setup_reads_the_application_log(tmp_path: Path, custom_log: bool):
+    log_path = tmp_path / ("custom.log" if custom_log else "debug.log")
+    log_path.write_text("production startup\n", encoding="utf-8")
+    services = build_production(
+        tmp_path / "app.db", workspace_root=tmp_path / "workspace",
+        cdp_url="http://127.0.0.1:9", token_path=tmp_path / "gmail_token.json",
+        **({"log_path": log_path} if custom_log else {}),
+    )
+    diagnostics = services.setup.diagnostics()
+    assert diagnostics.log_path == str(log_path)
+    assert diagnostics.log_tail == ("production startup",)
+
+
+def test_production_window_shows_all_tabs(tmp_path: Path):
     services = _production(tmp_path)
     try:
         win = MainWindow(
@@ -117,7 +194,9 @@ def test_production_window_shows_only_wired_tabs(tmp_path: Path):
         pytest.skip(f"Tk unavailable: {exc}")
     try:
         win._root.withdraw()
-        assert [win._tabs.tab(t, "text") for t in win._tabs.tabs()] == ["Intake", "Normalize", "Docket", "Mail"]
+        assert [win._tabs.tab(t, "text") for t in win._tabs.tabs()] == [
+            "Intake", "Normalize", "Classify", "Review", "Docket", "Mail", "Schedule", "Forms", "Setup",
+        ]
     finally:
         win.destroy()
 
