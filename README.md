@@ -10,9 +10,11 @@ subsystem: intake (Phase 1), normalize (Phase 0), classify (Phase 3, with
 the pause dialog), review (promotion, inventory, decision log), docket
 searches, mail import, the docket schedule, court-form downloads and the
 setup checks. Every tab runs against contract-complete mocks
-(`python main.py --mock`); cases, intake, normalize, docket, mail and the
-notifier also have production implementations, and a tab whose production
-class has not merged yet is simply absent in `python main.py`.
+(`python main.py --mock`). All tabs also have production implementations
+wired in `python main.py`, including classification and review, scheduling,
+forms and setup diagnostics. Scheduled docket changes use the notifier.
+The production catalog loads its starter registry and vocabulary from
+`data/`; setup diagnostics read the application log selected by `--log`.
 
 ## Layout
 

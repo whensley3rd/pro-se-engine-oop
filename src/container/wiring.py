@@ -31,11 +31,19 @@ from src.container.notifying import _NotifyingScheduler
 from src.features import (
     ProductionAuthenticator,
     ProductionCaseRegistry,
+    ProductionClassifier,
+    ProductionDocketScheduler,
     ProductionDocketSearcher,
+    ProductionDocTypeRegistry,
     ProductionFileIntake,
+    ProductionFormsDownloader,
     ProductionMailImporter,
     ProductionNormalizer,
     ProductionNotifier,
+    ProductionProposalReview,
+    ProductionRuleLibrary,
+    ProductionSetupChecker,
+    ProductionVocabulary,
 )
 from src.ui.mocks import (
     MockAuthenticator,
@@ -58,7 +66,7 @@ from src.ui.mocks import (
 
 
 class _WallClock:
-    """The scheduler's clock in the demo: real time, so "Run if due" means
+    """The scheduler's clock: real time, so "Run if due" means
     what it says. ``advance`` exists for symmetry with the test clock."""
 
     def __init__(self) -> None:
@@ -161,6 +169,7 @@ def build_production(
     workspace_root: str | Path,
     cdp_url: str,
     token_path: str | Path,
+    log_path: str | Path | None = None,
 ) -> Services:
     """SQLite-backed services sharing one database file.
 
@@ -171,21 +180,37 @@ def build_production(
     master key from the environment when it needs it, through the feature's
     own provider; the container never touches it.
 
+    The catalog uses the starter registry and vocabulary shipped under
+    ``data/``, located relative to this module rather than the working
+    directory. ``log_path`` points setup diagnostics at the application's
+    log; omitted, it defaults to ``debug.log`` beside the database.
+
     Nothing here opens a browser, a socket or a mailbox; construction only
-    opens the database. The catalog, schedule, forms and setup services
-    have no production class yet and stay ``None``, so their tabs are
-    absent. Once a ``DocketScheduler`` lands it is wrapped in
-    ``_NotifyingScheduler(scheduler, docket, notifier)`` here.
+    opens the database. All production tabs are wired, and scheduled
+    searches send change notifications through ``_NotifyingScheduler``.
     """
     auth = ProductionAuthenticator(db_path)
     cases = ProductionCaseRegistry(db_path, auth)
+    intake = ProductionFileIntake(db_path, auth, cases)
+    data_dir = Path(__file__).resolve().parents[2] / "data"
+    vocabulary_csv = data_dir / "vocabulary.csv"
+    registry = ProductionDocTypeRegistry(auth, data_dir / "doc_types", vocabulary_csv)
+    vocabulary = ProductionVocabulary(db_path, auth, cases, vocabulary_csv)
+    rules = ProductionRuleLibrary(db_path, auth, cases, intake, registry, vocabulary)
     docket = ProductionDocketSearcher(db_path, auth, cases, cdp_url=cdp_url)
+    notifier = ProductionNotifier(db_path, auth)
+    scheduler = ProductionDocketScheduler(db_path, auth, cases, docket, _WallClock())
     return Services(
         authenticator=auth,
         cases=cases,
-        intake=ProductionFileIntake(db_path, auth, cases),
+        intake=intake,
         normalizer=ProductionNormalizer(db_path, auth, cases, workspace_root),
+        classifier=ProductionClassifier(db_path, auth, cases, intake, registry, rules, vocabulary),
+        review=ProductionProposalReview(db_path, auth, cases, intake, registry, vocabulary),
         docket=docket,
         mail=ProductionMailImporter(db_path, auth, cases, token_path=token_path),
-        notifier=ProductionNotifier(db_path, auth),
+        scheduler=_NotifyingScheduler(scheduler, docket, notifier),
+        forms=ProductionFormsDownloader(auth, cases),
+        setup=ProductionSetupChecker(db_path, log_path if log_path is not None else Path(db_path).parent / "debug.log"),
+        notifier=notifier,
     )
