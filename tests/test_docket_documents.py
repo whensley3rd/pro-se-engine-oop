@@ -448,3 +448,43 @@ def test_same_event_name_gets_version_suffix_and_old_names_are_renamed(tmp_path)
     assert (folder / "2024-08-05 Order.pdf").read_bytes() == pdf and not (folder / "Document.pdf").exists()
     with _CaseFileStore(folder, "C1") as store:
         assert store.verified("c")["saved_filename"] == "2024-08-05 Order.pdf"
+
+
+_GROWING_EVENTS = """<section id="case-events"></section><section id="hearings"><div class="roa-pad-0"></div></section>
+<script>
+let n = 0;
+const add = () => {
+    n += 1;
+    const row = document.createElement('div'); row.className = 'roa-event-info-event';
+    row.innerHTML = '<div>10/0' + (n % 9 + 1) + '/2025</div><a href="javascript:void(0)" ng-click="onLaunchDocumentViewerEvent(event)">' +
+        '<img alt="A document is available. Click here to view the document."></a><div>Motion ' + n + '</div><div>Index # ' + n + '</div>';
+    document.getElementById('case-events').appendChild(row);
+};
+add();
+const timer = setInterval(() => { add(); if (n >= LIMIT) clearInterval(timer); }, 300);
+</script>"""
+
+
+def _settling_portal(portal, quiet, cap):
+    portal._SETTLE_QUIET_S, portal._SETTLE_MAX_S, portal._SETTLE_POLL_S = quiet, cap, 0.05
+    portal._open_case = lambda number: setattr(portal, "_case_settled", portal._wait_for_case_page())
+    return portal
+
+
+def test_documents_wait_until_the_case_page_stops_loading(portal):
+    """Tyler appends Case Events in batches; the first row is not the last."""
+    _settling_portal(portal, quiet=0.6, cap=10)
+    portal._page.set_content(_GROWING_EVENTS.replace("LIMIT", "6"))
+    docs = list(_DocumentBrowser(portal).iter_case("C1"))
+    assert [d.title for d in docs][-1].endswith("Motion 6") and len(docs) == 6
+
+
+def test_case_page_that_never_settles_is_incomplete_and_not_printed(portal):
+    from src.features.docket import PortalError as DocketPortalError
+    _settling_portal(portal, quiet=0.6, cap=1.5)
+    portal._page.set_content(_GROWING_EVENTS.replace("LIMIT", "100000"))
+    with pytest.raises(IncompleteCollectionError) as caught:
+        list(_DocumentBrowser(portal).iter_case("C1"))
+    assert caught.value.reason == "case_page_not_settled"
+    with pytest.raises(DocketPortalError, match="case_page_not_settled"):
+        portal._do_print_docket("C1")

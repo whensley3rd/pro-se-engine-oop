@@ -1004,6 +1004,25 @@ _NO_RESULTS_JS = r"""() => Array.from(
 # Register of Actions page (scraper): there is no saved source for it. These
 # selectors and patterns are exactly what the working scraper used.
 _ROA_LABEL_SELECTOR = ".roa-label"
+# What changes while the case page is still loading. Angular's pending HTTP
+# count is read only when the app exposes an injector.
+_CASE_PAGE_SIGNATURE_JS = r"""() => {
+    const text = (sel) => { const el = document.querySelector(sel); return el ? el.innerText.length : -1; };
+    let pending = 0;
+    try {
+        const injector = window.angular && angular.element(document.body).injector();
+        if (injector) pending = injector.get('$http').pendingRequests.length;
+    } catch (_) {}
+    const body = document.body ? document.body.innerText : '';
+    return {
+        events: document.querySelectorAll('.roa-event-info-event').length,
+        controls: document.querySelectorAll('img[ng-click*="onLaunchDocumentViewerEvent"], .roa-event-info-event a').length,
+        available: (body.match(/documents? (?:is|are) available/gi) || []).length,
+        caseEvents: text('#case-events'), hearings: text('#hearings'), labels: document.querySelectorAll('.roa-label').length,
+        busy: !!document.querySelector('#case-events[aria-busy="true"], #case-events [aria-busy="true"], ' +
+            '#hearings[aria-busy="true"], #hearings [aria-busy="true"]') || pending > 0,
+    };
+}"""
 _ROA_SECTIONS = ("#case-events", "#hearings")
 _ROA_SECTION_READY = "{sec} .roa-event-info, {sec} .roa-pad-0"
 _ROA_LABEL_VALUES_JS = """() => {
@@ -1107,6 +1126,11 @@ def _is_navigation_transition(exc: BaseException) -> bool:
 class _PlaywrightPortal(_Portal):
     """Drives the human's debug Chrome over CDP. One instance per run."""
 
+    # Case page settle wait (see _wait_for_case_page).
+    _SETTLE_QUIET_S = 2.0
+    _SETTLE_MAX_S = 45.0
+    _SETTLE_POLL_S = 0.25
+
     def __init__(self, cdp_url: str, delay_range: tuple[float, float] = (5.0, 10.0), launch_wait_s: float = 30.0) -> None:
         self._cdp_url = cdp_url
         self._delay_range = delay_range
@@ -1119,6 +1143,7 @@ class _PlaywrightPortal(_Portal):
         self._timeout_error: type[Exception] = TimeoutError
         self._rows: dict[str, _ResultRow] = {}
         self._pages_opened = 0
+        self._case_settled = True
 
     # ------------------------------------------------------------------ #
     # _Portal
@@ -1361,7 +1386,31 @@ class _PlaywrightPortal(_Portal):
                 page.wait_for_selector(_ROA_SECTION_READY.format(sec=sec), timeout=8_000)
             except self._timeout_error:
                 pass
+        self._case_settled = self._wait_for_case_page()
         return row
+
+    def _wait_for_case_page(self) -> bool:
+        """Wait until the case page stops changing. Tyler fills Case Events and
+        Hearings by AJAX in batches, so the first rendered row is not the last.
+        Settled means the page signature is unchanged for ``_SETTLE_QUIET_S``
+        with nothing busy; ``False`` if that never happens within
+        ``_SETTLE_MAX_S``. Time spent on a human CAPTCHA is not counted."""
+        page = self._page
+        deadline = time.monotonic() + self._SETTLE_MAX_S
+        last, quiet_since = None, time.monotonic()
+        while True:
+            started = time.monotonic()
+            self._handle_captcha()
+            deadline += time.monotonic() - started
+            now = time.monotonic()
+            signature = page.evaluate(_CASE_PAGE_SIGNATURE_JS)
+            if signature != last or signature.get("busy"):
+                last, quiet_since = signature, now
+            elif now - quiet_since >= self._SETTLE_QUIET_S:
+                return True
+            if now >= deadline:
+                return False
+            time.sleep(self._SETTLE_POLL_S)
 
     def _pause(self, stop: StopCheck | None = None) -> None:
         """Politeness delay between portal page navigations, with cancellation."""
@@ -1443,6 +1492,9 @@ class _PlaywrightPortal(_Portal):
 
     def _do_print_docket(self, case_number: str) -> bytes:
         self._open_case(case_number)
+        if not self._case_settled:
+            # A half-loaded docket would be kept forever (dockets are not re-printed).
+            raise PortalError("case_page_not_settled")
         page = self._page
         page.evaluate(_NEUTER_PRINT_JS)  # no native dialog can hang the browser; CDP prints
         handle = self._print_control(page)
