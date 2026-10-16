@@ -18,7 +18,7 @@ if the authenticator no longer recognises it, before any other check.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import Enum
 from typing import Callable
@@ -34,6 +34,7 @@ CaptchaCallback = Callable[[], None]
 DOCKET_PHASE_SEARCH = "search"
 DOCKET_PHASE_CASE = "case"
 DOCKET_PHASE_DOWNLOAD = "download"
+DOCKET_PHASE_DOCUMENT = "document"
 
 
 class SearchMode(str, Enum):
@@ -44,9 +45,12 @@ class SearchMode(str, Enum):
 
 
 class PartyRole(str, Enum):
-    """Role of a tracked party relative to the user's own case."""
+    """Saved tracking label, not a portal search filter or portal type code."""
 
     NONE = ""
+    PLAINTIFF = "plaintiff"
+    DEFENDANT = "defendant"
+    ATTORNEY = "attorney"
     OPPOSING_COUNSEL = "OC"
     OPPOSING_PARTY = "OP"
     WITNESS = "W"
@@ -80,8 +84,15 @@ class SearchParams:
     """What to search for. Which fields matter depends on ``mode``:
     ``ATTORNEY`` needs ``bar_number``; ``CASE_NUMBER`` needs ``case_number``;
     ``PARTY`` needs both ``last_name`` and ``first_name`` (the portal
-    refuses a party search without a first name); ``DATE_RANGE`` needs
-    ``start_date`` and ``end_date``.
+    refuses a party search without a first name); ``DATE_RANGE`` needs at
+    least one filing-date bound. ``start_date`` and ``end_date`` are optional
+    filing-date filters for the other modes, with either bound allowed alone.
+
+    ``dob_from`` and ``dob_to`` are optional Date of Birth bounds for PARTY
+    and CASE_NUMBER searches, matching the portal's DOBFrom and DOBTo fields.
+    Use the same date in both fields for an exact birth date. Birth-date
+    filters are not supported with ATTORNEY or DATE_RANGE searches. For either
+    date range, a supplied lower bound must not follow a supplied upper bound.
 
     ``status`` optionally narrows any mode to the portal's Case Status
     filter. Empty means no filter. Otherwise it is a label or a code from
@@ -98,6 +109,8 @@ class SearchParams:
     start_date: date | None = None
     end_date: date | None = None
     status: str = ""
+    dob_from: date | None = None
+    dob_to: date | None = None
 
 
 @dataclass(frozen=True)
@@ -180,15 +193,76 @@ class SearchRun:
     error: str = ""
 
 
+class FilingDownloadStatus(str, Enum):
+    SAVED = "saved"
+    PRESENT = "already_present"
+    UNAVAILABLE = "unavailable"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class FilingDocumentResult:
+    case_number: str
+    document_id: str
+    original_filename: str
+    status: FilingDownloadStatus
+    saved_path: str = ""
+    size: int = 0
+    sha256: str = ""
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class FilingDiscoveryIssue:
+    case_number: str
+    reason: str
+    scope: str = ""
+    page: int = 1
+    diagnostics: PaginationDiagnostics | None = None
+
+
+@dataclass(frozen=True)
+class FilingDownloadReport:
+    """Distinct documents, not links or party listings. complete covers discovery
+    and accessible downloads; unavailable files remain explicitly counted.
+    The default is unattempted/incomplete for older DocketPrintResult callers.
+    """
+
+    discovered: int = 0
+    saved: int = 0
+    already_present: int = 0
+    unavailable: int = 0
+    failed: int = 0
+    complete: bool = False
+    documents: tuple[FilingDocumentResult, ...] = ()
+    issues: tuple[FilingDiscoveryIssue, ...] = ()
+
+
+@dataclass(frozen=True)
+class PaginationDiagnostics:
+    listing_kind: str
+    expected: int
+    actual: int
+    total: int
+    page_size: int
+    unique_cases: int
+    widget_total: int | None = None
+    pager_total: int | None = None
+
+
 @dataclass(frozen=True)
 class DocketPrintResult:
-    """Outcome of saving docket PDFs for every case of a search."""
+    """Docket counts stay in saved/failed; original filings have their own report.
+    Existing positional construction remains supported.
+    """
 
     search_id: int
     dest_folder: str
     saved: int
     failed: int
     finished_at: datetime
+    filings: FilingDownloadReport = field(default_factory=FilingDownloadReport)
+    already_present: int = 0
 
 
 # --------------------------------------------------------------------------- #
@@ -201,9 +275,16 @@ class DocketError(AppError):
 
 
 class InvalidSearchError(DocketError):
-    """``params`` lacks the field(s) its ``mode`` requires (for ``PARTY``,
-    either name), a ``DATE_RANGE`` starts after it ends, ``status`` is not
-    on the portal's Case Status list, or ``label`` is empty."""
+    """A search field is missing or invalid.
+
+    ``field`` identifies the problem for UI translation: label, mode,
+    bar_number, case_number, last_name, first_name, filing_dates,
+    filing_date_order, dob_order, dob_mode, or status.
+    """
+
+    def __init__(self, field: str = "") -> None:
+        self.field = field
+        super().__init__(field)
 
 
 class SearchNotFoundError(DocketError):
@@ -223,6 +304,38 @@ class PortalError(DocketError):
     or a request failed."""
 
 
+class IncompleteCollectionError(PortalError):
+    """Pagination did not finish. Discovered cases were processed before raising.
+
+    ``scope`` identifies the results owner; ``page`` is the requested page;
+    ``reason`` is a diagnostic code. ``run`` is the finalized FAILED run, or
+    ``print_result`` summarizes PDFs saved/failed from the discovered subset.
+    Neither a failed collection nor cancellation advances the successful-run
+    timestamp or establishes a complete baseline. Cancellation takes priority
+    and does not continue processing the discovered subset.
+    """
+
+    def __init__(
+        self, scope: str, page: int, reason: str, *,
+        run: SearchRun | None = None,
+        print_result: DocketPrintResult | None = None,
+        diagnostics: PaginationDiagnostics | None = None,
+    ) -> None:
+        self.scope = scope
+        self.page = page
+        self.reason = reason
+        self.run = run
+        self.print_result = print_result
+        self.diagnostics = diagnostics
+        detail = ""
+        if diagnostics:
+            detail = (f":kind={diagnostics.listing_kind}:expected={diagnostics.expected}"
+                      f":actual={diagnostics.actual}:total={diagnostics.total}"
+                      f":size={diagnostics.page_size}:unique_cases={diagnostics.unique_cases}"
+                      f":widget_total={diagnostics.widget_total}:pager_total={diagnostics.pager_total}")
+        super().__init__(f"incomplete_collection:{scope}:page={page}:{reason}{detail}")
+
+
 class CaptchaUnsolvedError(DocketError):
     """A CAPTCHA appeared and no ``on_captcha`` hook was supplied, or it was
     still unsolved when the hook returned."""
@@ -230,6 +343,10 @@ class CaptchaUnsolvedError(DocketError):
 
 class SearchAbortedError(DocketError):
     """``stop()`` returned ``True``. The run is recorded as ``ABORTED``."""
+
+    def __init__(self, *, print_result: DocketPrintResult | None = None) -> None:
+        self.print_result = print_result
+        super().__init__("search_aborted")
 
 
 # --------------------------------------------------------------------------- #
@@ -239,6 +356,20 @@ class SearchAbortedError(DocketError):
 
 class DocketSearcher(ABC):
     """Saves portal searches, runs them, and reports what changed."""
+
+    @abstractmethod
+    def open_debug_browser(self, session: Session) -> None:
+        """Ensure the configured debug Chrome is available for portal work.
+
+        Reuse an answering endpoint; otherwise launch local Chrome with a
+        dedicated profile and the portal page. No case or saved search is
+        required, and no search is run.
+
+        Raises:
+            BrowserUnavailableError: Chrome cannot be found, launched or
+                reached, or an unavailable endpoint is not local.
+            SessionExpiredError: ``session`` is not valid.
+        """
 
     @abstractmethod
     def save_search(
@@ -254,7 +385,8 @@ class DocketSearcher(ABC):
 
         Raises:
             InvalidSearchError: ``label`` empty, ``params`` incomplete for its
-                mode, or ``status`` not on the portal's Case Status list.
+                mode, date bounds reversed, birth dates used with an
+                unsupported mode, or ``status`` not on the portal's list.
             CaseNotFoundError: No such case.
             SessionExpiredError: ``session`` is not valid.
             StorageError: The search could not be persisted.
@@ -299,6 +431,8 @@ class DocketSearcher(ABC):
         Raises:
             BrowserUnavailableError: No browser; no run is recorded.
             PortalError: The portal failed; the run is recorded ``FAILED``.
+            IncompleteCollectionError: Pagination failed. Discovered cases
+                have been stored; ``run`` contains the finalized FAILED run.
             CaptchaUnsolvedError: See the class docstring; run recorded ``FAILED``.
             SearchAbortedError: ``stop()`` returned ``True``; run recorded ``ABORTED``.
             SearchNotFoundError: No such search.
@@ -351,15 +485,31 @@ class DocketSearcher(ABC):
         stop: StopCheck | None = None,
         on_captcha: CaptchaCallback | None = None,
     ) -> DocketPrintResult:
-        """Save the Register of Actions of every case of the search as a PDF
+        """Save dockets AND all accessible original filings for every matching case.
+        Attorney searches use their saved bar number; case numbers are collected
+        automatically. Original documents and attachments are saved in CaseFiles/
+        beneath each case folder, with a durable identity/size/hash manifest.
+        The manifest is created when discovery starts, including zero-document
+        cases. Its discovery status and issues persist on failure/cancellation;
+        advertised documents without usable controls/identity are incomplete,
+        never an unqualified zero-document success.
+        Verified documents are reused, missing/corrupt ones retried without
+        overwriting user files. Discovery always runs even if a docket exists.
+        Partial results stay on disk; filing counts/issues qualify completeness.
+        No original document is substituted with a printed viewer/docket.
+
+        Save the Register of Actions of every case of the search as a PDF
         under ``dest_folder``. Layout::
 
             <dest_folder>/Cases/CaseNo<case number, path-safe>/
                 <YYYY-MM-DD>-Docket-CaseNo<case number>.pdf
+                CaseFiles/<original stem>--<document identity hash>.<original extension>
+                CaseFiles/.prose-case-files.json
 
         with ``" v02"``, ``" v03"``... appended on a same-day name
         collision. A case whose folder already holds any docket PDF is
-        skipped and counted in neither ``saved`` nor ``failed``; nothing
+        skipped for printing and counted in ``already_present``; filings
+        are still discovered and downloaded. Nothing
         is ever overwritten. Deleting the PDF forces a re-print. (Printed
         PDFs carry creation timestamps, so byte comparison cannot tell an
         unchanged docket from a changed one.) Progress phase:
@@ -369,6 +519,11 @@ class DocketSearcher(ABC):
             RootNotFoundError: ``dest_folder`` is not an existing directory.
             BrowserUnavailableError, PortalError, CaptchaUnsolvedError,
             SearchAbortedError: As for ``run``.
+            IncompleteCollectionError: Pagination failed. Discovered PDFs
+                and original filings have been processed; ``print_result``
+                contains separate docket/filing counts and discovery issues.
+            SearchAbortedError: Completed files and manifest entries remain;
+                ``print_result`` retains partial docket/filing counts.
             SearchNotFoundError: No such search.
             CaseNotFoundError: No such case.
             SessionExpiredError: ``session`` is not valid.

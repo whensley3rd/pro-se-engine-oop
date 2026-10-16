@@ -7,6 +7,7 @@ than sprinkling ``if`` statements through the UI or the features.
 from __future__ import annotations
 
 import tempfile
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -17,6 +18,7 @@ from contracts import (
     Classifier,
     DocketScheduler,
     DocketSearcher,
+    DocketWorker,
     FileIntake,
     FormsDownloader,
     FormsListing,
@@ -28,6 +30,7 @@ from contracts import (
     UserAuthenticator,
 )
 from src.container.notifying import _NotifyingScheduler
+from src.container.docket_worker import build_docket_worker
 from src.features import (
     ProductionAuthenticator,
     ProductionCaseRegistry,
@@ -44,6 +47,7 @@ from src.features import (
     ProductionRuleLibrary,
     ProductionSetupChecker,
     ProductionVocabulary,
+    BackgroundDocketWorker,
 )
 from src.ui.mocks import (
     MockAuthenticator,
@@ -101,6 +105,7 @@ class Services:
     forms: FormsDownloader | None = None
     setup: SetupChecker | None = None
     notifier: Notifier | None = None
+    docket_worker: DocketWorker | None = None
 
 
 def build_mock() -> Services:
@@ -155,6 +160,7 @@ def build_mock() -> Services:
         classifier=classifier,
         review=review,
         docket=docket,
+        docket_worker=BackgroundDocketWorker(lambda: nullcontext(docket)),
         mail=MockMailImporter(auth, cases, mailbox),
         scheduler=scheduler,
         forms=MockFormsDownloader(auth, cases, site),
@@ -208,6 +214,7 @@ def build_production(
         classifier=ProductionClassifier(db_path, auth, cases, intake, registry, rules, vocabulary),
         review=ProductionProposalReview(db_path, auth, cases, intake, registry, vocabulary),
         docket=docket,
+        docket_worker=build_docket_worker(db_path, cdp_url=cdp_url),
         mail=ProductionMailImporter(db_path, auth, cases, token_path=token_path),
         scheduler=_NotifyingScheduler(scheduler, docket, notifier),
         forms=ProductionFormsDownloader(auth, cases),

@@ -20,8 +20,12 @@ from contracts import (
     PortalError,
     SearchMode,
     SearchParams,
+    ProgressCallback,
+    StopCheck,
 )
 from src.features.docket import _CaseDetail, _Portal
+from src.features._docket_pagination import _Collection, _PaginationIssue, _ResultRow
+from src.features._docket_files import _PortalDocument, _DocumentPayload
 
 
 def _portal_date(value: date | str | None) -> str:
@@ -50,6 +54,30 @@ class FakePortal(_Portal):
         self.failing: set[str] = set()  # case numbers whose fetch / print raises PortalError
         self.captchas_solved = 0
         self.searches_run: list[SearchParams] = []
+        self.incomplete: tuple[str, int, str] | None = None
+        self.documents = {}
+        self.document_calls = []
+        self.document_failures = set()
+        self.discovery_failures = set()
+
+    def publish_document(self, case_number, identity, filename, data, *, content_type="application/pdf", unavailable=""):
+        self.documents.setdefault(case_number, []).append((
+            _PortalDocument(identity, filename, identity, unavailable=unavailable),
+            _DocumentPayload(data, filename, content_type)))
+
+    def iter_documents(self, case_number, on_progress=None, stop=None):
+        self._require_connected()
+        for doc, payload in self.documents.get(case_number, []):
+            yield doc
+        if case_number in self.discovery_failures:
+            from contracts import IncompleteCollectionError
+            raise IncompleteCollectionError("documents", 2, "navigation_timeout")
+
+    def download_document(self, document, stop=None):
+        self.document_calls.append(document.identity)
+        if document.identity in self.document_failures:
+            raise PortalError("expired_link")
+        return next(payload for docs in self.documents.values() for doc, payload in docs if doc.identity == document.identity)
 
     # ------------------------------------------------------------------ #
     # Controller surface (tests)
@@ -104,7 +132,8 @@ class FakePortal(_Portal):
     def close(self) -> None:
         self.connected = False
 
-    def search(self, params: SearchParams) -> list[str]:
+    def search(self, params: SearchParams, on_progress: ProgressCallback | None = None,
+               stop: StopCheck | None = None) -> _Collection:
         self._require_connected()
         self.searches_run.append(params)
         if self.captcha_pending:
@@ -114,9 +143,9 @@ class FakePortal(_Portal):
             self.captchas_solved += 1
             if self.captcha_pending:
                 raise CaptchaUnsolvedError()
-        if params.mode is SearchMode.CASE_NUMBER:
-            return [n for n in self._order if n == params.case_number]
-        return list(self._order)
+        numbers = [n for n in self._order if n == params.case_number] if params.mode is SearchMode.CASE_NUMBER else self._order
+        return _Collection(tuple(_ResultRow(n, f"https://portal.example/case/{n}") for n in numbers),
+                           _PaginationIssue(*self.incomplete) if self.incomplete else None)
 
     def fetch_case(self, case_number: str) -> _CaseDetail:
         self._require_connected()

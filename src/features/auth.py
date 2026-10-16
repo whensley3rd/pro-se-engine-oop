@@ -81,6 +81,8 @@ class ProductionAuthenticator(UserAuthenticator):
             self._db.execute("PRAGMA foreign_keys = ON")
             self._db.executescript(_SCHEMA)
         except sqlite3.Error as exc:
+            if hasattr(self, "_db"):
+                self._close()
             raise StorageError(str(exc)) from exc
 
     # ------------------------------------------------------------------ #
@@ -166,6 +168,10 @@ class ProductionAuthenticator(UserAuthenticator):
     # ------------------------------------------------------------------ #
     # Private helpers
     # ------------------------------------------------------------------ #
+
+    def _close(self) -> None:
+        """Release a worker-owned connection on the thread that opened it."""
+        self._db.close()
 
     @staticmethod
     def _hash(password: str, salt: bytes, iterations: int) -> bytes:

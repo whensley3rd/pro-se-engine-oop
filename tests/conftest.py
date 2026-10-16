@@ -35,6 +35,8 @@ controller drives. The controllers' duck-typed surface, as the tests use it:
     portal.publish(case_number, *, style="", case_type="", status="",
                    filed_date=None, location="", judge="", events=())
     portal.update(case_number, **fields)          # change what the portal shows
+    portal.incomplete: tuple[str, int, str] | None # (scope, requested page, reason);
+                                                  # published cases are the discovered subset
     portal.failing: set[str]                      # case numbers whose fetch raises PortalError, so any
                                                   # search whose results include one is recorded FAILED
 
@@ -93,6 +95,7 @@ from contracts import (
     Vocabulary,
 )
 from src.features import (
+    BackgroundDocketWorker,
     ProductionAuthenticator,
     ProductionCaseRegistry,
     ProductionClassifier,
@@ -357,11 +360,22 @@ INTAKE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_intake, "production"
 NORMALIZE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_normalize, "production": _production_normalize}
 CATALOG_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_catalog, "production": _production_catalog}
 DOCKET_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_docket, "production": _production_docket}
+
+# Worker contracts inject an owned context factory, rather than an app's
+# already-open services. The same runner supports mock and production graphs.
+DOCKET_WORKER_IMPLEMENTATIONS = {"background": BackgroundDocketWorker}
+
+
 MAIL_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_mail, "production": _production_mail}
 NOTIFY_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_notify, "production": _production_notify}
 FORMS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_forms, "production": _production_forms}
 SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_schedule, "production": _production_schedule}
 DIAGNOSTICS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_diagnostics, "production": _production_diagnostics}
+
+
+@pytest.fixture(params=DOCKET_WORKER_IMPLEMENTATIONS, ids=DOCKET_WORKER_IMPLEMENTATIONS)
+def docket_worker_builder(request):
+    return DOCKET_WORKER_IMPLEMENTATIONS[request.param]
 
 
 def _feature_fixture(name: str, table: dict[str, Builder]):

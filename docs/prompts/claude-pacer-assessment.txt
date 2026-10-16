@@ -1,0 +1,66 @@
+Assess the complexity, cost, and implementation time for adding federal
+court docket access to henslewm/pro-se-engine-oop through CourtListener/RECAP.
+This is an assessment only. Do not edit files, install packages, create
+provider objects, make purchases, or run live court searches. Preserve all
+uncommitted work and do not interact with any running app or browser session.
+
+Context
+- Python 3.11+, Tkinter desktop UI, SQLite, and contract-first service objects.
+- Read CLAUDE.md, contracts/docket.py, contracts/cases.py,
+  src/features/docket.py, src/features/cases.py, src/container/wiring.py,
+  src/ui/screens/docket.py, and the related tests.
+- Current docket automation uses North Carolina eCourts through Playwright
+  and an existing debug Chrome session. The State dropdown is only a UI
+  placeholder: North Carolina is the sole supported option. New state
+  objects and broader multi-state support are outside this assessment.
+- Inspect the working tree, not only committed HEAD: other local changes
+  may already address background execution, cancellation, and SQLite threading.
+  Report the actual state and remaining prerequisites instead of assuming a
+  responsiveness fix is complete or estimating work twice.
+
+Assess these scopes separately
+1. Smallest useful free integration: search CourtListener's existing RECAP
+   archive, read docket entries, download available PDFs, identify unavailable
+   documents and stale/missing coverage, and cache results locally.
+2. The same integration with a Free Law Project membership for increased
+   API limits. Membership upgrades access limits; distinguish them from
+   PACER document purchase charges and from enterprise/commercial agreements.
+3. Optional paid fallback using RECAP Fetch, and whether official PACER
+   Authentication/Case Locator APIs provide a useful alternative or complement.
+   Explain which source handles case discovery versus actual docket/PDF retrieval.
+
+Verify current facts using primary sources; give links and the date checked
+- https://free.law/membership/
+- https://wiki.free.law/c/courtlistener/help/api/rest/v4/pacer-data
+- https://wiki.free.law/c/courtlistener/help/api/rest/v4/recap
+- https://pacer.uscourts.gov/file-case/developer-resources
+- https://pacer.uscourts.gov/pacer-pricing-how-fees-work
+- Check announced future fee changes as well as today's prices.
+- Verify quotas, supported search fields, coverage/freshness, API licensing
+  eligibility, credential/MFA limitations, and whether fetched material becomes
+  publicly available. Do not propose disabling MFA or bypassing access controls.
+
+Deliverables
+- Lead with the least expensive viable recommendation for a personal-use app.
+- Provide a comparison table for the three scopes: capabilities, omissions,
+  one-time implementation effort, ongoing maintenance, monthly service costs,
+  and usage-dependent PACER charges. Include light and moderate usage examples
+  with explicit assumptions for API calls, docket refreshes, and PDF pages.
+- Separate human engineering hours, estimated AI-assisted elapsed work, and
+  external waiting time. Use low/likely/high ranges with assumptions and
+  confidence. Derive estimates from concrete tasks; do not price a dropdown
+  as a provider integration or claim a generic estimate is a measured result.
+- Identify reusable contracts/storage and the minimum required interface,
+  jurisdiction/court identity, validation, and schema changes. Existing NC
+  case-number parsing and global uniqueness must not be assumed valid for
+  federal court identifiers. Default existing records to NC if changes are needed.
+- Explain how supported filters differ from the current NC UI. Do not promise
+  that attorney bar-number or birth-date filters work in the federal APIs
+  without verifying support.
+- For paid fallback, cover explicit opt-in, spending limits, secure credentials,
+  publication implications, and error handling. No automatic purchases.
+- List implementation milestones and acceptance tests, including pagination,
+  rate limits/retries, missing documents, cancellation, responsive Tk execution,
+  thread-safe database access, and preservation of existing NC behavior.
+- Finish with the smallest first implementation and the uncertainties that
+  require an account or a controlled live test. Do not implement the proposal.

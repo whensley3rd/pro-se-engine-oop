@@ -1,0 +1,483 @@
+"""Portal document adapter, based on the legacy scraper's observed ROA controls.
+
+Evidence: ../pro-se-litigation-engine/app/scraper.py, _ENUM_DOC_ICONS_JS,
+_capture_doc_via_click and _find_doc_links. No invented document endpoint or
+print-to-PDF fallback. Current live markup has not been verified in this session.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import time
+from email.message import Message
+from pathlib import Path
+from urllib.parse import parse_qsl, unquote, urlparse
+
+from contracts import CaptchaUnsolvedError, IncompleteCollectionError, PaginationDiagnostics, PortalError, SearchAbortedError
+from src.features._docket_files import _DocumentPayload, _PortalDocument, _stop
+from src.features._docket_pagination import _ScopedPager
+
+
+_DOC_SELECTOR = 'img[ng-click*="onLaunchDocumentViewerEvent"]'
+
+# The ROA section/icon/anchor selectors below are copied from the legacy
+# scraper. DOM attributes and Angular binding values are read at runtime;
+# document identity fields/URLs are never fabricated from a case number.
+_DOCUMENTS_JS = r"""({section, stamp}) => {
+    const root = document.querySelector(section);
+    if (!root) return {exists:false, documents:[], ready:false};
+    const documents=[];
+    const seen=new Set();
+    const available=/a document is available\.?\s*click here to view the document\.?/i;
+    const label=el=>[el.getAttribute('alt'),el.getAttribute('title'),el.getAttribute('aria-label'),
+        ['A','BUTTON'].includes(el.tagName) ? el.textContent : ''].filter(Boolean).join(' ');
+    const scopeOf=el=>{try{return window.angular ? angular.element(el).scope() : null;}catch(_){return null;}};
+    const ids = (value, path='', out={}, seen=new Set()) => {
+        if (!value || typeof value !== 'object' || seen.has(value)) return out;
+        seen.add(value);
+        for (const key of Object.keys(value).sort()) {
+            if (key.startsWith('$') || /url|token|session|expire|signature/i.test(key)) continue;
+            const v=value[key], p=path ? path+'.'+key : key;
+            if (/id$|key$/i.test(key) && /doc|attach|file|event/i.test(p) &&
+                ['string','number'].includes(typeof v) && String(v)) out[p]=v;
+            else if (v && typeof v === 'object' && path.split('.').length < 6) ids(v,p,out,seen);
+        }
+        return out;
+    };
+    const add=(el, href, scope, expression, notPublic) => {
+        if(seen.has(el) || Array.from(seen).some(other=>el.contains(other) || other.contains(el))) return;
+        seen.add(el);
+        let box=el.closest('.roa-event-info-event') || el.closest('.roa-event-info');
+        // When Angular debug scopes are disabled, the visible portal Index #
+        // is an independent stable event key. Use only a uniquely indexed event.
+        if(!box) for(let parent=el.parentElement;parent && root.contains(parent);parent=parent.parentElement) {
+            const indexes=(parent.innerText || '').match(/Index\s*#\s*\d+/gi) || [];
+            if(indexes.length===1) {box=parent;break;}
+        }
+        const values={};
+        if (scope && scope.event) values.event=scope.event;
+        // Read the actual simple argument bindings; never invoke the click handler.
+        const args=(expression.match(/onLaunchDocumentViewerEvent\((.*)\)/)||[])[1] || '';
+        if (scope && scope.$eval) for (const arg of args.split(',')) {
+            const key=arg.trim();
+            if (/^[a-zA-Z_][\w]*(?:\.[\w]+)*$/.test(key)) {
+                try { values[key]=scope.$eval(key); } catch (_) {}
+            }
+        }
+        const identity=ids(values);
+        for (const attr of Array.from(el.attributes))
+            if (/doc.*(?:id|key)|attach.*(?:id|key)|file.*(?:id|key)/i.test(attr.name)) identity[attr.name]=attr.value;
+        const filename=el.getAttribute('download') || el.getAttribute('title') ||
+            (el.tagName==='A' ? el.textContent.trim() : '') || 'Document';
+        const token=stamp+'-'+documents.length;
+        el.setAttribute('data-prose-document-handle',token);
+        const eventText=box ? box.innerText : '';
+        const indexes=Array.from(eventText.matchAll(/Index\s*#\s*(\d+)/gi));
+        documents.push({token,href,identity,expression,filename,
+            event_text:eventText,event_index:indexes.length===1 ? indexes[0][1] : '',section,
+            unavailable:notPublic ? 'restricted_by_portal' : ''});
+    };
+    for (const img of root.querySelectorAll('img[ng-click*="onLaunchDocumentViewerEvent"]')) {
+        const scope=scopeOf(img);
+        const ev=scope && scope.event;
+        add(img,'',scope,img.getAttribute('ng-click') || '',
+            img.className.includes('not-allowed') || !!(ev && ev.DocumentNotForPublicViewFlag));
+    }
+    for (const box of root.querySelectorAll('.roa-event-info-event')) for (const a of box.querySelectorAll('a[href]')) {
+        const text=(a.textContent || '').trim().toLowerCase(), href=a.href || '';
+        if (text.includes('click here') || text.includes('view the document') || /documentid/i.test(href) || /\/document\//i.test(href))
+            add(a,/^(?:javascript:|#)/i.test(a.getAttribute('href') || '') ? '' : href,
+                scopeOf(a),a.getAttribute('ng-click') || '',a.getAttribute('aria-disabled')==='true');
+    }
+    // Match the actual accessibility wording supplied by the portal. A click
+    // can live on an ancestor of the icon; read that ancestor's real binding.
+    const candidates=Array.from(root.querySelectorAll('a,button,img[alt],img[title],[aria-label],[ng-click],[onclick]'));
+    for(const el of candidates) {
+        const text=label(el);
+        const box=el.closest('.roa-event-info-event') || el.closest('.roa-event-info');
+        if(!available.test(text) && !( /^click here$/i.test(text.trim()) && box && available.test(box.innerText || ''))) continue;
+        const target=el.closest('a,button,[role="button"],[ng-click],[onclick]') || el;
+        const scope=scopeOf(target) || scopeOf(el), ev=scope && scope.event;
+        const href=target.tagName==='A' && target.getAttribute('href');
+        add(target,href && !/^(?:javascript:|#)/i.test(href) ? target.href : '',scope,
+            target.getAttribute('ng-click') || '',target.getAttribute('aria-disabled')==='true' ||
+            target.classList.contains('not-allowed') || el.classList.contains('not-allowed') || !!(ev && ev.DocumentNotForPublicViewFlag));
+    }
+    for(const doc of documents) doc.event_document_count=documents.filter(d=>d.event_index && d.event_index===doc.event_index).length;
+    const textCount=Array.from((root.innerText || '').matchAll(/a document is available\.?\s*click here to view the document\.?/gi)).length;
+    const advertisedTargets=new Set(candidates.filter(el=>available.test(label(el)))
+        .map(el=>el.closest('a,button,[role="button"],[ng-click],[onclick]') || el));
+    const advertised=Math.max(textCount,advertisedTargets.size);
+    const widgets=[];
+    if (window.jQuery) for (const el of [root,...root.querySelectorAll('[id]')]) {
+        const data=jQuery(el).data() || {};
+        if ((data.kendoGrid || data.kendoListView) && el.id) widgets.push(el.id);
+    }
+    const expansion=Array.from(root.querySelectorAll('[aria-expanded="false"][aria-controls]'))
+        .filter(el => ['A','BUTTON'].includes(el.tagName)).map(el=>el.getAttribute('aria-controls'));
+    // Recognize standard pager semantics only. Unknown Angular paging is reported,
+    // rather than guessing a control and declaring the document list complete.
+    const unknown=Array.from(root.querySelectorAll('[ng-click]')).some(el =>
+        !el.closest('.k-pager-wrap') && !el.matches('img[ng-click*="onLaunchDocumentViewerEvent"]') &&
+        /page|loadmore|load.more|showmore|show.more/i.test(el.getAttribute('ng-click')));
+    const repeats=[];
+    if (window.angular) for(const el of root.querySelectorAll('[ng-repeat]')) {
+        const expr=el.getAttribute('ng-repeat') || '';
+        const m=expr.match(/\bin\s+([\w.$]+)/);
+        if(m) { try {
+            const sc=angular.element(el).scope(), value=sc.$eval(m[1]);
+            if(Array.isArray(value) && /limitTo|filter.*page|currentPage/i.test(expr)) repeats.push(value.length);
+        } catch(_) {} }
+    }
+    return {exists:true,documents,advertised,widgets,expansion,unknown_pagination:unknown || repeats.length>0,
+        ready:!!root.querySelector('.roa-event-info, .roa-event-info-event, .roa-pad-0'),
+        busy:root.getAttribute('aria-busy')==='true'};
+}"""
+
+_EXPAND_SECTION_JS = """({section, id}) => {
+    const root=document.querySelector(section);
+    const control=root && Array.from(root.querySelectorAll('[aria-controls]'))
+        .find(el=>el.getAttribute('aria-controls')===id && el.getAttribute('aria-expanded')==='false');
+    if(control) control.click();
+}"""
+
+
+def _identity(item: dict) -> str:
+    def canonical(fields):
+        groups = {}
+        for key, value in fields.items():
+            kind = next((k for k in ("attachment", "document", "file", "event")
+                         if ("attach" if k == "attachment" else "doc" if k == "document" else k) in key.lower()), "other")
+            groups.setdefault(kind, set()).add(str(value))
+        # A stable document id must not change when its event is edited or
+        # another attachment is added. Explicit attachment ids remain distinct.
+        wanted = ("document", "attachment") if "attachment" in groups else (
+            ("document",) if "document" in groups else ("file",) if "file" in groups else tuple(groups))
+        stable = {k: sorted(groups[k]) for k in wanted if k in groups}
+        return "portal:" + hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()
+
+    if item.get("identity"):
+        return canonical(item["identity"])
+    href = item.get("href", "")
+    if href:
+        url = urlparse(href)
+        pairs = [(k.lower(), v) for k, v in parse_qsl(url.query) if
+                 any(s in k.lower() for s in ("documentid", "documentkey", "attachmentid", "fileid"))]
+        if pairs:
+            return canonical(dict(pairs))
+        if "/document/" in url.path.lower():
+            tail = unquote(url.path.rstrip("/").split("/")[-1])
+            if re.fullmatch(r"\d+|[0-9a-fA-F-]{32,36}", tail):
+                return canonical({"documentid": tail})
+    if item.get("event_index") and item.get("event_document_count") == 1:
+        # The visible Index # identifies an event within this case/section.
+        # Never use it to collapse multiple unidentified attachments into one.
+        value = ["hearing" if item.get("section") == "#hearings" else "event", item["event_index"]]
+        return "event-index:" + hashlib.sha256(json.dumps(value).encode()).hexdigest()
+    return ""
+
+
+def _response_filename(headers: dict) -> str:
+    message = Message()
+    message['content-disposition'] = headers.get('content-disposition', '')
+    return message.get_filename() or ""
+
+
+class _DocumentBrowser:
+    def __init__(self, portal):
+        self.portal = portal
+
+    @staticmethod
+    def _documents(snapshot, section, index, uncertain):
+        items = snapshot.get("documents", [])
+        advertised = snapshot.get("advertised", 0)
+        if advertised > len(items):
+            diagnostic = PaginationDiagnostics("document_controls", advertised, len(items), advertised, advertised, 1)
+            uncertain.append((section, index, "advertised_document_control_missing", diagnostic))
+        identified = sum(bool(_identity(item)) for item in items)
+        for item in items:
+            identity = _identity(item)
+            if not identity:
+                expected = max(advertised, len(items))
+                diagnostic = PaginationDiagnostics("document_identity", expected, identified, expected, expected, 1)
+                uncertain.append((section, index, "missing_stable_document_identity", diagnostic))
+                continue
+            yield _PortalDocument(identity, item["filename"], item["token"], item.get("href", ""), item.get("unavailable", ""))
+
+    def _expand_lazy(self, section, stamp, uncertain, stop):
+        page = self.portal._page
+        waiter = _ScopedPager(page, {"id": section.lstrip("#"), "kind": "documents"},
+                              lambda: (_stop(stop), self.portal._handle_captcha()),
+                              lambda: self.portal._pause(stop), self.portal._timeout_error)
+        expanded = set()
+        while True:
+            snapshot = page.evaluate(_DOCUMENTS_JS, {"section": section, "stamp": stamp})
+            controls = [c for c in snapshot.get("expansion", []) if c not in expanded]
+            if not controls:
+                return snapshot
+            for control in controls:
+                expanded.add(control)
+                _stop(stop)
+                page.evaluate(_EXPAND_SECTION_JS, {"section": section, "id": control})
+                try:
+                    waiter.wait("""({section,id})=>{
+                        const root=document.querySelector(section), target=document.getElementById(id);
+                        const closed=root && Array.from(root.querySelectorAll('[aria-controls]')).some(el=>
+                            el.getAttribute('aria-controls')===id && el.getAttribute('aria-expanded')==='false');
+                        return !closed && target && target.getAttribute('aria-busy')!=='true' &&
+                            (target.matches('.roa-event-info, .roa-event-info-event, .roa-pad-0') ||
+                             target.querySelector('.roa-event-info, .roa-event-info-event, .roa-pad-0'));
+                    }""", {"section":section, "id":control})
+                except self.portal._timeout_error:
+                    uncertain.append((section, 1, "document_expansion_timeout"))
+
+    def iter_case(self, case_number, on_progress=None, stop=None):
+        _stop(stop)
+        self.portal._open_case(case_number)
+        page = self.portal._page
+        uncertain = []
+        missing_sections = False
+        for section in ("#case-events", "#hearings"):
+            _stop(stop)
+            stamp = hashlib.sha256(f"{case_number}:{section}:{time.monotonic()}".encode()).hexdigest()[:20]
+            snapshot = page.evaluate(_DOCUMENTS_JS, {"section": section, "stamp": stamp})
+            if not snapshot.get("exists"):
+                uncertain.append((section, 1, "document_section_missing"))
+                missing_sections = True
+                continue
+            waiter = _ScopedPager(page, {"id": section.lstrip("#"), "kind": "documents"},
+                                  lambda: (_stop(stop), self.portal._handle_captcha()),
+                                  lambda: self.portal._pause(stop), self.portal._timeout_error)
+            self._expand_lazy(section, stamp, uncertain, stop)
+            # Existing legacy readiness selectors, with an explicit incomplete result
+            # when a lazy section never becomes ready.
+            try:
+                waiter.wait("""section=>{
+                    const root=document.querySelector(section);
+                    return root && root.getAttribute('aria-busy')!=='true' &&
+                        root.querySelector('.roa-event-info, .roa-event-info-event, .roa-pad-0');
+                }""", section)
+            except self.portal._timeout_error:
+                uncertain.append((section, 1, "document_section_timeout"))
+            snapshot = page.evaluate(_DOCUMENTS_JS, {"section": section, "stamp": stamp})
+            widgets = snapshot.get("widgets", [])
+            owners = widgets or [None]
+            for owner in owners:
+                index = 1
+                while True:
+                    _stop(stop)
+                    self.portal._handle_captcha()
+                    snapshot = self._expand_lazy(section, f"{stamp}-{index}", uncertain, stop)
+                    if snapshot.get("unknown_pagination") or snapshot.get("busy"):
+                        uncertain.append((section, index, "unverified_document_pagination"))
+                    yield from self._documents(snapshot, section, index, uncertain)
+                    if not owner:
+                        break
+                    pager = _ScopedPager(page, {"id": owner, "kind": "documents"},
+                                         lambda: (_stop(stop), self.portal._handle_captcha()),
+                                         lambda: self.portal._pause(stop), self.portal._timeout_error)
+                    state = pager.state()
+                    total, size = state.get("total"), state.get("size")
+                    if total is None or not size or state.get("index") != index:
+                        uncertain.append((owner, index, "document_pager_metadata"))
+                        break
+                    # Event grids do not contain a.caseLink; use their dataSource
+                    # view count as a raw event count, independent of document IDs.
+                    actual = page.evaluate("""id=>{
+                        const root=document.getElementById(id), data=window.jQuery && root && jQuery(root).data();
+                        const w=data && (data.kendoGrid || data.kendoListView);
+                        return w && w.dataSource ? w.dataSource.view().length : null;
+                    }""", owner)
+                    if actual != min(size, max(0, total - (index-1)*size)):
+                        expected = min(size, max(0, total - (index-1)*size))
+                        diagnostics = PaginationDiagnostics("events", expected, actual or 0, total, size, 1,
+                                                            state.get("widget_total"), state.get("pager_total"))
+                        uncertain.append((owner, index, "document_row_count_mismatch", diagnostics))
+                        break
+                    if index * size >= total:
+                        break
+                    try:
+                        pager.advance(index + 1)
+                    except Exception as exc:
+                        if isinstance(exc, (SearchAbortedError, CaptchaUnsolvedError)):
+                            raise
+                        issue = getattr(exc, "issue", None)
+                        uncertain.append((owner, index + 1, issue.reason if issue else "document_navigation_failed"))
+                        break
+                    index += 1
+        if missing_sections:
+            # Salvage identifiable controls from the actual page when legacy
+            # section IDs differ. Do not navigate a body-wide pager or claim
+            # complete collection without verifying those missing sections.
+            snapshot = page.evaluate(_DOCUMENTS_JS, {"section":"body", "stamp":f"fallback-{time.monotonic_ns()}"})
+            yield from self._documents(snapshot, "body", 1, uncertain)
+        if uncertain:
+            scope, index, reason, *extra = uncertain[0]
+            raise IncompleteCollectionError(scope, index, reason, diagnostics=extra[0] if extra else None)
+
+    def download(self, document: _PortalDocument, stop=None) -> _DocumentPayload:
+        _stop(stop)
+        self.portal._pause(stop)
+        if document.url:
+            return self._fetch(document.url, document.filename, stop)
+        page = self.portal._page
+        handle = page.query_selector(f'[data-prose-document-handle="{document.token}"]')
+        if handle is None:
+            raise PortalError("document_handle_expired_rediscover_required")
+        downloads, popups, responses = [], [], []
+        callbacks = []
+
+        def watch(target):
+            for event, callback in (("download", lambda value: downloads.append(value)),
+                                    ("response", lambda value: responses.append(value))):
+                target.on(event, callback)
+                callbacks.append((target, event, callback))
+
+        def popup_opened(popup):
+            # A human may open an unrelated tab while this job is active.
+            # Only watch/close descendants of the document click's source page.
+            if popup.opener() not in [page, *popups]:
+                return
+            popups.append(popup)
+            watch(popup)
+
+        watch(page)
+        self.portal._ctx.on("page", popup_opened)  # register before click; fast redirects cannot outrun it
+        original_url = page.url
+        try:
+            handle.click(timeout=15_000)
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline:
+                _stop(stop)
+                if downloads:
+                    download = downloads[0]
+                    path = download.path()
+                    if download.failure() or not path:
+                        raise PortalError("document_browser_download_failed")
+                    data = Path(path).read_bytes()
+                    return _DocumentPayload(data, download.suggested_filename or document.filename)
+                for response in list(responses):
+                    content_type = response.headers.get("content-type", "").lower()
+                    binary_navigation = response.request.is_navigation_request() and (
+                        content_type.startswith("image/") or content_type.startswith("application/")
+                        and not any(t in content_type for t in ("html", "json", "javascript", "xml")))
+                    if binary_navigation or "attachment" in response.headers.get("content-disposition", "").lower():
+                        try:
+                            return self._payload(response, document.filename)
+                        except Exception as exc:
+                            message = str(exc)
+                            evicted = "Network.getResponseBody" in message and any(
+                                text in message for text in (
+                                    "No resource with given identifier found", "No data found for resource",
+                                )
+                            )
+                            closed_popup = "Target page, context or browser has been closed" in message and not page.is_closed()
+                            if not (evicted or closed_popup) or page.is_closed():
+                                raise
+                            # Chrome's PDF viewer can consume/evict the captured
+                            # response before CDP reads it. Fetch its observed URL
+                            # once through this same authenticated context. The
+                            # existing HTTP/content checks still reject failures.
+                            return self._fetch(response.url, document.filename, stop)
+                for target in popups:
+                    if not target.is_closed() and target.url not in ("", "about:blank"):
+                        self._captcha(target)
+                        refs = self._viewer_sources(target)
+                        for ref in refs:
+                            return self._viewer_document(target, ref, document.filename, stop)
+                if page.url != original_url:
+                    self._captcha(page)
+                    refs = self._viewer_sources(page)
+                    if refs:
+                        return self._viewer_document(page, refs[0], document.filename, stop)
+                page.wait_for_timeout(100)  # pumps Playwright events; cancellation checked each loop
+            raise PortalError("document_download_timeout")
+        finally:
+            self.portal._ctx.remove_listener("page", popup_opened)
+            for target, event, callback in callbacks:
+                target.remove_listener(event, callback)
+            for download in downloads:
+                try:
+                    download.cancel()  # no-op after completion; release an interrupted capture
+                    download.delete()  # only captures started by this click
+                except Exception:
+                    pass
+            for popup in popups:
+                try:
+                    if not popup.is_closed():
+                        popup.close()
+                except Exception:
+                    pass
+            if not page.is_closed() and page.url != original_url:
+                try:
+                    page.goto(original_url, wait_until="domcontentloaded", timeout=30_000)
+                except Exception:
+                    pass  # next discovery reopens the case; preserve download/abort
+
+    def _captcha(self, page):
+        original = self.portal._page
+        try:
+            self.portal._page = page
+            self.portal._handle_captcha()
+        finally:
+            self.portal._page = original
+
+    @staticmethod
+    def _viewer_sources(page):
+        # Standard HTML embedded-document elements; no portal endpoint guesses.
+        return page.evaluate("""() => Array.from(document.querySelectorAll('embed[src], object[data], iframe[src]'))
+            .map(el=>el.src || el.data).filter(url=>url && /^(https?:|blob:)/i.test(url))""") or []
+
+    def _viewer_document(self, page, url, filename, stop, depth=0):
+        if not url.startswith("blob:"):
+            return self._fetch(url, filename, stop, depth)
+        _stop(stop)
+        result = page.evaluate("""async url=>{
+            const response=await fetch(url), blob=await response.blob();
+            return {data:Array.from(new Uint8Array(await blob.arrayBuffer())), type:blob.type};
+        }""", url)
+        _stop(stop)
+        return _DocumentPayload(bytes(result["data"]), filename, result["type"] or "application/octet-stream")
+
+    @staticmethod
+    def _payload(response, filename):
+        headers = response.headers
+        status = response.status
+        # HTTP failures alone cannot establish a public-access restriction:
+        # an expired signed URL or session can produce the same response.
+        # Only the portal's observed restriction flag is counted unavailable.
+        if not 200 <= status < 300:
+            raise PortalError(f"document_http_{status}")
+        if status == 206:
+            raise PortalError("document_partial_response")
+        data = response.body()
+        length = headers.get("content-length", "")
+        expected = int(length) if length.isdigit() and not headers.get("content-encoding") else None
+        return _DocumentPayload(data, _response_filename(headers) or filename,
+                                headers.get("content-type", "application/octet-stream"), expected)
+
+    def _fetch(self, url, filename, stop, depth=0):
+        _stop(stop)
+        if depth > 3:
+            raise PortalError("document_viewer_redirect_limit")
+        response = self.portal._ctx.request.get(url, timeout=45_000, fail_on_status_code=False)
+        try:
+            payload = self._payload(response, filename)
+            _stop(stop)
+            if "html" not in payload.content_type.lower():
+                return payload
+            # Inspect an actual returned viewer in a job-owned tab. Never print it.
+            tab = self.portal._ctx.new_page()
+            try:
+                tab.goto(url, wait_until="domcontentloaded", timeout=30_000)
+                self._captcha(tab)
+                refs = self._viewer_sources(tab)
+                if not refs:
+                    raise PortalError("document_html_login_or_unrecognized_viewer")
+                return self._viewer_document(tab, refs[0], filename, stop, depth + 1)
+            finally:
+                tab.close()
+        finally:
+            response.dispose()

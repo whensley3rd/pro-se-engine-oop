@@ -268,7 +268,7 @@ class ProductionNormalizer(Normalizer):
             raise SourceNotFoundError(source_root)
         source = source.absolute()
         chosen = settings.workspace_path.strip()
-        workspace = _Workspace(Path(chosen).absolute() if chosen else self._workspace_root / case.case_number)
+        workspace = _Workspace(Path(chosen).absolute() if chosen else self._workspace_root / case.folder_name)
         started = _now()
 
         # Read-only pre-flight: what is new, and which tools will it need?

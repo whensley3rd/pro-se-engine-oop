@@ -2,5 +2,6 @@
 ``src.features``. Builds concrete objects and injects them."""
 
 from src.container.wiring import Services, build_mock, build_production
+from src.container.docket_worker import build_docket_worker
 
-__all__ = ["Services", "build_mock", "build_production"]
+__all__ = ["Services", "build_mock", "build_production", "build_docket_worker"]

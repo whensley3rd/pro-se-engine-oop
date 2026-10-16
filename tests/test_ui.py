@@ -26,11 +26,15 @@ from contracts import (
     InvalidCaseNumberError,
     InvalidCredentialsError,
     InvalidRuleError,
+    InvalidSearchError,
+    IncompleteCollectionError,
     Medium,
     MissingTemplateVariablesError,
     OcrQualityStatus,
     PausePayload,
     PauseReason,
+    PartyRole,
+    SearchMode,
     Resolution,
     RootNotFoundError,
     RuleDiagnostic,
@@ -60,6 +64,7 @@ from src.ui.mocks import (
     build_mock_catalog,
 )
 from src.ui.pause_dialog import PauseDialog
+from src.ui.screens.docket import _parse_search_date
 from tests.catalog_helpers import FILLED
 
 
@@ -77,6 +82,14 @@ from tests.catalog_helpers import FILLED
         (InvalidRuleError(("R1: no anchor",)), "R1: no anchor"),
         (UnknownCountyError("Narnia"), "Narnia"),
         (InvalidScheduleError(), "at least 5"),
+        (InvalidSearchError("bar_number"), "needs a bar number"),
+        (InvalidSearchError("first_name"), "needs a first name"),
+        (InvalidSearchError("last_name"), "needs a last name"),
+        (InvalidSearchError("status"), "Case status"),
+        (InvalidSearchError("filing_date_order"), "Filed-from"),
+        (InvalidSearchError("dob_order"), "Birth-date-from"),
+        (InvalidSearchError("dob_mode"), "Birth-date filters"),
+        (IncompleteCollectionError("Grid", 2, "navigation_timeout"), "Collection incomplete"),
         (AppError(), "Something went wrong"),
         (ValueError("x"), "Unexpected"),
         (RuntimeError("x"), "Unexpected"),
@@ -501,6 +514,109 @@ def test_review_reject_needs_a_reason(harness: Harness):
 # --------------------------------------------------------------------------- #
 
 
+def test_open_debug_chrome_button_needs_login_but_no_case(window):
+    screen = window._docket_screen
+    screen._open_browser.invoke()
+    assert "Log in first" in window._status.get()
+    _login(window)
+    assert window.case_id is None
+    screen._open_browser.invoke()
+    assert screen._docket.debug_browser_opened
+    assert "Debug Chrome is ready" in window._status.get()
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("", None),
+    ("1980-01-02", date(1980, 1, 2)),
+    ("01/02/1980", date(1980, 1, 2)),
+])
+def test_docket_date_input_formats(text, expected):
+    assert _parse_search_date(text) == expected
+
+
+def test_docket_birth_filters_without_filing_dates(harness):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    screen = window._docket_screen
+    screen._label.set("Jane")
+    screen._mode.set("Party name")
+    screen._first_name.set("Jane")
+    screen._last_name.set("Doe")
+    screen._dob_from.set("01/02/1980")
+    screen._dob_to.set("1980-01-02")
+    screen._save_search.invoke()
+    search = screen._searches.first_selected()
+    assert search is not None
+    assert search.params.mode is SearchMode.PARTY
+    assert search.params.start_date is None and search.params.end_date is None
+    assert search.params.dob_from == search.params.dob_to == date(1980, 1, 2)
+    assert "birth 1980-01-02 to 1980-01-02" in screen._searches.rows()[0][3]
+
+
+def test_docket_invalid_birth_date_names_the_field(window):
+    _login(window)
+    _new_case(window)
+    screen = window._docket_screen
+    screen._label.set("Jane")
+    screen._mode.set("Party name")
+    screen._first_name.set("Jane")
+    screen._last_name.set("Doe")
+    screen._dob_from.set("02/30/1980")
+    screen._save_search.invoke()
+    assert "Birth date from" in window._status.get()
+    assert "YYYY-MM-DD or MM/DD/YYYY" in window._status.get()
+    assert screen._searches.rows() == []
+
+
+@pytest.mark.parametrize("label,role", [
+    ("Plaintiff", PartyRole.PLAINTIFF),
+    ("Defendant", PartyRole.DEFENDANT),
+    ("Attorney", PartyRole.ATTORNEY),
+    ("(none)", PartyRole.NONE),
+])
+def test_docket_visible_controls_save_run_and_download_at_minimum_size(harness, label, role):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    screen = window._docket_screen
+    harness.portal.publish("20CVD006144-590", style="Jane Doe v. John Doe")
+    window.root.deiconify()
+    window.root.geometry("960x640")
+    window._tabs.select(screen)
+    window.root.update()
+
+    def assert_visible(widget):
+        assert widget.winfo_ismapped()
+        x = widget.winfo_rootx() - screen.winfo_rootx()
+        y = widget.winfo_rooty() - screen.winfo_rooty()
+        assert 0 <= x < x + widget.winfo_width() <= screen.winfo_width()
+        assert 0 <= y < y + widget.winfo_height() <= screen.winfo_height()
+
+    for button in (screen._open_browser, screen._save_search, screen._run_search, screen._download_dockets):
+        assert_visible(button)
+    assert_visible(screen._role)
+    screen._label.set("Jane's cases")
+    screen._mode.set("Case number")
+    screen._case_number.set("20CVD006144-590")
+    screen._tracked_party.set("Jane Doe")
+    screen._role.set(label)
+    screen._save_search.invoke()
+    assert screen._searches.first_selected().tracked_party_role is role
+    assert screen._pages.select() == str(screen._saved_page)
+    assert screen._searches.rows()[0][5] == label
+    screen.refresh()
+    assert screen._searches.first_selected().tracked_party_role is role
+
+    screen._run_search.invoke()
+    assert "1 case(s) seen" in window._status.get()
+    assert screen._pages.select() == str(screen._runs_page)
+    screen._dest.insert(0, str(harness.tmp))
+    screen._download_dockets.invoke()
+    assert "1 saved" in window._status.get()
+    assert list((harness.tmp / "Cases" / "CaseNo20CVD006144-590").glob("*.pdf"))
+
+
 def test_docket_save_run_changes_and_delete(harness: Harness):
     window = harness.window
     _login(window)
@@ -515,7 +631,7 @@ def test_docket_save_run_changes_and_delete(harness: Harness):
     assert "Enter a label" in window._status.get()
     screen._label.set("opposing counsel")
     screen._on_save()
-    assert "fields its mode requires" in window._status.get(), "bar number missing"
+    assert "needs a bar number" in window._status.get(), "bar number missing"
     screen._bar_number.set("12345")
     screen._start_date.set("junk")
     screen._on_save()
@@ -548,6 +664,28 @@ def test_docket_save_run_changes_and_delete(harness: Harness):
     screen._on_delete()
     assert "Deleted search 1" in window._status.get()
     assert screen._searches.rows() == []
+
+
+def test_docket_incomplete_run_and_pdf_summary_remain_visible(harness: Harness):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    screen = window._docket_screen
+    harness.portal.publish("20CVD006144-590", style="X V. Y")
+    harness.portal.incomplete = ("Grid", 2, "navigation_timeout")
+    screen._label.set("s")
+    screen._bar_number.set("12345")
+    screen._on_save()
+    screen._on_run()
+    assert "Collection incomplete" in window._status.get()
+    assert "1 case(s) stored" in window._status.get()
+    assert screen._runs.first_selected().status.value == "failed"
+    assert screen._pages.select() == str(screen._runs_page)
+    assert len(screen._cases.rows()) == 1
+    screen._dest.insert(0, str(harness.tmp))
+    screen._on_print()
+    assert "Collection incomplete" in window._status.get()
+    assert "1 saved, 0 failed" in window._status.get()
 
 
 def test_docket_captcha_is_a_human_gate(harness: Harness):

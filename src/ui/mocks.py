@@ -37,6 +37,8 @@ import mimetypes
 import random
 import re
 import secrets
+import os
+import uuid
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -47,6 +49,7 @@ from contracts import (
     DEFAULT_LOG_TAIL_LINES,
     DOCKET_PHASE_CASE,
     DOCKET_PHASE_DOWNLOAD,
+    DOCKET_PHASE_DOCUMENT,
     DOCKET_PHASE_SEARCH,
     INTAKE_PHASE_HASH,
     INTAKE_PHASE_OCR_GATE,
@@ -88,6 +91,7 @@ from contracts import (
     DocketError,
     DocketEvent,
     DocketPrintResult,
+    FilingDocumentResult, FilingDownloadReport, FilingDownloadStatus, FilingDiscoveryIssue,
     DocketScheduler,
     DocketSearcher,
     DocRecord,
@@ -111,10 +115,13 @@ from contracts import (
     IntakeBatch,
     InvalidRecipientError,
     InvalidCaseNumberError,
+    InvalidWorkspaceNameError,
+    WorkspaceAlreadyExistsError,
     InvalidCredentialsError,
     InvalidRuleError,
     InvalidScheduleError,
     InvalidSearchError,
+    IncompleteCollectionError,
     PortalError,
     InvalidSettingsError,
     LogAction,
@@ -280,6 +287,18 @@ class MockCaseRegistry(CaseRegistry):
         self._cases[case.id] = case
         self._settings[case.id] = CaseSettings(case_no=canonical)
         return case
+
+    def create_workspace(self, session: Session, name: str) -> Case:
+        self._auth.current_user(session)
+        label = name.strip()
+        if not label or any(ord(char) < 32 or ord(char) == 127 for char in label):
+            raise InvalidWorkspaceNameError(name)
+        if any(case.workspace_name == label for case in self._cases.values()):
+            raise WorkspaceAlreadyExistsError(label)
+        workspace = Case(next(self._ids), "", _now(), label)
+        self._cases[workspace.id] = workspace
+        self._settings[workspace.id] = CaseSettings()
+        return workspace
 
     def cases(self, session: Session) -> list[Case]:
         self._auth.current_user(session)
@@ -1689,7 +1708,15 @@ class MockPortal:
     def __init__(self) -> None:
         self._cases: dict[str, dict[str, object]] = {}
         self.captcha = False
+        self.incomplete: tuple[str, int, str] | None = None
         self.failing: set[str] = set()
+        self.documents = {}
+        self.document_calls = []
+        self.document_failures = set()
+        self.discovery_failures = set()
+
+    def publish_document(self, case_number, identity, filename, data, *, content_type="application/pdf", unavailable=""):
+        self.documents.setdefault(case_number, []).append((identity, filename, data, content_type, unavailable))
 
     def publish(
         self,
@@ -1773,16 +1800,28 @@ def _events_json(events: Sequence[DocketEvent]) -> str:
 def _validate_params(label: str, p: SearchParams) -> None:
     if not label.strip():
         raise InvalidSearchError("label")
-    complete = {
-        SearchMode.ATTORNEY: bool(p.bar_number.strip()),
-        SearchMode.CASE_NUMBER: bool(p.case_number.strip()),
-        SearchMode.PARTY: bool(p.last_name.strip()) and bool(p.first_name.strip()),
-        SearchMode.DATE_RANGE: p.start_date is not None and p.end_date is not None and p.start_date <= p.end_date,
-    }
-    if not complete[p.mode]:
-        raise InvalidSearchError(p.mode.value)
+    try:
+        mode = SearchMode(p.mode)
+    except ValueError as exc:
+        raise InvalidSearchError("mode") from exc
+    if mode is SearchMode.ATTORNEY and not p.bar_number.strip():
+        raise InvalidSearchError("bar_number")
+    if mode is SearchMode.CASE_NUMBER and not p.case_number.strip():
+        raise InvalidSearchError("case_number")
+    if mode is SearchMode.PARTY and not p.last_name.strip():
+        raise InvalidSearchError("last_name")
+    if mode is SearchMode.PARTY and not p.first_name.strip():
+        raise InvalidSearchError("first_name")
+    if mode is SearchMode.DATE_RANGE and p.start_date is None and p.end_date is None:
+        raise InvalidSearchError("filing_dates")
+    if p.start_date and p.end_date and p.start_date > p.end_date:
+        raise InvalidSearchError("filing_date_order")
+    if p.dob_from and p.dob_to and p.dob_from > p.dob_to:
+        raise InvalidSearchError("dob_order")
+    if (p.dob_from or p.dob_to) and mode not in (SearchMode.PARTY, SearchMode.CASE_NUMBER):
+        raise InvalidSearchError("dob_mode")
     if p.status and _status_label(p.status) is None:
-        raise InvalidSearchError(p.status)
+        raise InvalidSearchError("status")
 
 
 class MockDocketSearcher(DocketSearcher):
@@ -1798,6 +1837,11 @@ class MockDocketSearcher(DocketSearcher):
         self._runs: dict[int, list[SearchRun]] = {}  # search_id -> newest first
         self._records: dict[int, dict[str, CaseRecord]] = {}  # search_id -> case_number -> record
         self._changes: dict[int, list[ChangeRecord]] = {}  # run_id -> changes
+        self.debug_browser_opened = False
+
+    def open_debug_browser(self, session: Session) -> None:
+        self._auth.current_user(session)
+        self.debug_browser_opened = True
 
     def _search(self, session: Session, case_id: int, search_id: int) -> SavedSearch:
         self._cases.get_case(session, case_id)
@@ -1809,7 +1853,8 @@ class MockDocketSearcher(DocketSearcher):
     def _finish(self, search: SavedSearch, run: SearchRun, changes: list[ChangeRecord]) -> None:
         self._runs.setdefault(search.id, []).insert(0, run)
         self._changes[run.id] = changes
-        self._searches[search.id] = dataclasses.replace(search, last_run_at=run.finished_at)
+        if run.status is SearchRunStatus.COMPLETE:
+            self._searches[search.id] = dataclasses.replace(search, last_run_at=run.finished_at)
 
     def save_search(
         self,
@@ -1855,12 +1900,27 @@ class MockDocketSearcher(DocketSearcher):
                 raise CaptchaUnsolvedError()
             on_captcha()
         numbers = self._portal.search(search.params)
+        failures: list[str] = []
         for i, number in enumerate(numbers):
             if stop and stop():
                 raise SearchAbortedError()
             if on_progress:
                 on_progress(Progress(phase, i, len(numbers), number))
-            yield number, self._portal.fetch(number)
+            try:
+                data = self._portal.fetch(number)
+            except PortalError:
+                if not self._portal.incomplete:
+                    raise
+                failures.append(number)
+                data = None
+            yield number, data
+        if stop and stop():
+            raise SearchAbortedError()
+        if self._portal.incomplete:
+            scope, page, reason = self._portal.incomplete
+            if failures:
+                reason += ";case_fetch_failed=" + ",".join(failures)
+            raise IncompleteCollectionError(scope, page, reason)
 
     def run(
         self,
@@ -1883,6 +1943,8 @@ class MockDocketSearcher(DocketSearcher):
         seen = 0
         try:
             for number, data in self._fetch(search, DOCKET_PHASE_CASE, on_progress, stop, on_captcha):
+                if data is None:
+                    continue
                 now = _now()
                 old = stored.get(number)
                 filed = data["filed_date"]
@@ -1911,6 +1973,10 @@ class MockDocketSearcher(DocketSearcher):
             failed = SearchRun(run_id, search_id, started, _now(), SearchRunStatus.FAILED, seen, 0, "captcha unsolved")
             self._finish(search, failed, [])
             raise
+        except IncompleteCollectionError as exc:
+            failed = SearchRun(run_id, search_id, started, _now(), SearchRunStatus.FAILED, seen, len(changes), str(exc))
+            self._finish(search, failed, changes)
+            raise IncompleteCollectionError(exc.scope, exc.page, exc.reason, run=failed) from exc
         except PortalError as exc:
             failed = SearchRun(run_id, search_id, started, _now(), SearchRunStatus.FAILED, seen, 0, f"portal: {exc}")
             self._finish(search, failed, [])
@@ -1973,33 +2039,168 @@ class MockDocketSearcher(DocketSearcher):
         dest = Path(dest_folder)
         if not dest.is_dir():
             raise RootNotFoundError(dest_folder)
-        saved = failed = 0
-        for number, data in self._fetch(search, DOCKET_PHASE_DOWNLOAD, on_progress, stop, on_captcha):
-            events = [_event(e) for e in data["events"]]  # type: ignore[union-attr]
-            lines = [
-                f"Register of Actions: {number}",
-                f"Style: {data['style']}",
-                f"Status: {data['status']}",
-                f"Judge: {data['judge']}",
-                "",
-            ] + [f"{e.index}  {e.event_date or ''}  {e.description}  {e.filing_party}" for e in events]
-            pdf = _simple_pdf(lines)
-            folder = dest / "Cases" / ("CaseNo" + re.sub(r"[^\w.-]", "_", number))
-            try:
-                if folder.is_dir() and any(folder.glob("*.pdf")):
-                    continue  # already printed; delete the PDF to force a re-print
-                folder.mkdir(parents=True, exist_ok=True)
-                stem = f"{_now().date().isoformat()}-Docket-CaseNo{number}"
-                target = folder / f"{stem}.pdf"
+        saved = failed = present = 0
+        documents = []
+        discovery = []
+        issue = None
+        try:
+            for number, data in self._fetch(search, DOCKET_PHASE_DOWNLOAD, on_progress, stop, on_captcha):
+                if data is None:
+                    failed += 1
+                    continue
+                events = [_event(e) for e in data["events"]]  # type: ignore[union-attr]
+                lines = [
+                    f"Register of Actions: {number}",
+                    f"Style: {data['style']}",
+                    f"Status: {data['status']}",
+                    f"Judge: {data['judge']}",
+                    "",
+                ] + [f"{e.index}  {e.event_date or ''}  {e.description}  {e.filing_party}" for e in events]
+                pdf = _simple_pdf(lines)
+                folder = dest / "Cases" / ("CaseNo" + re.sub(r"[^\w.-]", "_", number))
+                try:
+                    if folder.is_dir() and any(folder.glob("*.pdf")):
+                        present += 1
+                    else:
+                        folder.mkdir(parents=True, exist_ok=True)
+                        target = folder / f"{_now().date().isoformat()}-Docket-CaseNo{number}.pdf"
+                        _write_bytes(target, pdf)
+                        saved += 1
+                except (OSError, StorageError):
+                    failed += 1
+                documents.extend(_mock_filings(self._portal, number, folder / "CaseFiles", on_progress, stop))
+                if number in self._portal.discovery_failures:
+                    discovery.append(FilingDiscoveryIssue(number, "navigation_timeout", "documents", 2))
+        except IncompleteCollectionError as exc:
+            issue = exc
+        except SearchAbortedError as exc:
+            documents.extend(getattr(exc, "documents", ()))
+            exc.print_result = DocketPrintResult(search_id, str(dest.resolve()), saved, failed, _now(),
+                                               _mock_filing_report(documents, discovery, False), present)
+            raise
+        report = _mock_filing_report(documents, discovery, not issue)
+        result = DocketPrintResult(search_id, str(dest.resolve()), saved, failed, _now(), report, present)
+        if issue:
+            raise IncompleteCollectionError(issue.scope, issue.page, issue.reason, print_result=result) from issue
+        if discovery:
+            raise IncompleteCollectionError("documents", 2, "navigation_timeout", print_result=result)
+        return result
+
+
+def _mock_filing_report(documents, issues, complete):
+    counts = Counter(d.status for d in documents)
+    return FilingDownloadReport(len(documents), counts[FilingDownloadStatus.SAVED],
+        counts[FilingDownloadStatus.PRESENT], counts[FilingDownloadStatus.UNAVAILABLE],
+        counts[FilingDownloadStatus.FAILED], complete and not issues and not counts[FilingDownloadStatus.FAILED],
+        tuple(documents), tuple(issues))
+
+
+def _mock_filings(portal, number, folder, progress, stop):
+    _mock_discovery(folder, number, "running")
+    try:
+        out = _mock_download_entries(portal, number, folder, progress, stop)
+    except (SearchAbortedError, CaptchaUnsolvedError) as exc:
+        _mock_discovery(folder, number, "cancelled" if isinstance(exc, SearchAbortedError) else "incomplete",
+                        [{"reason":"cancelled" if isinstance(exc, SearchAbortedError) else "captcha_unsolved"}])
+        raise
+    except Exception as exc:
+        _mock_discovery(folder, number, "incomplete", [{"reason":str(exc)}])
+        raise
+    issues = [{"reason":"navigation_timeout", "scope":"documents", "page":2}] if number in portal.discovery_failures else []
+    _mock_discovery(folder, number, "incomplete" if issues or any(d.status is FilingDownloadStatus.FAILED for d in out) else "complete", issues, len(out))
+    return out
+
+
+def _mock_discovery(folder, number, status, issues=(), observed=0):
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / ".prose-case-files.json"
+    try:
+        manifest = json.loads(path.read_text()) if path.exists() else {"schema":"prose.case-files/1", "case_number":number, "documents":{}}
+    except (OSError, ValueError) as exc:
+        raise StorageError("foreign_or_invalid_manifest") from exc
+    if (not isinstance(manifest, dict) or manifest.get("schema") != "prose.case-files/1" or
+            manifest.get("case_number") != number or not isinstance(manifest.get("documents"), dict)):
+        raise StorageError("foreign_or_invalid_manifest")
+    now = _now().isoformat()
+    previous = manifest.get("discovery", {})
+    manifest["discovery"] = dict(status=status, started_at=now if status == "running" else previous.get("started_at",now),
+                                  finished_at=None if status == "running" else now, issues=list(issues), documents_observed=observed)
+    temp = folder / f".prose-{uuid.uuid4().hex}.part"
+    try:
+        temp.write_text(json.dumps(manifest), encoding="utf-8")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _mock_download_entries(portal, number, folder, progress, stop):
+    """Disk outputs for the mock contract; no portal/browser or feature imports."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / ".prose-case-files.json"
+    manifest = json.loads(path.read_text()) if path.exists() else {"schema":"prose.case-files/1", "case_number":number, "documents":{}}
+    if (not isinstance(manifest, dict) or manifest.get("schema") != "prose.case-files/1" or
+            manifest.get("case_number") != number or not isinstance(manifest.get("documents"), dict)):
+        raise StorageError("foreign_or_invalid_manifest")
+    out, seen = [], set()
+    for identity, original, data, content_type, unavailable in portal.documents.get(number, []):
+        if identity in seen:
+            continue
+        seen.add(identity)
+        if progress:
+            progress(Progress(DOCKET_PHASE_DOCUMENT, len(out), 0, original))
+        if stop and stop():
+            exc = SearchAbortedError()
+            exc.documents = tuple(out)
+            raise exc
+        entry = manifest["documents"].get(identity, {})
+        target = folder / entry.get("saved_filename", "absent")
+        if (entry.get("status") == "saved" and target.is_file() and target.stat().st_size == entry.get("size")
+                and hashlib.sha256(target.read_bytes()).hexdigest() == entry.get("sha256")):
+            status, error = FilingDownloadStatus.PRESENT, ""
+        elif unavailable:
+            status, error = FilingDownloadStatus.UNAVAILABLE, unavailable
+        else:
+            portal.document_calls.append(identity)
+            error = "expired_link" if identity in portal.document_failures else ""
+            if "html" in content_type or b"<html" in data[:8192].lower() or not data:
+                error = "document_response_html_or_empty"
+            if error:
+                status = FilingDownloadStatus.FAILED
+            else:
+                name = re.sub(r'[^\w. -]', '_', original.replace('\\', '/').split('/')[-1]) or "Document"
+                target = folder / f"{Path(name).stem[:90]}--{hashlib.sha256(identity.encode()).hexdigest()[:16]}{Path(name).suffix}"
                 version = 1
                 while target.exists():
                     version += 1
-                    target = folder / f"{stem} v{version:02d}.pdf"
-                _write_bytes(target, pdf)
-                saved += 1
-            except (OSError, StorageError):
-                failed += 1
-        return DocketPrintResult(search_id, str(dest.resolve()), saved, failed, _now())
+                    target = folder / f"{Path(name).stem}--{hashlib.sha256(identity.encode()).hexdigest()[:16]} v{version:02d}{Path(name).suffix}"
+                staging = folder / f".prose-{uuid.uuid4().hex}.part"
+                try:
+                    with staging.open("xb") as output:
+                        output.write(data)
+                        output.flush()
+                        os.fsync(output.fileno())
+                    if os.name == "nt":
+                        os.rename(staging, target)
+                    else:
+                        os.link(staging, target)
+                finally:
+                    staging.unlink(missing_ok=True)
+                entry = dict(status="saved", original_filename=original, saved_filename=target.name,
+                             size=len(data), sha256=hashlib.sha256(data).hexdigest())
+                status = FilingDownloadStatus.SAVED
+        if status in (FilingDownloadStatus.FAILED, FilingDownloadStatus.UNAVAILABLE):
+            entry = dict(status=status.value, original_filename=original, saved_filename="", size=0, sha256="", error=error)
+        manifest["documents"][identity] = entry
+        temp = folder / f".prose-{uuid.uuid4().hex}.part"
+        try:
+            temp.write_text(json.dumps(manifest), encoding="utf-8")
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+        out.append(FilingDocumentResult(number, identity, original, status,
+                   str(folder / entry["saved_filename"]) if entry.get("saved_filename") else "",
+                   entry.get("size",0), entry.get("sha256",""), error))
+    return out
 
 
 # --------------------------------------------------------------------------- #

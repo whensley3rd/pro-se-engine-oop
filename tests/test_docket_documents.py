@@ -1,0 +1,392 @@
+"""Synthetic ROA markup/local HTTP only. These tests do not verify live portal markup."""
+import json
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+
+import pytest
+from playwright.sync_api import TimeoutError as PWTimeout
+
+from contracts import IncompleteCollectionError, PortalError, SearchAbortedError
+from src.features.docket import _PlaywrightPortal
+from src.features._docket_documents import _DocumentBrowser, _identity
+from src.features._docket_files import _CaseFileStore, _DocumentPayload, _PortalDocument, _validate_document
+from src.ui.mocks import _simple_pdf
+from tests.test_docket_pagination import browser
+from tests.test_docket_pagination import load, party
+
+
+@pytest.fixture
+def server():
+    data = _simple_pdf(["original filing"])
+    calls = []
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            calls.append(self.path)
+            if self.headers.get("Cookie") != "portal=authenticated":
+                self.send_response(401); self.end_headers(); return
+            if self.path.startswith("/redirect"):
+                self.send_response(302); self.send_header("Location", "/document/original"); self.end_headers(); return
+            if "token=expired" in self.path:
+                self.send_response(403); self.end_headers(); return
+            if self.path.startswith("/document/"):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Disposition", 'attachment; filename="Original.pdf"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers(); self.wfile.write(data[:40] if "interrupted" in self.path else data); return
+            self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers()
+            if self.path.startswith("/viewer"):
+                self.wfile.write(b'<html><embed src="/document/original"></html>')
+            elif self.path.startswith("/login"):
+                self.wfile.write(b'<html><form>Sign in</form></html>')
+            else:
+                self.wfile.write(b'<html><div id="case-events"><div class="roa-event-info"><img title="Complaint" ng-click="onLaunchDocumentViewerEvent(event)" onclick="window.open(\'/redirect\')"></div></div><div id="hearings"><div class="roa-pad-0"></div></div><script>window.angular={element:el=>({scope:()=>({event:{EventId:"e1",DocumentId:"d1"}})})};</script></html>')
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True); thread.start()
+    yield f"http://127.0.0.1:{server.server_port}", data, calls
+    server.shutdown(); server.server_close(); thread.join()
+
+
+@pytest.fixture
+def portal(browser):
+    context = browser.new_context(accept_downloads=True)
+    page = context.new_page()
+    portal = _PlaywrightPortal("unused", delay_range=(0,0))
+    portal._page, portal._ctx, portal._timeout_error = page, context, PWTimeout
+    portal._open_case = lambda number: None
+    yield portal
+    context.close()
+
+
+@pytest.mark.parametrize("path", ["/document/original", "/redirect", "/viewer"])
+def test_authenticated_direct_redirect_and_embedded_viewer_originals(portal, server, path):
+    base, data, calls = server
+    portal._ctx.add_cookies([{"name":"portal", "value":"authenticated", "url":base}])
+    payload = _DocumentBrowser(portal).download(_PortalDocument("d1", "Complaint", "", base+path))
+    _validate_document(payload)
+    assert payload.data == data and payload.filename == "Original.pdf"
+    assert portal._ctx.pages == [portal._page]
+
+
+def test_popup_redirect_download_watcher_registered_before_click_and_keeps_user_tab(portal, server):
+    base, data, calls = server
+    portal._ctx.add_cookies([{"name":"portal", "value":"authenticated", "url":base}])
+    portal._page.goto(base)
+    user_tab = portal._ctx.new_page()
+    adapter = _DocumentBrowser(portal)
+    iterator = adapter.iter_case("C1")
+    document = next(iterator)
+    payload = adapter.download(document)
+    assert payload.data == data and payload.filename == "Original.pdf"
+    assert list(iterator) == []
+    assert not user_tab.is_closed() and set(portal._ctx.pages) == {portal._page, user_tab}
+
+
+@pytest.mark.parametrize("path,body_error,source_closed,saved", [
+    ("/document/original", "Protocol error (Network.getResponseBody): No resource with given identifier found", False, 1),
+    ("/document/original", "Protocol error (Network.getResponseBody): No data found for resource", False, 1),
+    ("/document/original", "Target page, context or browser has been closed", False, 1),
+    ("/document/original", "Target page, context or browser has been closed", True, 0),
+    ("/document/original?token=expired", "Protocol error (Network.getResponseBody): No resource with given identifier found", False, 0),
+    ("/login", "Protocol error (Network.getResponseBody): No resource with given identifier found", False, 0),
+    ("/document/original", "unrelated transport failure", False, 0),
+])
+def test_evicted_pdf_response_refetches_observed_url_with_authentication_and_validates(
+    portal, server, tmp_path, path, body_error, source_closed, saved,
+):
+    """Synthetic capture of the exact CDP error recorded in the user's ledger."""
+    from types import SimpleNamespace
+    from src.features._docket_files import _FilingBatch
+
+    base, original, calls = server
+    portal._ctx.add_cookies([{"name":"portal", "value":"authenticated", "url":base}])
+    real_page = portal._page
+    user_tab = portal._ctx.new_page()
+    callbacks = {}
+
+    def missing_body():
+        raise RuntimeError(body_error)
+
+    response = SimpleNamespace(
+        headers={"content-type":"application/pdf"}, status=200, url=base+path,
+        request=SimpleNamespace(is_navigation_request=lambda: True), body=missing_body,
+    )
+    handle = SimpleNamespace(click=lambda **kwargs: callbacks["response"](response))
+    portal._page = SimpleNamespace(
+        url=base, query_selector=lambda selector: handle, is_closed=lambda: source_closed,
+        on=lambda name, callback: callbacks.__setitem__(name, callback),
+        remove_listener=lambda name, callback: callbacks.pop(name),
+    )
+    doc = _PortalDocument("d1", "Original.pdf", "observed-control")
+    portal.iter_documents = lambda *args: iter([doc])
+    batch = _FilingBatch()
+    batch.process(portal, "C1", tmp_path / "CaseFiles")
+    result = batch.report()
+    assert result.saved == saved
+    assert result.failed == (0 if source_closed else 1-saved)
+    assert result.complete is bool(saved)
+    manifest = json.loads((tmp_path / "CaseFiles/.prose-case-files.json").read_text())
+    if source_closed:
+        assert result.issues and "has been closed" in result.issues[0].reason
+        assert manifest["discovery"]["status"] == "incomplete"
+        assert "d1" not in manifest["documents"]
+    else:
+        assert manifest["documents"]["d1"]["status"] == ("saved" if saved else "failed")
+    if saved:
+        assert Path(result.documents[0].saved_path).read_bytes() == original
+        assert calls == [path], "only the URL actually observed in the browser is requested"
+    else:
+        assert not list(tmp_path.rglob("*.pdf"))
+        if body_error == "unrelated transport failure" or source_closed:
+            assert calls == [], "unrelated errors must not trigger a speculative refetch"
+    assert not list(tmp_path.rglob("*.part"))
+    assert set(portal._ctx.pages) == {real_page, user_tab}
+    assert not callbacks
+
+
+def test_html_login_is_rejected_without_printing(portal, server):
+    base, _, _ = server
+    portal._ctx.add_cookies([{"name":"portal", "value":"authenticated", "url":base}])
+    with pytest.raises(PortalError, match="html_login"):
+        _DocumentBrowser(portal).download(_PortalDocument("login", "Fake.pdf", "", base+"/login"))
+    assert portal._ctx.pages == [portal._page]
+
+
+@pytest.mark.parametrize("variant", ["javascript_anchor", "parent_handler", "icon", "section_ids_changed"])
+def test_indexed_consent_order_download_without_angular_debug_scope_and_rerun_skip(portal, server, tmp_path, variant):
+    """Hypothetical DOM variants around supplied case text; no live DOM claim."""
+    from src.features._docket_files import _FilingBatch
+    base, original, calls = server
+    portal._ctx.add_cookies([{"name":"portal", "value":"authenticated", "url":base}])
+    html = (Path(__file__).parent / "fixtures/consent_order_document.html").read_text().replace("DOCUMENT_URL", base+"/redirect")
+    if variant == "parent_handler":
+        html = html.replace('href="javascript:void(0)" ', '')
+    elif variant == "icon":
+        html = html.replace('<a href="javascript:void(0)" ng-click="onLaunchDocumentViewerEvent(event)"', '<span')
+        html = html.replace('</a>', '</span>')
+    elif variant == "section_ids_changed":
+        html = html.replace('id="case-events"', 'id="changed-events"')
+    portal._page.set_content(html)
+    assert portal._page.query_selector_all('img[ng-click*="onLaunchDocumentViewerEvent"]') == [], "the previous icon-only selector misses these controls"
+    batch = _FilingBatch(); batch.process(portal, "21CVS002048-910", tmp_path / "CaseFiles")
+    result = batch.report()
+    assert result.saved == 1 and result.failed == 0
+    assert Path(result.documents[0].saved_path).read_bytes() == original
+    assert result.complete is (variant != "section_ids_changed")
+    manifest = json.loads((tmp_path / "CaseFiles/.prose-case-files.json").read_text())
+    assert manifest["discovery"]["status"] == ("incomplete" if variant == "section_ids_changed" else "complete")
+    assert not (tmp_path / "CaseFiles").joinpath("javascript:void(0)").exists()
+    before = calls.count("/document/original")
+    # A fresh pass must find the same stable event-index identity without IDs
+    # from Angular scope, and reuse the hash-verified original.
+    again = _FilingBatch(); again.process(portal, "21CVS002048-910", tmp_path / "CaseFiles")
+    assert again.report().already_present == 1 and again.report().saved == 0
+    assert calls.count("/document/original") == before
+
+
+def test_advertised_document_with_no_usable_control_has_durable_incomplete_ledger(portal, tmp_path):
+    from src.features._docket_files import _FilingBatch
+    portal._page.set_content('<section id="case-events"><div class="roa-event-info-event">A document is available. Click here to view the document.<p>Consent Order</p>Index # 1</div></section><section id="hearings"><div class="roa-pad-0"></div></section>')
+    batch = _FilingBatch(); batch.process(portal, "21CVS002048-910", tmp_path / "CaseFiles")
+    report = batch.report()
+    assert not report.complete and report.saved == 0
+    assert report.issues[0].reason == "advertised_document_control_missing"
+    assert report.issues[0].diagnostics.expected == 1 and report.issues[0].diagnostics.actual == 0
+    manifest = json.loads((tmp_path / "CaseFiles/.prose-case-files.json").read_text())
+    assert manifest["discovery"]["status"] == "incomplete"
+    assert manifest["discovery"]["issues"][0]["diagnostics"]["expected"] == 1
+
+
+def test_unidentified_multiple_attachments_do_not_collapse_to_one_event_id(portal, tmp_path):
+    from src.features._docket_files import _FilingBatch
+    html = (Path(__file__).parent / "fixtures/consent_order_document.html").read_text()
+    html = html.replace('</a>', '</a><button aria-label="A document is available. Click here to view the document.">Attachment</button>')
+    portal._page.set_content(html)
+    batch = _FilingBatch(); batch.process(portal, "C1", tmp_path / "CaseFiles")
+    assert batch.report().saved == 0 and not batch.report().complete
+    assert any(issue.reason == "missing_stable_document_identity" for issue in batch.report().issues)
+
+
+def test_expired_link_is_failed_then_rediscovered_without_reusing_stale_url(portal, server, tmp_path):
+    from src.features._docket_files import _FilingBatch
+    base, data, _ = server
+    portal._ctx.add_cookies([{"name":"portal", "value":"authenticated", "url":base}])
+    def markup(token):
+        return f'<section id="case-events"><div class="roa-event-info-event"><a href="{base}/document/123?token={token}">View the document</a></div></section><section id="hearings"><div class="roa-pad-0"></div></section>'
+    portal._page.set_content(markup("expired"))
+    failed = _FilingBatch(); failed.process(portal, "C1", tmp_path / "CaseFiles")
+    assert failed.report().failed == 1 and not failed.report().complete
+    portal._page.set_content(markup("fresh"))
+    retried = _FilingBatch(); retried.process(portal, "C1", tmp_path / "CaseFiles")
+    assert retried.report().saved == 1 and retried.report().complete
+    assert retried.report().documents[0].document_id == failed.report().documents[0].document_id
+    assert "token=" not in (tmp_path / "CaseFiles/.prose-case-files.json").read_text()
+
+
+def test_interrupted_authenticated_response_is_failed_and_independent_document_continues(portal, server, tmp_path):
+    from src.features._docket_files import _FilingBatch
+    base, _, _ = server
+    portal._ctx.add_cookies([{"name":"portal", "value":"authenticated", "url":base}])
+    portal.iter_documents = lambda *args: iter([
+        _PortalDocument("broken", "Broken.pdf", "", base+"/document/interrupted"),
+        _PortalDocument("good", "Original.pdf", "", base+"/document/original")])
+    batch = _FilingBatch(); batch.process(portal, "C1", tmp_path / "CaseFiles")
+    assert batch.report().failed == 1 and batch.report().saved == 1
+    assert not batch.report().complete and not list(tmp_path.rglob("*.part"))
+
+
+_PAGED = r'''<section id="case-events"><button aria-controls="events" aria-expanded="false" onclick="setTimeout(()=>{this.setAttribute('aria-expanded','true');render(1)},20)">Expand</button><div id="events"></div></section><section id="hearings"><div class="roa-pad-0"></div></section><script>
+let index=1; const handlers=[];
+const ds={page:()=>index,pageSize:()=>2,total:()=>1,view:()=>Array.from({length:index===1?2:1})};
+const widget={dataSource:ds,bind:(_,fn)=>handlers.push(fn),unbind:(_,fn)=>handlers.splice(handlers.indexOf(fn),1)};
+window.jQuery=el=>({data:()=>el.id==='events'?{kendoGrid:widget}:{}});
+window.angular={element:el=>({scope:()=>({event:{EventId:el.dataset.doc,DocumentId:el.dataset.doc}})})};
+function render(i){index=i;const root=document.getElementById('events');root.replaceChildren();
+ for(const id of (i===1?['one','attachment']:['three'])) {
+ const row=document.createElement('div');row.className='roa-event-info-event';
+ row.innerHTML=`<img data-doc="${id}" title="same.pdf" ng-click="onLaunchDocumentViewerEvent(event)">`;
+ root.append(row);}
+ const pager=document.createElement('div');pager.className='k-pager-wrap';
+ pager.innerHTML=`<span class="k-state-selected" aria-current="page" data-page="${i}">${i}</span><span class="k-pager-info">${i===1?'1 - 2':'3 - 3'} of 3 items</span><a title="Go to the next page" class="${i===2?'k-state-disabled':''}">Next</a>`;
+ pager.querySelector('a').onclick=()=>setTimeout(()=>{render(2);handlers.slice().forEach(fn=>fn())},20);root.append(pager);}
+</script>'''
+
+
+def test_lazy_section_nested_event_pages_multiple_documents_attachments_and_stable_ids(portal):
+    portal._page.set_content(_PAGED)
+    docs = list(_DocumentBrowser(portal).iter_case("C1"))
+    assert len(docs) == 3 and len(set(d.identity for d in docs)) == 3
+    assert all(d.filename == "same.pdf" for d in docs)
+    portal._page.set_content(_PAGED)
+    assert [d.identity for d in _DocumentBrowser(portal).iter_case("C1")] == [d.identity for d in docs]
+
+
+def test_unrecognized_document_pagination_reports_partial_discovery(portal):
+    portal._page.set_content(_PAGED)
+    portal._page.evaluate("document.getElementById('case-events').insertAdjacentHTML('beforeend','<button ng-click=\"loadMore()\">More</button>')")
+    docs = []
+    with pytest.raises(IncompleteCollectionError, match="unverified_document_pagination"):
+        docs.extend(_DocumentBrowser(portal).iter_case("C1"))
+    assert len(docs) == 3
+
+
+def test_stalled_event_pagination_retains_originals_and_reports_incomplete(portal, tmp_path, monkeypatch):
+    from src.features import _docket_documents as documents_module
+    from src.features._docket_files import _FilingBatch
+    from src.features._docket_pagination import _ScopedPager
+    real_pager = _ScopedPager
+    monkeypatch.setattr(documents_module, "_ScopedPager", lambda *args, **kwargs: real_pager(*args, **kwargs, timeout_ms=300))
+    portal._page.set_content(_PAGED)
+    portal._page.evaluate("render(1); document.querySelector('[aria-controls]').setAttribute('aria-expanded','true'); document.querySelector('#events a').onclick=()=>{}")
+    portal.download_document = lambda document, stop: _DocumentPayload(_simple_pdf([document.identity]), "Original.pdf", "application/pdf")
+    batch = _FilingBatch()
+    batch.process(portal, "C1", tmp_path / "CaseFiles")
+    report = batch.report()
+    assert report.saved == 2 and not report.complete
+    assert report.issues[0].reason == "navigation_timeout"
+    assert len(list(tmp_path.rglob("*.pdf"))) == 2
+
+
+def test_cancel_during_event_pagination_retains_completed_files(portal, tmp_path):
+    from src.features._docket_files import _FilingBatch
+    portal._page.set_content(_PAGED)
+    portal._page.evaluate("() => {render(1); document.querySelector('[aria-controls]').setAttribute('aria-expanded','true'); document.querySelector('#events a').onclick=()=>{window.navigating=true};}")
+    portal.download_document = lambda document, stop: _DocumentPayload(_simple_pdf([document.identity]), "Original.pdf", "application/pdf")
+    batch = _FilingBatch()
+    with pytest.raises(SearchAbortedError):
+        batch.process(portal, "C1", tmp_path / "CaseFiles", stop=lambda: portal._page.evaluate("!!window.navigating"))
+    assert batch.report(False).saved == 2
+    assert len(list(tmp_path.rglob("*.pdf"))) == 2
+
+
+def test_blob_viewer_returns_original_bytes(portal):
+    data = _simple_pdf(["blob original"])
+    url = portal._page.evaluate("data=>URL.createObjectURL(new Blob([new Uint8Array(data)],{type:'application/pdf'}))", list(data))
+    payload = _DocumentBrowser(portal)._viewer_document(portal._page, url, "Original.pdf", None)
+    assert payload.data == data
+    _validate_document(payload)
+
+
+def test_identity_excludes_expiring_signatures_but_distinguishes_attachments():
+    assert _identity({"href":"https://portal/document/123?token=a"}) == _identity({"href":"https://portal/document/123?token=b"})
+    assert _identity({"href":"https://portal/view?documentId=123"}) != _identity({"href":"https://portal/view?documentId=124"})
+    assert not _identity({"href":"https://portal/view?token=a"})
+    assert _identity({"identity":{"event.DocumentId":"123", "event.EventId":"old"}}) == _identity({"href":"https://portal/view?documentId=123&token=new"})
+    assert not _identity({"href":"https://portal/document/DisplayDoc?token=a"})
+
+
+@pytest.mark.parametrize("payload", [
+    _DocumentPayload(b"<html>CAPTCHA</html>", "x.pdf", "application/octet-stream"),
+    _DocumentPayload(b"%PDF-1.4\npartial", "x.pdf", "application/pdf"),
+    _DocumentPayload(b"PK\x03\x04partial", "x.docx"),
+    _DocumentPayload(b"abc", "x.dat", expected_size=5),
+])
+def test_invalid_and_interrupted_content_never_published(tmp_path, payload):
+    with _CaseFileStore(tmp_path / "CaseFiles", "C1") as store:
+        with pytest.raises(PortalError):
+            store.save(_PortalDocument("d", "x", ""), payload, None)
+    assert not list(tmp_path.rglob("*.part"))
+    assert not list(tmp_path.rglob("*.pdf"))
+
+
+def test_atomic_cancellation_cleans_only_owned_staging_and_preserves_original_format(tmp_path):
+    folder = tmp_path / "CaseFiles"; folder.mkdir()
+    user = folder / "user.part"; user.write_bytes(b"mine")
+    with _CaseFileStore(folder, "C1") as store:
+        with pytest.raises(SearchAbortedError):
+            store.save(_PortalDocument("d", "../report.txt", ""), _DocumentPayload(b"original text", "report.txt", "text/plain"), lambda: True)
+        assert not (folder / "report.txt").exists()
+        entry = store.save(_PortalDocument("d", "../report.txt", ""), _DocumentPayload(b"original text", "report.txt", "text/plain"), None)
+        assert (folder / entry["saved_filename"]).read_bytes() == b"original text"
+        assert entry["saved_filename"].endswith(".txt")
+    assert user.read_bytes() == b"mine"
+
+
+@pytest.mark.parametrize("data", [b"", b"[]", b"{}", b"foreign"])
+def test_foreign_manifest_never_overwritten(tmp_path, data):
+    path = tmp_path / ".prose-case-files.json"; path.write_bytes(data)
+    from contracts import StorageError
+    with pytest.raises(StorageError):
+        with _CaseFileStore(tmp_path, "C1"):
+            pass
+    assert path.read_bytes() == data
+
+
+def test_attorney_bar_search_two_party_pages_inner_pages_downloads_all_originals(portal, server, tmp_path):
+    from src.features import ProductionAuthenticator, ProductionCaseRegistry, ProductionDocketSearcher
+    from contracts import SearchMode, SearchParams
+    base, original, calls = server
+    portal._ctx.add_cookies([{"name":"portal", "value":"authenticated", "url":base}])
+    def entry(n):
+        return {"n":f"C{n}", "url":base+f"/case/C{n}"}
+    parties = [party(str(i), [entry(i % 6)]) for i in range(15)]
+    parties[0] = party("0", [entry(0), entry(1)], [entry(2)])
+    load(portal._page, [parties[:10], parties[10:]])
+    portal.connect = lambda on_captcha: None
+    portal.close = lambda: None
+    def search(params, on_progress=None, stop=None):
+        assert params.bar_number == "12345" and not params.case_number
+        result = portal._collect_all_rows(portal._page, on_progress, stop)
+        portal._rows = {r.case_number:r for r in result.rows}
+        return result
+    portal.search = search
+    portal._open_case = lambda number: portal._page.goto(portal._rows[number].data_url)
+    portal.print_docket = lambda number: _simple_pdf(["Register of Actions", number])
+    db = tmp_path / "test.db"
+    auth = ProductionAuthenticator(db, pbkdf2_iterations=1000)
+    cases = ProductionCaseRegistry(db, auth)
+    searcher = ProductionDocketSearcher(db, auth, cases, portal=portal)
+    try:
+        auth.register("alice", "correct horse"); session = auth.login("alice", "correct horse")
+        case = cases.create_case(session, "20CVD006144-590")
+        saved = searcher.save_search(session, case.id, "attorney", SearchParams(SearchMode.ATTORNEY, bar_number="12345"))
+        result = searcher.print_dockets(session, case.id, saved.id, str(tmp_path))
+        assert result.saved == 6 and result.filings.saved == 6 and result.filings.complete
+        assert len(list(tmp_path.glob("Cases/*/CaseFiles/*.pdf"))) == 6
+        assert all(Path(d.saved_path).read_bytes() == original for d in result.filings.documents)
+    finally:
+        searcher._close(); cases._close(); auth._close()

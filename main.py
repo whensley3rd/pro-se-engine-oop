@@ -80,6 +80,7 @@ def main(argv: list[str] | None = None) -> None:
         classifier=services.classifier,
         review=services.review,
         docket=services.docket,
+        docket_worker=services.docket_worker,
         mail=services.mail,
         scheduler=services.scheduler,
         forms=services.forms,
