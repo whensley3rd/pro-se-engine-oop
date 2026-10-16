@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlparse
 
 from contracts import CaptchaUnsolvedError, IncompleteCollectionError, PaginationDiagnostics, PortalError, SearchAbortedError
-from src.features._docket_files import _DocumentPayload, _PortalDocument, _stop
+from src.features._docket_files import _DocumentPayload, _PortalDocument, _event_title, _stop
 from src.features._docket_pagination import _ScopedPager
 
 
@@ -75,7 +75,19 @@ _DOCUMENTS_JS = r"""({section, stamp}) => {
         el.setAttribute('data-prose-document-handle',token);
         const eventText=box ? box.innerText : '';
         const indexes=Array.from(eventText.matchAll(/Index\s*#\s*(\d+)/gi));
-        documents.push({token,href,identity,expression,filename,
+        // Row layout: date, availability text, event type, optional
+        // description, then Filed By/Against/Party/Created/Index # lines.
+        const heading=[];
+        let eventDate='';
+        for(const line of eventText.split('\n').map(s=>s.trim()).filter(Boolean)) {
+            if(/^(?:Filed\s+By|Against|Party|Created)\s*:|^Index\s*#/i.test(line)) break;
+            if(!eventDate && /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(line)) {eventDate=line; continue;}
+            if(/^(?:a\s+document\s+is|documents\s+are)\s+available|^click\s+here/i.test(line)) continue;
+            heading.push(line);
+        }
+        documents.push({token,href,identity,expression,filename,event_date:eventDate,
+            event_type:(heading[0] || '').replace(/\s*\(Judicial Officer:[^)]*\)\s*$/i,''),
+            event_description:heading[1] || '',
             event_text:eventText,event_index:indexes.length===1 ? indexes[0][1] : '',section,
             unavailable:notPublic ? 'restricted_by_portal' : ''});
     };
@@ -204,7 +216,9 @@ class _DocumentBrowser:
                 diagnostic = PaginationDiagnostics("document_identity", expected, identified, expected, expected, 1)
                 uncertain.append((section, index, "missing_stable_document_identity", diagnostic))
                 continue
-            yield _PortalDocument(identity, item["filename"], item["token"], item.get("href", ""), item.get("unavailable", ""))
+            title = _event_title(item.get("event_date", ""), item.get("event_type", ""), item.get("event_description", ""))
+            yield _PortalDocument(identity, item["filename"], item["token"], item.get("href", ""),
+                                  item.get("unavailable", ""), title)
 
     def _expand_lazy(self, section, stamp, uncertain, stop):
         page = self.portal._page

@@ -390,3 +390,61 @@ def test_attorney_bar_search_two_party_pages_inner_pages_downloads_all_originals
         assert all(Path(d.saved_path).read_bytes() == original for d in result.filings.documents)
     finally:
         searcher._close(); cases._close(); auth._close()
+
+
+def test_event_rows_give_date_type_and_description(portal):
+    from src.features._docket_documents import _DOCUMENTS_JS
+    portal._page.set_content((Path(__file__).parent / "fixtures/roa_event_rows.html").read_text())
+    docs = portal._page.evaluate(_DOCUMENTS_JS, {"section": "#case-events", "stamp": "t"})["documents"]
+    assert [(d["event_date"], d["event_type"], d["event_description"]) for d in docs] == [
+        ("10/10/2025", "Amended Pleading", "Motion to Show Cause"),
+        ("10/10/2025", "Motion to Show Cause", ""),
+        ("09/08/2025", "Motion for Change of Venue", "Randolph County, North Carolina"),
+        ("04/22/2025", "Injunction", ""),
+    ]
+    titles = [d.title for d in _DocumentBrowser._documents(
+        {"documents": docs, "advertised": len(docs)}, "#case-events", 1, [])]
+    assert titles == ["2025-10-10 Amended Pleading - Motion to Show Cause", "2025-10-10 Motion to Show Cause",
+                      "2025-09-08 Motion for Change of Venue - Randolph County, North Carolina", "2025-04-22 Injunction"]
+
+
+@pytest.mark.parametrize("args,title", [
+    (("08/05/2024", "Order", ""), "2024-08-05 Order"),
+    (("07/22/2024", "Petition", "Petition to Appoint Trustee"), "2024-07-22 Petition to Appoint Trustee"),
+    (("04/07/2025", "Civil Summons", "Civil Summons"), "2025-04-07 Civil Summons"),
+    (("4/7/2025", "Return of Service - Unserved", "SHFF"), "2025-04-07 Return of Service - Unserved - SHFF"),
+    (("", "Order", "x"), ""),
+    (("08/05/2024", "", ""), ""),
+])
+def test_event_title(args, title):
+    from src.features._docket_files import _event_title
+    assert _event_title(*args) == title
+
+
+def test_filename_uses_event_title_and_falls_back_without_hash():
+    from src.features._docket_files import _filename
+    assert _filename("doc.pdf", "2025-09-08 Motion: Venue / Randolph?", "application/pdf") == "2025-09-08 Motion_ Venue _ Randolph_.pdf"
+    assert _filename("", "2024-08-05 Order", "application/pdf") == "2024-08-05 Order.pdf"
+    assert _filename("Complaint.pdf", "", "application/pdf") == "Complaint.pdf"
+    assert _filename("", "", "application/pdf") == "Document.pdf"
+    assert _filename("CON.pdf", "", "application/pdf") == "_CON.pdf"
+    assert len(_filename("x.pdf", "2024-08-05 " + "y" * 300, "application/pdf")) == 124
+
+
+def test_same_event_name_gets_version_suffix_and_old_names_are_renamed(tmp_path):
+    folder = tmp_path / "CaseFiles"
+    pdf = _simple_pdf(["filing"])
+    with _CaseFileStore(folder, "C1") as store:
+        first = store.save(_PortalDocument("a", "x", "", title="2025-04-22 Injunction"), _DocumentPayload(pdf, "", "application/pdf"), None)
+        second = store.save(_PortalDocument("b", "x", "", title="2025-04-22 Injunction"), _DocumentPayload(pdf, "", "application/pdf"), None)
+        old = store.save(_PortalDocument("c", "Document", ""), _DocumentPayload(pdf, "", "application/pdf"), None)
+    assert (first["saved_filename"], second["saved_filename"], old["saved_filename"]) == (
+        "2025-04-22 Injunction.pdf", "2025-04-22 Injunction v02.pdf", "Document.pdf")
+    with _CaseFileStore(folder, "C1") as store:
+        renamed = store.rename(_PortalDocument("c", "Document", "", title="2024-08-05 Order"), store.verified("c"))
+        # Already-versioned names under the right event name are left alone.
+        assert store.rename(_PortalDocument("b", "x", "", title="2025-04-22 Injunction"), store.verified("b")) == store.verified("b")
+    assert renamed["saved_filename"] == "2024-08-05 Order.pdf"
+    assert (folder / "2024-08-05 Order.pdf").read_bytes() == pdf and not (folder / "Document.pdf").exists()
+    with _CaseFileStore(folder, "C1") as store:
+        assert store.verified("c")["saved_filename"] == "2024-08-05 Order.pdf"
