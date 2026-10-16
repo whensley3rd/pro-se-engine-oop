@@ -29,6 +29,7 @@ class _PortalDocument:
     token: str
     url: str = ""
     unavailable: str = ""
+    title: str = ""
 
 
 @dataclass(frozen=True)
@@ -80,16 +81,52 @@ def _validate_document(payload: _DocumentPayload) -> None:
         raise PortalError("document_response_error")
 
 
-def _filename(original: str, identity: str, content_type: str) -> str:
+def _event_title(date: str, kind: str, description: str) -> str:
+    """'YYYY-MM-DD <type> - <description>' from a portal event row, or ''."""
+    match = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", date.strip())
+    kind, description = " ".join(kind.split()), " ".join(description.split())
+    if not match or not kind:
+        return ""
+    month, day, year = match.groups()
+    if description.lower().startswith(kind.lower()):
+        label = description
+    else:
+        label = f"{kind} - {description}" if description else kind
+    return f"{year}-{int(month):02d}-{int(day):02d} {label}"
+
+
+def _safe_stem(stem: str) -> str:
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem)[:120].strip(" .")
+    if re.fullmatch(r"(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", stem):
+        stem = "_" + stem
+    return stem
+
+
+def _filename(original: str, title: str, content_type: str) -> str:
     name = original.replace("\\", "/").split("/")[-1]
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .") or "Document"
     suffix = Path(name).suffix[:16]
     if not suffix:
         suffix = mimetypes.guess_extension(content_type.split(";", 1)[0]) or ".bin"
     stem = name[:-len(Path(name).suffix)] if Path(name).suffix else name
-    if re.fullmatch(r"(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", stem):
-        stem = "_" + stem
-    return f"{stem[:90]}--{hashlib.sha256(identity.encode()).hexdigest()[:16]}{suffix}"
+    return f"{_safe_stem(title) or _safe_stem(stem) or 'Document'}{suffix}"
+
+
+def _publish(source: Path, folder: Path, filename: str) -> Path:
+    """Move source to folder/filename without overwriting; collisions get ' vNN'."""
+    target = folder / filename
+    version = 1
+    while True:
+        try:
+            if os.name == "nt":
+                os.rename(source, target)  # Windows rename refuses existing files
+            else:
+                os.link(source, target)  # atomic publication, refuses existing files
+                source.unlink()
+            return target
+        except FileExistsError:
+            version += 1
+            target = folder / f"{Path(filename).stem} v{version:02d}{Path(filename).suffix}"
 
 
 class _CaseFileStore:
@@ -160,6 +197,23 @@ class _CaseFileStore:
             return None
         return entry
 
+    def rename(self, document: _PortalDocument, entry: dict) -> dict:
+        """Move a verified file saved under an older naming scheme to its event name."""
+        if not document.title:
+            return entry
+        current = entry["saved_filename"]
+        wanted = _filename(entry["original_filename"], document.title, entry.get("content_type", "application/octet-stream"))
+        stem, suffix = Path(wanted).stem, Path(wanted).suffix
+        if current == wanted or re.fullmatch(re.escape(stem) + r" v\d{2,}" + re.escape(suffix), current):
+            return entry
+        try:
+            target = _publish(self.folder / current, self.folder, wanted)
+        except OSError as exc:
+            raise StorageError(f"document_rename:{exc}") from exc
+        entry = {**entry, "saved_filename": target.name}
+        self.record(document.identity, entry)
+        return entry
+
     def record(self, identity: str, entry: dict) -> None:
         self.manifest["documents"][identity] = entry
         self._flush()
@@ -195,7 +249,7 @@ class _CaseFileStore:
     def save(self, document: _PortalDocument, payload: _DocumentPayload, stop: Callable | None) -> dict:
         _validate_document(payload)
         original = payload.filename or document.filename
-        filename = _filename(original, document.identity, payload.content_type)
+        filename = _filename(original, document.title, payload.content_type)
         staging = self.folder / f".prose-{uuid.uuid4().hex}.part"
         try:
             with staging.open("xb") as output:
@@ -205,19 +259,8 @@ class _CaseFileStore:
                 output.flush()
                 os.fsync(output.fileno())
             _stop(stop)
-            target = self.folder / filename
-            version = 1
-            while True:
-                try:
-                    if os.name == "nt":
-                        os.rename(staging, target)  # Windows rename refuses existing files
-                    else:
-                        os.link(staging, target)  # atomic publication, refuses existing files
-                    break
-                except FileExistsError:
-                    version += 1
-                    target = self.folder / f"{Path(filename).stem} v{version:02d}{Path(filename).suffix}"
-            entry = {"status": Status.SAVED.value, "original_filename": original,
+            target = _publish(staging, self.folder, filename)
+            entry ={"status": Status.SAVED.value, "original_filename": original,
                      "saved_filename": target.name, "size": len(payload.data),
                      "sha256": hashlib.sha256(payload.data).hexdigest(), "content_type": payload.content_type}
             self.record(document.identity, entry)
@@ -281,6 +324,7 @@ class _FilingBatch:
             try:
                 entry = store.verified(doc.identity) or {}
                 if entry:
+                    entry = store.rename(doc, entry)
                     status = Status.PRESENT
                 elif doc.unavailable:
                     status, error = Status.UNAVAILABLE, doc.unavailable
