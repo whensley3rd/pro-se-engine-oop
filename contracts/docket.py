@@ -403,6 +403,31 @@ class DocketSearcher(ABC):
         """
 
     @abstractmethod
+    def update_search(
+        self,
+        session: Session,
+        case_id: int,
+        search_id: int,
+        label: str,
+        params: SearchParams,
+        tracked_party: str = "",
+        tracked_party_role: PartyRole = PartyRole.NONE,
+    ) -> SavedSearch:
+        """Replace a saved search's label, criteria and tracking fields.
+
+        ``id``, ``created_at``, ``last_run_at``, its runs, cases and changes
+        are kept; the next run compares against the cases already recorded.
+        Validation is the same as ``save_search``; on error nothing changes.
+
+        Raises:
+            InvalidSearchError: As for ``save_search``.
+            SearchNotFoundError: No such search.
+            CaseNotFoundError: No such case.
+            SessionExpiredError: ``session`` is not valid.
+            StorageError: The store could not be written.
+        """
+
+    @abstractmethod
     def delete_search(self, session: Session, case_id: int, search_id: int) -> None:
         """Remove a saved search and its runs, cases and changes.
 

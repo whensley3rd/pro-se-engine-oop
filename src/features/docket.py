@@ -430,6 +430,28 @@ class ProductionDocketSearcher(DocketSearcher):
         rows = self._query(f"SELECT {_SEARCH_COLUMNS} FROM docket_searches WHERE case_id = ? ORDER BY id", (case_id,))
         return [_search_from_row(row) for row in rows]
 
+    def update_search(
+        self,
+        session: Session,
+        case_id: int,
+        search_id: int,
+        label: str,
+        params: SearchParams,
+        tracked_party: str = "",
+        tracked_party_role: PartyRole = PartyRole.NONE,
+    ) -> SavedSearch:
+        self._get_search(session, case_id, search_id)
+        _validate_search(label, params)
+        self._write(
+            "UPDATE docket_searches SET label = ?, mode = ?, params_json = ?, tracked_party = ?,"
+            " tracked_party_role = ? WHERE id = ? AND case_id = ?",
+            (
+                label.strip(), SearchMode(params.mode).value, _dump_params(params), tracked_party.strip(),
+                PartyRole(tracked_party_role).value, search_id, case_id,
+            ),
+        )
+        return self._search(case_id, search_id)
+
     def delete_search(self, session: Session, case_id: int, search_id: int) -> None:
         self._get_search(session, case_id, search_id)
         self._write("DELETE FROM docket_searches WHERE id = ?", (search_id,))  # runs, cases, changes cascade
