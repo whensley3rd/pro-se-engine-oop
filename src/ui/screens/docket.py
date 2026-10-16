@@ -61,6 +61,7 @@ class DocketScreen(Screen):
         self._worker = worker
         self._job = None
         self._job_context = None
+        self._editing: SavedSearch | None = None
         super().__init__(parent, shell)
 
     @property
@@ -91,7 +92,7 @@ class DocketScreen(Screen):
             self._fail(exc)
             return
         self._job_context = (session, case_id, search.id)
-        for button in (self._run_search, self._download_dockets, self._open_browser, self._delete_search):
+        for button in (self._run_search, self._download_dockets, self._open_browser, self._delete_search, self._edit_search):
             button.state(["disabled"])
         self._cancel_job.state(["!disabled"])
         self._status("Docket work running in the background...")
@@ -110,7 +111,7 @@ class DocketScreen(Screen):
             elif event.kind is DocketWorkerEventKind.FINISHED:
                 context = self._job_context
                 self._job = None
-                for button in (self._run_search, self._download_dockets, self._open_browser, self._delete_search):
+                for button in (self._run_search, self._download_dockets, self._open_browser, self._delete_search, self._edit_search):
                     button.state(["!disabled"])
                 self._cancel_job.state(["disabled"])
                 result = event.result or getattr(event.error, "print_result", None)
@@ -164,6 +165,7 @@ class DocketScreen(Screen):
         new_search.columnconfigure(0, weight=1)
         new_search.rowconfigure(0, weight=1)
         self._pages.add(new_search, text="New search")
+        self._new_search_page = new_search
 
         # The form scrolls independently; Save and the workflow actions stay
         # visible even at the window's minimum size or with larger fonts.
@@ -213,8 +215,11 @@ class DocketScreen(Screen):
                 # Keep combobox wheel events from changing the current mode/role.
                 child.bind("<MouseWheel>", lambda e: self._scroll_form(canvas, e))
         canvas.bind("<MouseWheel>", lambda e: self._scroll_form(canvas, e))
-        self._save_search = ttk.Button(new_search, text="Save search", command=self._on_save)
-        self._save_search.grid(row=1, column=0, columnspan=2, sticky="e", pady=(8, 0))
+        buttons = ttk.Frame(new_search)
+        buttons.grid(row=1, column=0, columnspan=2, sticky="e", pady=(8, 0))
+        self._cancel_edit = ttk.Button(buttons, text="Cancel edit", command=self._end_edit)
+        self._save_search = ttk.Button(buttons, text="Save search", command=self._on_save)
+        self._save_search.pack(side="right")
 
         searches = ttk.Frame(self._pages, padding=8)
         self._pages.add(searches, text="Saved searches")
@@ -241,6 +246,8 @@ class DocketScreen(Screen):
         row = ttk.Frame(searches)
         row.grid(row=1, column=0, sticky="e", pady=(8, 0))
         ttk.Button(row, text="Refresh", command=self.refresh).pack(side="left", padx=(0, 8))
+        self._edit_search = ttk.Button(row, text="Edit", command=self._on_edit)
+        self._edit_search.pack(side="left", padx=(0, 8))
         self._delete_search = ttk.Button(row, text="Delete", command=self._on_delete)
         self._delete_search.pack(side="left")
 
@@ -332,6 +339,8 @@ class DocketScreen(Screen):
         self._selected_search.set("Select a saved search to run or download.")
         self._clear_results()
         session, case_id = self._shell.session, self._shell.case_id
+        if self._editing is not None and (session is None or self._editing.case_id != case_id):
+            self._end_edit()
         if session is None or case_id is None:
             return
         try:
@@ -421,16 +430,64 @@ class DocketScreen(Screen):
             status=self._case_status.get(),
             **dates,
         )
+        editing = self._editing
         try:
-            saved = self._docket.save_search(session, case_id, label, params, self._tracked_party.get(), _ROLES[self._role.get()])
+            if editing is None:
+                saved = self._docket.save_search(session, case_id, label, params, self._tracked_party.get(), _ROLES[self._role.get()])
+            else:
+                saved = self._docket.update_search(session, case_id, editing.id, label, params,
+                                                   self._tracked_party.get(), _ROLES[self._role.get()])
         except AppError as exc:
             self._fail(exc)
             return
-        self._status(f"Saved search {saved.id}: {saved.label}.")
+        if editing is None:
+            self._status(f"Saved search {saved.id}: {saved.label}.")
+        else:
+            self._end_edit()
+            self._status(f"Updated search {saved.id}: {saved.label}.")
         self.refresh()
         self._searches.select_where(lambda s: s.id == saved.id)
         self._on_search_selected()
         self._pages.select(self._saved_page)
+
+    def _on_edit(self) -> None:
+        if self.busy:
+            return
+        search = self._searches.first_selected()
+        if search is None:
+            self._status("Select a saved search first.")
+            return
+        p = search.params
+        self._label.set(search.label)
+        self._mode.set(next(k for k, v in _MODES.items() if v is p.mode))
+        for field, text in (
+            (self._bar_number, p.bar_number), (self._case_number, p.case_number),
+            (self._first_name, p.first_name), (self._last_name, p.last_name),
+            (self._dob_from, fmt_date(p.dob_from)), (self._dob_to, fmt_date(p.dob_to)),
+            (self._start_date, fmt_date(p.start_date)), (self._end_date, fmt_date(p.end_date)),
+            (self._case_status, p.status), (self._tracked_party, search.tracked_party),
+        ):
+            field.set(text)
+        self._role.set(next(k for k, v in _ROLES.items() if v is search.tracked_party_role))
+        self._editing = search
+        self._pages.tab(self._new_search_page, text="Edit search")
+        self._save_search.configure(text="Save changes")
+        self._cancel_edit.pack(side="right", padx=(0, 8))
+        self._pages.select(self._new_search_page)
+        self._status(f"Editing search {search.id}: {search.label}. Runs and history are kept.")
+
+    def _end_edit(self) -> None:
+        """Leave edit mode and clear the form back to a new search."""
+        self._editing = None
+        for field in (self._label, self._bar_number, self._case_number, self._first_name, self._last_name,
+                      self._dob_from, self._dob_to, self._start_date, self._end_date, self._case_status,
+                      self._tracked_party):
+            field.clear()
+        self._mode.current(0)
+        self._role.current(0)
+        self._pages.tab(self._new_search_page, text="New search")
+        self._save_search.configure(text="Save search")
+        self._cancel_edit.pack_forget()
 
     def _on_delete(self) -> None:
         if self.busy:

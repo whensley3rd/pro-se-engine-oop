@@ -1877,6 +1877,23 @@ class MockDocketSearcher(DocketSearcher):
         self._cases.get_case(session, case_id)
         return [s for s in self._searches.values() if s.case_id == case_id]
 
+    def update_search(
+        self,
+        session: Session,
+        case_id: int,
+        search_id: int,
+        label: str,
+        params: SearchParams,
+        tracked_party: str = "",
+        tracked_party_role: PartyRole = PartyRole.NONE,
+    ) -> SavedSearch:
+        s = self._search(session, case_id, search_id)
+        _validate_params(label, params)
+        s = dataclasses.replace(s, label=label, params=params, tracked_party=tracked_party,
+                                tracked_party_role=tracked_party_role)
+        self._searches[search_id] = s
+        return s
+
     def delete_search(self, session: Session, case_id: int, search_id: int) -> None:
         self._search(session, case_id, search_id)
         del self._searches[search_id]

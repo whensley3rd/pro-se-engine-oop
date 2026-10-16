@@ -266,6 +266,33 @@ def test_invalid_search_identifies_the_field(logged_in, params, field):
     assert searcher.searches(session, case.id) == []
 
 
+def test_update_search_keeps_identity_and_history(saved):
+    searcher, _, session, case, search = saved
+    run = searcher.run(session, case.id, search.id)
+    before = searcher.searches(session, case.id)[0]
+    params = SearchParams(mode=SearchMode.PARTY, last_name="Doe", first_name="John", status="Pending")
+    updated = searcher.update_search(session, case.id, search.id, "renamed", params, "DOE JOHN", PartyRole.DEFENDANT)
+    assert (updated.id, updated.case_id, updated.created_at, updated.last_run_at) == (
+        search.id, case.id, before.created_at, before.last_run_at)
+    assert (updated.label, updated.params, updated.tracked_party, updated.tracked_party_role) == (
+        "renamed", params, "DOE JOHN", PartyRole.DEFENDANT)
+    assert searcher.searches(session, case.id) == [updated]
+    assert searcher.runs(session, case.id, search.id) == [run]
+
+
+def test_update_search_rejects_invalid_and_unknown(saved):
+    searcher, _, session, case, search = saved
+    with pytest.raises(InvalidSearchError):
+        searcher.update_search(session, case.id, search.id, "", PARAMS)
+    with pytest.raises(InvalidSearchError):
+        searcher.update_search(session, case.id, search.id, "x", SearchParams(mode=SearchMode.CASE_NUMBER))
+    assert searcher.searches(session, case.id) == [search]
+    with pytest.raises(SearchNotFoundError):
+        searcher.update_search(session, case.id, 999, "x", PARAMS)
+    with pytest.raises(CaseNotFoundError):
+        searcher.update_search(session, 999, search.id, "x", PARAMS)
+
+
 def test_delete_search(saved):
     searcher, _, session, case, search = saved
     searcher.delete_search(session, case.id, search.id)

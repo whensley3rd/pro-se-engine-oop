@@ -873,3 +873,48 @@ def test_setup_checks_probe_and_diagnostics_tail(harness: Harness):
     harness.env.break_log("Permission denied")
     screen._on_diagnostics()
     assert "Permission denied" in screen._facts.cget("text") and screen.log_text() == ""
+
+
+def test_docket_edit_saved_search(harness: Harness):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    screen = window._docket_screen
+    screen._edit_search.invoke()
+    assert "Select a saved search first" in window._status.get()
+    screen._label.set("opposing counsel")
+    screen._bar_number.set("12345")
+    screen._start_date.set("01/02/2024")
+    screen._tracked_party.set("White")
+    screen._role.set("Opposing counsel")
+    screen._save_search.invoke()
+    original = screen._searches.first_selected()
+
+    screen._edit_search.invoke()
+    assert screen._pages.select() == str(screen._new_search_page)
+    assert screen._pages.tab(screen._new_search_page, "text") == "Edit search"
+    assert (screen._label.get(), screen._mode.get(), screen._bar_number.get(), screen._start_date.get(),
+            screen._tracked_party.get(), screen._role.get()) == (
+        "opposing counsel", "Attorney bar number", "12345", "2024-01-02", "White", "Opposing counsel")
+
+    screen._mode.set("Case number")
+    screen._case_number.set("")
+    screen._save_search.invoke()
+    assert screen._searches.first_selected() == original  # invalid edit changes nothing
+    screen._case_number.set("20CVD006144-590")
+    screen._label.set("one case")
+    screen._save_search.invoke()
+    assert "Updated search 1: one case" in window._status.get()
+    (updated,) = [s for s in screen._docket.searches(window.session, window.case_id)]
+    assert (updated.id, updated.label, updated.params.mode, updated.params.case_number, updated.created_at) == (
+        original.id, "one case", SearchMode.CASE_NUMBER, "20CVD006144-590", original.created_at)
+    assert screen._pages.tab(screen._new_search_page, "text") == "New search"
+    assert screen._label.get() == "" and screen._save_search.cget("text") == "Save search"
+
+    screen._edit_search.invoke()
+    screen._cancel_edit.invoke()
+    screen._label.set("second")
+    screen._bar_number.set("999")
+    screen._mode.set("Attorney bar number")
+    screen._save_search.invoke()
+    assert len(screen._searches.rows()) == 2
