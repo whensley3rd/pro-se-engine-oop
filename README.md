@@ -83,6 +83,67 @@ Requires Python 3.11+ with `tkinter` (included in the standard installers)
 and `pymupdf` (`pip install -e .`), which file intake uses for the OCR
 quality gate. `pytest` is the only dev dependency.
 
+## Docket searches and downloads
+
+1. Log in and open **Docket**. At the top, select an existing **Workspace**, or
+   enter a name such as **Bannon** and click **New workspace**. Attorney searches
+   need no court case number here. Existing case workspaces and their saved
+   searches remain available in the same picker.
+2. Click **Open debug Chrome**. The app uses
+   `--cdp-url`, reuses an answering browser, or starts local Chrome with a
+   dedicated profile and the portal page. Complete any sign-in in Chrome.
+3. Under **New search**, enter a label and the fields for the selected mode:
+   bar number, case number, both party names, or a filing date range. Optional
+   filters and tracking fields are alongside the search fields. **Party role**
+   is optional and includes Plaintiff, Defendant and Attorney; leave it at
+   `(none)` if unneeded. It is a saved tracking label, not a portal search
+   filter. Click **Save search**.
+4. The app selects the search under **Saved searches**. Click **Run selected
+   search**. Solve any CAPTCHA in Chrome when prompted. The completed run
+   opens under **Runs**; cases and detected changes have their own panes.
+5. Choose a **Downloads folder** with **Browse...**, then click **Download
+   dockets + case files**. Docket PDFs keep their location under
+   `Cases/CaseNo<case number>/`. Original filings and attachments go in its
+   `CaseFiles/` directory, retaining their original formats. Attorney searches
+   collect case numbers automatically from the saved bar number.
+
+Existing docket PDFs skip printing while filings are always checked. The
+per-case `.prose-case-files.json` manifest records document identity, original
+and saved names, size and SHA-256. Reruns verify existing downloads, discover
+new links and retry missing/failed/corrupt files without overwriting user files.
+Names include an identity hash to distinguish identical displayed filenames.
+Deleting a docket PDF permits a reprint independently of filing downloads.
+
+Searches and downloads run through the background DocketWorker. Tk handles
+progress, CAPTCHA prompts and completion; **Cancel**, logout and window closing
+request cooperative cancellation and preserve completed files. An in-flight
+browser operation must return before its next stop check. Scheduled portal
+actions are blocked while the Docket job owns the browser.
+
+Results show separate docket and filing counts, including verified files,
+unavailable/restricted files and failures. Incomplete discovery/pagination
+retains partial files and cannot report an unqualified successful collection.
+Current live portal verification is pending: Computer Use could not reliably
+identify the open Chrome URL. The adapter uses document controls documented in
+the legacy scraper; unsupported paging or missing stable identity is reported
+as incomplete. See [the implementation handoff](docs/docket-case-files.md).
+
+Filing dates are optional for attorney, case-number and party-name searches.
+Either bound can be supplied alone; the **Filing date range** mode needs at
+least one bound. **Birth date from/to** are optional filters for party-name
+and case-number searches; enter the same date in both for an exact birth date.
+Dates accept `YYYY-MM-DD` or `MM/DD/YYYY`. An invalid search names the field
+that needs attention. Birth-date support is limited to party-name and
+case-number modes, which succeeded in the legacy portal tests; attorney
+searches with birth dates failed, and date-only mode with birth dates remains
+unverified. The portal fields are
+`caseCriteria.DOBFrom` and `caseCriteria.DOBTo` (the legacy repository's
+`reference/portal/smart_search_form_excerpt.html`, captured 2026-10-04).
+
+Chrome, run and download actions stay visible as the window resizes; the
+new-search form and wide result tables scroll independently. Mock mode
+simulates Chrome and the portal instead of launching a browser.
+
 ## How the pattern works
 
 1. **Contract first.** The architect session writes `contracts/` and the

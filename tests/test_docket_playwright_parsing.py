@@ -1,6 +1,5 @@
-"""The Playwright portal's page parsing and CAPTCHA gate, driven by a stub
-page: no browser, no network. The live form/results flow cannot be tested
-here; this covers the pure-Python half of ``_PlaywrightPortal``."""
+"""The Playwright portal's form filling, page parsing and CAPTCHA gate,
+driven by stub pages: no browser, no network."""
 
 from __future__ import annotations
 
@@ -8,8 +7,8 @@ from datetime import date
 
 import pytest
 
-from contracts import BrowserUnavailableError, CaptchaUnsolvedError, PortalError
-from src.features.docket import _PlaywrightPortal, _ResultRow
+from contracts import BrowserUnavailableError, CaptchaUnsolvedError, PortalError, SearchMode, SearchParams
+from src.features.docket import _PlaywrightPortal, _ResultRow, _NO_RESULTS_JS
 
 CASE = "20CVD006144-590"
 EVENT_BLOCK = "05/01/2020\nComplaint\n⎙\nIndex # 1\nFiled By: Plaintiff\nCreated: 05/01/2020 09:00 AM"
@@ -128,3 +127,157 @@ def test_silent_challenge_that_never_clears_is_a_portal_error():
     portal = _portal(page)
     with pytest.raises(PortalError):
         portal._wait_out_silent_challenge(page, wait_s=0.0)
+
+
+class _ReloadingPage(_StubPage):
+    def __init__(self, *, title_failures=(), goto_failures=(), **kwargs):
+        super().__init__(**kwargs)
+        self.title_failures = list(title_failures)
+        self.goto_failures = list(goto_failures)
+        self.load_waits = 0
+
+    def title(self):
+        if self.title_failures:
+            raise RuntimeError(self.title_failures.pop(0))
+        return super().title()
+
+    def goto(self, url, **kwargs):
+        super().goto(url, **kwargs)
+        if self.goto_failures:
+            raise RuntimeError(self.goto_failures.pop(0))
+
+    def wait_for_load_state(self, *args, **kwargs):
+        self.load_waits += 1
+
+
+_RELOAD_ERROR = "Page.title: Execution context was destroyed, most likely because of a navigation"
+_INTERRUPTED_ERROR = 'Page.goto: Navigation to "case" is interrupted by another navigation to "redirect"'
+
+
+def test_reload_during_captcha_probe_recovers_and_still_requires_human():
+    page = _ReloadingPage(title="Human Verification", title_failures=[_RELOAD_ERROR])
+    prompts = []
+
+    def solve():
+        prompts.append(True)
+        page._title = "Register of Actions"
+
+    assert _portal(page, on_captcha=solve).fetch_case(CASE).case_number == CASE
+    assert prompts == [True] and page.load_waits == 2
+
+
+def test_repeated_reload_during_captcha_probe_is_bounded():
+    page = _ReloadingPage(title_failures=[_RELOAD_ERROR] * 4)
+    with pytest.raises(PortalError, match="Execution context was destroyed"):
+        _portal(page).fetch_case(CASE)
+    assert page.load_waits == 2 and len(page.title_failures) == 1
+
+
+@pytest.mark.parametrize("error,exception", [
+    ("Target page, context or browser has been closed", BrowserUnavailableError),
+    ("unexpected transport failure", PortalError),
+])
+def test_captcha_probe_does_not_retry_closed_browser_or_unrelated_errors(error, exception):
+    page = _ReloadingPage(title_failures=[error])
+    with pytest.raises(exception):
+        _portal(page).fetch_case(CASE)
+    assert page.load_waits == 0
+
+
+def test_interrupted_case_navigation_retries_only_the_collected_case_url():
+    page = _ReloadingPage(goto_failures=[_INTERRUPTED_ERROR])
+    assert _portal(page).fetch_case(CASE).case_number == CASE
+    assert len(page.visited) == 2 and page.visited[0] == page.visited[1]
+    assert page.load_waits == 1
+
+
+@pytest.mark.parametrize("errors,attempts", [
+    ([_INTERRUPTED_ERROR] * 3, 2),
+    (["net::ERR_ACCESS_DENIED"], 1),
+])
+def test_case_navigation_retry_is_bounded_and_keeps_failures_visible(errors, attempts):
+    page = _ReloadingPage(goto_failures=errors)
+    with pytest.raises(PortalError):
+        _portal(page).fetch_case(CASE)
+    assert len(page.visited) == attempts
+
+
+class _FormField(_Visible):
+    def __init__(self, page, field_id):
+        self.page = page
+        self.field_id = field_id
+
+    def fill(self, value):
+        self.page.filled[self.field_id] = value
+
+    def click(self):
+        self.page.submitted = True
+
+
+class _SearchPage(_StubPage):
+    def __init__(self):
+        super().__init__(title="Smart Search - Portal")
+        self.filled = {}
+        self.cleared_ids = []
+        self.submitted = False
+        self.no_results = True
+
+    def evaluate(self, expression, arg=None):
+        if expression == _NO_RESULTS_JS:
+            return self.no_results
+        if "let cleared = 0" in expression:
+            self.cleared_ids = arg[0]
+            return 0
+        if "const widget" in expression:
+            return "set"
+        return []
+
+    def query_selector(self, selector):
+        if selector.startswith("[id='"):
+            return _FormField(self, selector[5:-2])
+        if selector in ("#caseCriteria_NameFirst", "#caseCriteria_NameLast", "#caseCriteria_SearchCriteria", "#btnSSSubmit"):
+            return _FormField(self, selector[1:])
+        return None
+
+    def wait_for_function(self, *_args, **_kwargs):
+        pass
+
+    def wait_for_url(self, *_args, **_kwargs):
+        pass
+
+    def wait_for_selector(self, selector, **_kwargs):
+        if selector == "#Grid, a.caseLink, .party-card":
+            raise TimeoutError()  # A successful submission with zero matching cases.
+
+
+@pytest.mark.parametrize("params,expected", [
+    (SearchParams(mode=SearchMode.PARTY, first_name="Jane", last_name="Doe",
+                  dob_from=date(1980, 1, 2), dob_to=date(1980, 1, 2)),
+     {"caseCriteria_NameFirst": "Jane", "caseCriteria_NameLast": "Doe",
+      "caseCriteria.DOBFrom": "01/02/1980", "caseCriteria.DOBTo": "01/02/1980"}),
+    (SearchParams(mode=SearchMode.CASE_NUMBER, case_number=CASE, dob_from=date(1980, 1, 2)),
+     {"caseCriteria_SearchCriteria": CASE, "caseCriteria.DOBFrom": "01/02/1980"}),
+    (SearchParams(mode=SearchMode.CASE_NUMBER, case_number=CASE, dob_to=date(1980, 1, 2)),
+     {"caseCriteria_SearchCriteria": CASE, "caseCriteria.DOBTo": "01/02/1980"}),
+    (SearchParams(mode=SearchMode.ATTORNEY, bar_number="12345"),
+     {"caseCriteria_SearchCriteria": "12345"}),
+    (SearchParams(mode=SearchMode.PARTY, first_name="Jane", last_name="Doe"),
+     {"caseCriteria_NameFirst": "Jane", "caseCriteria_NameLast": "Doe"}),
+    (SearchParams(mode=SearchMode.DATE_RANGE, start_date=date(2024, 1, 1)),
+     {"caseCriteria.FileDateStart": "01/01/2024"}),
+    (SearchParams(mode=SearchMode.DATE_RANGE, end_date=date(2024, 12, 31)),
+     {"caseCriteria.FileDateEnd": "12/31/2024"}),
+])
+def test_search_fills_only_supplied_date_filters(params, expected):
+    page = _SearchPage()
+    assert _portal(page).search(params).case_numbers == ()
+    assert page.submitted
+    assert page.filled == expected
+    assert {"caseCriteria.DOBFrom", "caseCriteria.DOBTo"} <= set(page.cleared_ids)
+
+
+def test_missing_results_are_not_silently_reported_as_zero_matches():
+    page = _SearchPage()
+    page.no_results = False
+    with pytest.raises(PortalError, match="search_results_timeout"):
+        _portal(page).search(SearchParams(mode=SearchMode.ATTORNEY, bar_number="12345"))

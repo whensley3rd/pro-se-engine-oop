@@ -63,6 +63,21 @@ def _rows_by_name(normalizer, session, case):
 # --------------------------------------------------------------------------- #
 
 
+def test_named_workspaces_have_separate_default_folders_without_case_numbers(services, source, tmp_path):
+    normalizer, session, _ = services
+    first = normalizer._cases.create_workspace(session, 'Bannon')
+    second = normalizer._cases.create_workspace(session, '../Godwin')
+    (source / 'notes.txt').write_text('Original attorney workspace notes. ' * 20)
+    a = normalizer.normalize(session, first.id, str(source))
+    b = normalizer.normalize(session, second.id, str(source))
+    assert a.files_converted == b.files_converted == 1
+    assert first.case_number == second.case_number == ''
+    assert Path(a.normalized_root).is_relative_to(tmp_path / 'workspace' / first.folder_name)
+    assert Path(b.normalized_root).is_relative_to(tmp_path / 'workspace' / second.folder_name)
+    assert a.normalized_root != b.normalized_root
+    assert normalizer.manifest(session, first.id)[0].output_path != normalizer.manifest(session, second.id)[0].output_path
+
+
 def test_workspace_layout_and_csv_mirror(services, source, tmp_path):
     normalizer, session, case = services
     (source / "b.pdf").write_bytes(PDF_BYTES)

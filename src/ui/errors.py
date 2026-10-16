@@ -24,10 +24,13 @@ from contracts import (
     IntakeAbortedError,
     InvalidScheduleError,
     InvalidCaseNumberError,
+    InvalidWorkspaceNameError,
+    WorkspaceAlreadyExistsError,
     InvalidCredentialsError,
     InvalidRecipientError,
     InvalidRuleError,
     InvalidSearchError,
+    IncompleteCollectionError,
     InvalidSettingsError,
     MailAuthError,
     MailTransportError,
@@ -84,6 +87,42 @@ def _tool(exc: BaseException) -> str:
     return f"A required tool is not installed: {getattr(exc, 'tool', '?')}. Install it and try again; nothing was written."
 
 
+def _invalid_search(exc: BaseException) -> str:
+    messages = {
+        "label": "Enter a label for the saved search.",
+        "mode": "Choose a search mode.",
+        "bar_number": "Attorney bar number mode needs a bar number, or choose Party name. Dates are optional.",
+        "case_number": "Case number mode needs a case number. Dates are optional.",
+        "last_name": "Party name mode needs a last name and a first name. Dates are optional.",
+        "first_name": "Party name mode needs a first name as well as a last name. Dates are optional.",
+        "filing_dates": "Filing date range mode needs a filed-from or filed-to date. For no dates, choose a name/number mode.",
+        "filing_date_order": "Filed-from must be on or before filed-to. Either date can be left blank.",
+        "dob_order": "Birth-date-from must be on or before birth-date-to. Either date can be left blank.",
+        "dob_mode": "Birth-date filters apply to Party name or Case number searches. Switch modes or leave birth dates blank.",
+        "status": "Case status must match the portal's list (for example Pending or PEND), or be left blank.",
+    }
+    return messages.get(getattr(exc, "field", ""), "Check the required fields for the selected mode. Dates are optional for name and number searches.")
+
+
+def _incomplete_collection(exc: BaseException) -> str:
+    message = f"Collection incomplete: pagination failed at {getattr(exc, 'scope', 'results')}, page {getattr(exc, 'page', '?')}."
+    run = getattr(exc, "run", None)
+    result = getattr(exc, "print_result", None)
+    if run is not None:
+        message += f" Run {run.id} failed; {run.cases_seen} case(s) stored, {run.changes_found} change(s)."
+    if result is not None:
+        message += f" Docket PDFs: {result.saved} saved, {result.failed} failed, under {result.dest_folder}."
+        f = result.filings
+        message += (f" Filings: {f.discovered} discovered, {f.saved} saved, {f.already_present} already present, "
+                    f"{f.unavailable} unavailable, {f.failed} failed.")
+    diagnostic = getattr(exc, "diagnostics", None)
+    if diagnostic:
+        message += (f" {diagnostic.listing_kind}: expected {diagnostic.expected}, actual {diagnostic.actual}; "
+                    f"{diagnostic.unique_cases} unique cases (pager total {diagnostic.pager_total}, widget total {diagnostic.widget_total}).")
+    message += f" Reason: {getattr(exc, 'reason', 'unknown')}."
+    return message + " Results already saved are kept. Retry to collect the remaining cases."
+
+
 # Most specific type first; ``describe_error`` walks this in order.
 _MESSAGES: list[tuple[type[BaseException], Message]] = [
     # auth
@@ -93,6 +132,8 @@ _MESSAGES: list[tuple[type[BaseException], Message]] = [
     (SessionExpiredError, "Your session has expired. Please log in again."),
     # cases
     (InvalidCaseNumberError, "That is not an NC case number. Try the form 20-CVD-6144 or 20CVD006144-590."),
+    (InvalidWorkspaceNameError, "Enter a workspace name without control characters, such as Bannon. No case number is needed."),
+    (WorkspaceAlreadyExistsError, "That workspace already exists. Select it from the workspace list."),
     (CaseAlreadyExistsError, "A case with that number already exists. Select it from the list."),
     (CaseNotFoundError, "That case no longer exists. Refresh the case list."),
     (InvalidSettingsError, "A setting is out of range. Confidence is 0 to 1; thresholds cannot be negative."),
@@ -122,14 +163,11 @@ _MESSAGES: list[tuple[type[BaseException], Message]] = [
     (ProposalStateError, "That proposal is not pending, or it needs a doc-type override before it can be promoted."),
     (UnknownDocError, "That inventory row is not in this case."),
     # docket
-    (
-        InvalidSearchError,
-        "The search needs a label and the fields its mode requires: a party search needs both names, "
-        "dates must be in order, and the case status must be one from the portal's list.",
-    ),
+    (InvalidSearchError, _invalid_search),
     (SearchNotFoundError, "That saved search no longer exists. Refresh the list."),
     (RunNotFoundError, "That search run no longer exists."),
-    (BrowserUnavailableError, "The browser could not be reached. Launch it and try again."),
+    (BrowserUnavailableError, "Debug Chrome could not be reached. Use Open debug Chrome on the Docket tab; check that Chrome is installed and the configured debug URL is available."),
+    (IncompleteCollectionError, _incomplete_collection),
     (PortalError, "The eCourts portal returned something unexpected. Try again later."),
     (CaptchaUnsolvedError, "The CAPTCHA was not solved. Run the search again and solve it in the browser."),
     (SearchAbortedError, "The search was stopped. Cases already fetched are kept."),

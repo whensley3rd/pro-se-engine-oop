@@ -130,6 +130,9 @@ class ScheduleScreen(Screen):
             self._status(f"Schedule saved. Next run {fmt_dt(state.next_run_at)}.")
 
     def _on_run_now(self) -> None:
+        if getattr(self._shell, "docket_busy", lambda: False)():
+            self._status("Wait for docket work to finish, or cancel it on the Docket tab.")
+            return
         context = self._context()
         if context is None:
             return
@@ -144,6 +147,9 @@ class ScheduleScreen(Screen):
         self.refresh()
 
     def _on_run_due(self) -> None:
+        if getattr(self._shell, "docket_busy", lambda: False)():
+            self._status("Wait for docket work to finish, or cancel it on the Docket tab.")
+            return
         context = self._context()
         if context is None:
             return

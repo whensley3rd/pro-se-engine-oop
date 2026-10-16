@@ -20,6 +20,7 @@ from contracts import (
     DocketError,
     DocketEvent,
     InvalidSearchError,
+    IncompleteCollectionError,
     PartyRole,
     Progress,
     RunNotFoundError,
@@ -66,6 +67,106 @@ def test_exceptions_are_app_errors():
         assert issubclass(exc, AppError)
 
 
+def test_incomplete_run_processes_subset_and_never_establishes_baseline(saved):
+    searcher, portal, session, case, search = saved
+    portal.incomplete = ("Grid", 2, "navigation_timeout")
+    with pytest.raises(IncompleteCollectionError) as caught:
+        searcher.run(session, case.id, search.id)
+    failed = caught.value.run
+    assert failed == searcher.runs(session, case.id, search.id)[0]
+    assert failed.status is SearchRunStatus.FAILED
+    assert failed.cases_seen == 1 and failed.changes_found == 0 and failed.error
+    assert failed.finished_at.tzinfo is not None
+    assert len(searcher.cases(session, case.id, search.id)) == 1
+    assert searcher.searches(session, case.id)[0].last_run_at is None
+    portal.incomplete = None
+    portal.publish("21CVD000001-590", style="Another case")
+    complete = searcher.run(session, case.id, search.id)
+    assert complete.status is SearchRunStatus.COMPLETE
+    assert complete.cases_seen == 2 and complete.changes_found == 0
+
+
+def test_incomplete_run_preserves_prior_success_timestamp_and_changes(saved):
+    searcher, portal, session, case, search = saved
+    searcher.run(session, case.id, search.id)
+    timestamp = searcher.searches(session, case.id)[0].last_run_at
+    portal.update("20CVD006144-590", style="Changed style")
+    portal.incomplete = ("CaseResultsGrid_a", 2, "navigation_timeout")
+    with pytest.raises(IncompleteCollectionError) as caught:
+        searcher.run(session, case.id, search.id)
+    run = caught.value.run
+    assert run.cases_seen == 1 and run.changes_found == 1
+    assert len(searcher.changes(session, case.id, run.id)) == 1
+    assert searcher.searches(session, case.id)[0].last_run_at == timestamp
+
+
+def test_incomplete_download_saves_subset_and_keeps_existing_pdfs(saved, tmp_path):
+    searcher, portal, session, case, search = saved
+    first = searcher.print_dockets(session, case.id, search.id, str(tmp_path))
+    assert first.saved == 1
+    original = {p: p.read_bytes() for p in tmp_path.rglob("*.pdf")}
+    portal.publish("21CVD000001-590", style="Another case")
+    portal.incomplete = ("Grid", 2, "missing_next")
+    with pytest.raises(IncompleteCollectionError) as caught:
+        searcher.print_dockets(session, case.id, search.id, str(tmp_path))
+    result = caught.value.print_result
+    assert caught.value.run is None
+    assert result.saved == 1 and result.failed == 0
+    assert result.finished_at.tzinfo is not None
+    assert len(list(tmp_path.rglob("*.pdf"))) == 2
+    assert all(p.read_bytes() == data for p, data in original.items())
+
+
+def test_stop_takes_priority_over_incomplete_subset(saved):
+    searcher, portal, session, case, search = saved
+    portal.incomplete = ("Grid", 2, "navigation_timeout")
+    with pytest.raises(SearchAbortedError):
+        searcher.run(session, case.id, search.id, stop=lambda: True)
+    assert searcher.runs(session, case.id, search.id)[0].status is SearchRunStatus.ABORTED
+    assert searcher.cases(session, case.id, search.id) == []
+
+
+@pytest.mark.parametrize("download", [False, True])
+def test_stop_after_partial_collection_does_not_start_processing(saved, tmp_path, monkeypatch, download):
+    searcher, portal, session, case, search = saved
+    portal.incomplete = ("Grid", 2, "navigation_timeout")
+    stopped = False
+    original_search = portal.search
+
+    def stop_after_search(*args, **kwargs):
+        nonlocal stopped
+        result = original_search(*args, **kwargs)
+        stopped = True
+        return result
+
+    monkeypatch.setattr(portal, "search", stop_after_search)
+    with pytest.raises(SearchAbortedError):
+        if download:
+            searcher.print_dockets(session, case.id, search.id, str(tmp_path), stop=lambda: stopped)
+        else:
+            searcher.run(session, case.id, search.id, stop=lambda: stopped)
+    assert searcher.cases(session, case.id, search.id) == []
+    assert list(tmp_path.rglob("*.pdf")) == []
+    if not download:
+        assert searcher.runs(session, case.id, search.id)[0].status is SearchRunStatus.ABORTED
+
+
+def test_incomplete_subset_attempts_other_cases_after_one_detail_failure(saved, tmp_path):
+    searcher, portal, session, case, search = saved
+    portal.publish("21CVD000001-590", style="Another case")
+    portal.failing.add("20CVD006144-590")
+    portal.incomplete = ("Grid", 2, "navigation_timeout")
+    with pytest.raises(IncompleteCollectionError) as caught:
+        searcher.run(session, case.id, search.id)
+    assert caught.value.run.cases_seen == 1
+    assert "20CVD006144-590" in caught.value.run.error
+    assert [c.case_number for c in searcher.cases(session, case.id, search.id)] == ["21CVD000001-590"]
+    with pytest.raises(IncompleteCollectionError) as caught:
+        searcher.print_dockets(session, case.id, search.id, str(tmp_path))
+    assert caught.value.print_result.saved == 1
+    assert caught.value.print_result.failed == 1
+
+
 def test_dataclasses_are_frozen():
     with pytest.raises(dataclasses.FrozenInstanceError):
         PARAMS.bar_number = "x"  # type: ignore[misc]
@@ -94,7 +195,7 @@ def test_save_search_round_trips(logged_in):
         ("x", SearchParams(mode=SearchMode.CASE_NUMBER)),
         ("x", SearchParams(mode=SearchMode.PARTY, first_name="John")),
         ("x", SearchParams(mode=SearchMode.PARTY, last_name="Doe")),
-        ("x", SearchParams(mode=SearchMode.DATE_RANGE, start_date=date(2024, 1, 1))),
+        ("x", SearchParams(mode=SearchMode.DATE_RANGE)),
         ("x", SearchParams(mode=SearchMode.DATE_RANGE, start_date=date(2024, 2, 1), end_date=date(2024, 1, 1))),
     ],
 )
@@ -102,6 +203,66 @@ def test_incomplete_search_rejected(logged_in, label, params):
     _, _, searcher, _, session, case = logged_in
     with pytest.raises(InvalidSearchError):
         searcher.save_search(session, case.id, label, params)
+    assert searcher.searches(session, case.id) == []
+
+
+@pytest.mark.parametrize("params", [
+    SearchParams(mode=SearchMode.ATTORNEY, bar_number="12345"),
+    SearchParams(mode=SearchMode.CASE_NUMBER, case_number="20CVD006144-590"),
+    SearchParams(mode=SearchMode.PARTY, first_name="Jane", last_name="Doe"),
+])
+@pytest.mark.parametrize("bounds", [{}, {"start_date": date(2024, 1, 1)}, {"end_date": date(2024, 12, 31)}])
+def test_dates_optional_for_identifier_searches(logged_in, params, bounds):
+    _, _, searcher, _, session, case = logged_in
+    params = dataclasses.replace(params, **bounds)
+    saved = searcher.save_search(session, case.id, "optional dates", params)
+    assert searcher.searches(session, case.id) == [saved]
+    assert saved.params == params
+
+
+@pytest.mark.parametrize("bounds", [
+    {"start_date": date(2024, 1, 1)},
+    {"end_date": date(2024, 12, 31)},
+])
+def test_filing_date_only_search_allows_one_bound(logged_in, bounds):
+    _, _, searcher, _, session, case = logged_in
+    params = SearchParams(mode=SearchMode.DATE_RANGE, **bounds)
+    assert searcher.save_search(session, case.id, "date search", params).params == params
+
+
+@pytest.mark.parametrize("mode,criteria", [
+    (SearchMode.PARTY, {"first_name": "Jane", "last_name": "Doe"}),
+    (SearchMode.CASE_NUMBER, {"case_number": "20CVD006144-590"}),
+])
+@pytest.mark.parametrize("bounds", [
+    {"dob_from": date(1980, 1, 2)},
+    {"dob_to": date(1980, 1, 2)},
+    {"dob_from": date(1980, 1, 2), "dob_to": date(1980, 1, 2)},
+])
+def test_birth_date_filters_round_trip(logged_in, mode, criteria, bounds):
+    _, _, searcher, _, session, case = logged_in
+    params = SearchParams(mode=mode, **criteria, **bounds)
+    saved = searcher.save_search(session, case.id, "birth date", params)
+    assert searcher.searches(session, case.id)[0].params == params == saved.params
+
+
+@pytest.mark.parametrize("params,field", [
+    (SearchParams(mode=SearchMode.ATTORNEY), "bar_number"),
+    (SearchParams(mode=SearchMode.CASE_NUMBER), "case_number"),
+    (SearchParams(mode=SearchMode.PARTY, first_name="Jane"), "last_name"),
+    (SearchParams(mode=SearchMode.PARTY, last_name="Doe"), "first_name"),
+    (SearchParams(mode=SearchMode.DATE_RANGE), "filing_dates"),
+    (SearchParams(mode=SearchMode.ATTORNEY, bar_number="1", status="Bogus"), "status"),
+    (SearchParams(mode=SearchMode.ATTORNEY, bar_number="1", start_date=date(2024, 2, 1), end_date=date(2024, 1, 1)), "filing_date_order"),
+    (SearchParams(mode=SearchMode.PARTY, first_name="Jane", last_name="Doe", dob_from=date(1980, 2, 1), dob_to=date(1980, 1, 1)), "dob_order"),
+    (SearchParams(mode=SearchMode.ATTORNEY, bar_number="1", dob_from=date(1980, 1, 1)), "dob_mode"),
+    (SearchParams(mode=SearchMode.DATE_RANGE, start_date=date(2024, 1, 1), dob_to=date(1980, 1, 1)), "dob_mode"),
+])
+def test_invalid_search_identifies_the_field(logged_in, params, field):
+    _, _, searcher, _, session, case = logged_in
+    with pytest.raises(InvalidSearchError) as raised:
+        searcher.save_search(session, case.id, "invalid search", params)
+    assert raised.value.field == field
     assert searcher.searches(session, case.id) == []
 
 
@@ -208,3 +369,13 @@ def test_unknown_session_rejected(saved):
         searcher.searches(forged, case.id)
     with pytest.raises(SessionExpiredError):
         searcher.run(forged, case.id, search.id)
+    with pytest.raises(SessionExpiredError):
+        searcher.open_debug_browser(forged)
+
+
+@pytest.mark.parametrize("role", [PartyRole.PLAINTIFF, PartyRole.DEFENDANT, PartyRole.ATTORNEY])
+def test_litigation_role_round_trips(logged_in, role):
+    _, _, searcher, _, session, case = logged_in
+    saved = searcher.save_search(session, case.id, "party search", PARAMS, "Jane Doe", role)
+    assert saved.tracked_party_role is role
+    assert searcher.searches(session, case.id) == [saved]

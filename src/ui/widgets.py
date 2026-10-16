@@ -25,6 +25,7 @@ class Table(ttk.Frame):
         height: int = 8,
         selectmode: str = "browse",
         stretch: Sequence[str] = (),
+        horizontal_scroll: bool = False,
     ) -> None:
         super().__init__(parent)
         self.columnconfigure(0, weight=1)
@@ -37,6 +38,10 @@ class Table(ttk.Frame):
         bar = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
         bar.grid(row=0, column=1, sticky="ns")
         self.tree.configure(yscrollcommand=bar.set)
+        if horizontal_scroll:
+            horizontal = ttk.Scrollbar(self, orient="horizontal", command=self.tree.xview)
+            horizontal.grid(row=1, column=0, sticky="ew")
+            self.tree.configure(xscrollcommand=horizontal.set)
         self._items: dict[str, Any] = {}
 
     def fill(self, items: Iterable[Any], row: Callable[[Any], tuple]) -> None:

@@ -76,6 +76,17 @@ def test_history_survives_a_restart(world):
     assert again.state(session, case.id).last_run == run
 
 
+def test_incomplete_collection_is_a_failed_search_in_partial_batch(world):
+    _, _, _, searcher, portal, _, scheduler, session, case = world
+    portal.incomplete = ("Grid", 2, "navigation_timeout")
+    batch = scheduler.run_now(session, case.id)
+    assert batch.status is ScheduledRunStatus.PARTIAL
+    assert batch.searches_run == batch.searches_failed == 1
+    assert batch.run_ids == () and batch.changes_found == 0
+    assert searcher.runs(session, case.id, 1)[0].status.value == "failed"
+    assert len(searcher.cases(session, case.id, 1)) == 1
+
+
 def test_aborted_batch_is_recorded_before_the_error_escapes(world):
     db, auth, cases, searcher, _, clock, scheduler, session, case = world
     armed = scheduler.configure(session, case.id, ScheduleSettings(True, 5, 5))

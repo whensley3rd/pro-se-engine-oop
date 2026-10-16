@@ -10,6 +10,7 @@ from src.features.cases import ProductionCaseRegistry
 from src.features.classifier import ProductionClassifier
 from src.features.diagnostics import ProductionSetupChecker
 from src.features.docket import ProductionDocketSearcher
+from src.features.docket_worker import BackgroundDocketWorker
 from src.features.forms import ProductionFormsDownloader
 from src.features.intake import ProductionFileIntake
 from src.features.mail import ProductionMailImporter
@@ -22,6 +23,7 @@ from src.features.schedule import ProductionDocketScheduler
 from src.features.vocabulary import ProductionVocabulary
 
 __all__ = [
+    "BackgroundDocketWorker",
     "ProductionAuthenticator",
     "ProductionCaseRegistry",
     "ProductionClassifier",

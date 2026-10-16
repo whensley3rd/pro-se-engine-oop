@@ -1,6 +1,6 @@
 """Contract: case workspaces and their settings.
 
-A *case* is the unit every other cataloging feature is scoped to: files,
+A workspace is the unit every other cataloging feature is scoped to: files,
 proposals, rules and searches all carry a ``case_id``. Its settings hold the
 eight rule-template variables (``CATALOGING_RULES_DESIGN`` section 10.5) and
 the configurable thresholds (``CATALOGING_REVISION_SPEC`` section 4,
@@ -44,11 +44,26 @@ DEFAULT_CONFIDENCE_THRESHOLD = 0.85
 
 @dataclass(frozen=True)
 class Case:
-    """A case workspace. ``id`` is stable; ``case_number`` is the canonical form."""
+    """A workspace for one case or a named collection of cases.
+
+    ``case_number`` is canonical for a court case, empty for a named workspace.
+    ``workspace_name`` is the collection's label. Stable ids scope saved searches
+    and other records in either kind of workspace.
+    """
 
     id: int
     case_number: str
     created_at: datetime
+    workspace_name: str = ""
+
+    @property
+    def display_name(self) -> str:
+        return self.workspace_name or self.case_number
+
+    @property
+    def folder_name(self) -> str:
+        """Path-safe default folder; existing court-case paths remain unchanged."""
+        return self.case_number or f"Workspace{self.id}"
 
 
 @dataclass(frozen=True)
@@ -110,6 +125,14 @@ class CaseAlreadyExistsError(CaseError):
     """A case with the same canonical number already exists."""
 
 
+class InvalidWorkspaceNameError(CaseError):
+    """A workspace name is blank or contains a control character."""
+
+
+class WorkspaceAlreadyExistsError(CaseError):
+    """A named workspace with the same stripped label already exists."""
+
+
 class InvalidSettingsError(CaseError):
     """A threshold is out of range (negative count, confidence outside ``0..1``,
     OCR window below ``1``)."""
@@ -121,7 +144,7 @@ class InvalidSettingsError(CaseError):
 
 
 class CaseRegistry(ABC):
-    """Creates case workspaces and holds their settings."""
+    """Creates court-case or named collection workspaces and their settings."""
 
     @abstractmethod
     def canonical_case_number(self, text: str) -> str:
@@ -148,6 +171,23 @@ class CaseRegistry(ABC):
             CaseAlreadyExistsError: A case with that canonical number exists.
             SessionExpiredError: ``session`` is not valid.
             StorageError: The case could not be persisted.
+        """
+
+    @abstractmethod
+    def create_workspace(self, session: Session, name: str) -> Case:
+        """Create a named collection, such as an attorney's searches.
+
+        Requires no court case number. Stores a stripped, nonblank label with
+        no control characters. ``case_number`` and initial settings.case_no
+        are empty; no placeholder case number is generated. Duplicate names
+        are compared exactly after stripping. Listed/resolved through cases()
+        and get_case() alongside existing case workspaces.
+
+        Raises:
+            InvalidWorkspaceNameError: Blank name or a control character.
+            WorkspaceAlreadyExistsError: The stripped name already exists.
+            SessionExpiredError: The session is not valid, before other checks.
+            StorageError: The workspace could not be persisted.
         """
 
     @abstractmethod
