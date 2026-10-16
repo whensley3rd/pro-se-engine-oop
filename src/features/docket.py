@@ -1004,25 +1004,9 @@ _NO_RESULTS_JS = r"""() => Array.from(
 # Register of Actions page (scraper): there is no saved source for it. These
 # selectors and patterns are exactly what the working scraper used.
 _ROA_LABEL_SELECTOR = ".roa-label"
-# What changes while the case page is still loading. Angular's pending HTTP
-# count is read only when the app exposes an injector.
-_CASE_PAGE_SIGNATURE_JS = r"""() => {
-    const text = (sel) => { const el = document.querySelector(sel); return el ? el.innerText.length : -1; };
-    let pending = 0;
-    try {
-        const injector = window.angular && angular.element(document.body).injector();
-        if (injector) pending = injector.get('$http').pendingRequests.length;
-    } catch (_) {}
-    const body = document.body ? document.body.innerText : '';
-    return {
-        events: document.querySelectorAll('.roa-event-info-event').length,
-        controls: document.querySelectorAll('img[ng-click*="onLaunchDocumentViewerEvent"], .roa-event-info-event a').length,
-        available: (body.match(/documents? (?:is|are) available/gi) || []).length,
-        caseEvents: text('#case-events'), hearings: text('#hearings'), labels: document.querySelectorAll('.roa-label').length,
-        busy: !!document.querySelector('#case-events[aria-busy="true"], #case-events [aria-busy="true"], ' +
-            '#hearings[aria-busy="true"], #hearings [aria-busy="true"]') || pending > 0,
-    };
-}"""
+# "Financial Information" is the last section Tyler renders on a case page;
+# once its heading is on the page the sections above it have loaded.
+_CASE_PAGE_END_JS = r"""() => /^\s*Financial Information\s*$/im.test(document.body ? document.body.innerText : '')"""
 _ROA_SECTIONS = ("#case-events", "#hearings")
 _ROA_SECTION_READY = "{sec} .roa-event-info, {sec} .roa-pad-0"
 _ROA_LABEL_VALUES_JS = """() => {
@@ -1126,8 +1110,8 @@ def _is_navigation_transition(exc: BaseException) -> bool:
 class _PlaywrightPortal(_Portal):
     """Drives the human's debug Chrome over CDP. One instance per run."""
 
-    # Case page settle wait (see _wait_for_case_page).
-    _SETTLE_QUIET_S = 2.0
+    # Case page wait (see _wait_for_case_page).
+    _SETTLE_EXTRA_S = 3.0
     _SETTLE_MAX_S = 45.0
     _SETTLE_POLL_S = 0.25
 
@@ -1390,27 +1374,24 @@ class _PlaywrightPortal(_Portal):
         return row
 
     def _wait_for_case_page(self) -> bool:
-        """Wait until the case page stops changing. Tyler fills Case Events and
-        Hearings by AJAX in batches, so the first rendered row is not the last.
-        Settled means the page signature is unchanged for ``_SETTLE_QUIET_S``
-        with nothing busy; ``False`` if that never happens within
+        """Wait for the "Financial Information" heading, the last section of
+        the case page, then ``_SETTLE_EXTRA_S`` more before anything reads or
+        prints it. ``False`` if the heading does not appear within
         ``_SETTLE_MAX_S``. Time spent on a human CAPTCHA is not counted."""
         page = self._page
         deadline = time.monotonic() + self._SETTLE_MAX_S
-        last, quiet_since = None, time.monotonic()
         while True:
             started = time.monotonic()
             self._handle_captcha()
             deadline += time.monotonic() - started
-            now = time.monotonic()
-            signature = page.evaluate(_CASE_PAGE_SIGNATURE_JS)
-            if signature != last or signature.get("busy"):
-                last, quiet_since = signature, now
-            elif now - quiet_since >= self._SETTLE_QUIET_S:
-                return True
-            if now >= deadline:
+            if page.evaluate(_CASE_PAGE_END_JS):
+                break
+            if time.monotonic() >= deadline:
                 return False
             time.sleep(self._SETTLE_POLL_S)
+        time.sleep(self._SETTLE_EXTRA_S)
+        self._handle_captcha()
+        return True
 
     def _pause(self, stop: StopCheck | None = None) -> None:
         """Politeness delay between portal page navigations, with cancellation."""

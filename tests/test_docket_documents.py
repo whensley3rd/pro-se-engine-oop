@@ -461,27 +461,37 @@ const add = () => {
     document.getElementById('case-events').appendChild(row);
 };
 add();
-const timer = setInterval(() => { add(); if (n >= LIMIT) clearInterval(timer); }, 300);
+const timer = setInterval(() => {
+    add();
+    if (n >= LIMIT) {
+        clearInterval(timer);
+        const end = document.createElement('div'); end.innerHTML = '<h3>Financial Information</h3>';
+        document.body.appendChild(end);
+    }
+}, 300);
 </script>"""
 
 
-def _settling_portal(portal, quiet, cap):
-    portal._SETTLE_QUIET_S, portal._SETTLE_MAX_S, portal._SETTLE_POLL_S = quiet, cap, 0.05
+def _waiting_portal(portal, extra, cap):
+    portal._SETTLE_EXTRA_S, portal._SETTLE_MAX_S, portal._SETTLE_POLL_S = extra, cap, 0.05
     portal._open_case = lambda number: setattr(portal, "_case_settled", portal._wait_for_case_page())
     return portal
 
 
-def test_documents_wait_until_the_case_page_stops_loading(portal):
-    """Tyler appends Case Events in batches; the first row is not the last."""
-    _settling_portal(portal, quiet=0.6, cap=10)
+def test_documents_wait_for_financial_information_then_extra_time(portal):
+    """Tyler renders Case Events in batches; Financial Information comes last."""
+    import time
+    _waiting_portal(portal, extra=0.5, cap=10)
     portal._page.set_content(_GROWING_EVENTS.replace("LIMIT", "6"))
+    started = time.monotonic()
     docs = list(_DocumentBrowser(portal).iter_case("C1"))
-    assert [d.title for d in docs][-1].endswith("Motion 6") and len(docs) == 6
+    assert len(docs) == 6 and docs[-1].title.endswith("Motion 6")
+    assert time.monotonic() - started >= 1.5 + 0.5  # five more batches, then the extra wait
 
 
-def test_case_page_that_never_settles_is_incomplete_and_not_printed(portal):
+def test_case_page_without_financial_information_is_incomplete_and_not_printed(portal):
     from src.features.docket import PortalError as DocketPortalError
-    _settling_portal(portal, quiet=0.6, cap=1.5)
+    _waiting_portal(portal, extra=0, cap=1.0)
     portal._page.set_content(_GROWING_EVENTS.replace("LIMIT", "100000"))
     with pytest.raises(IncompleteCollectionError) as caught:
         list(_DocumentBrowser(portal).iter_case("C1"))

@@ -37,6 +37,8 @@ class _StubPage:
         return self._title
 
     def evaluate(self, expression: str, arg=None):
+        if "Financial Information" in expression:
+            return True  # a fully loaded case page
         if ".roa-label" in expression:
             return self._label_values
         if "#hearings" in expression:
@@ -60,6 +62,7 @@ class _StubPage:
 
 def _portal(page: _StubPage, on_captcha=None) -> _PlaywrightPortal:
     portal = _PlaywrightPortal("http://127.0.0.1:1", delay_range=(0.0, 0.0))
+    portal._SETTLE_EXTRA_S = 0.0
     portal._page = page
     portal._on_captcha = on_captcha
     portal._rows = {CASE: _ResultRow(CASE, "https://portal-nc.tylertech.cloud/app/RegisterOfActions/?id=x",
