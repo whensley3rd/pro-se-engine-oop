@@ -171,7 +171,7 @@ def test_named_attorney_workspace_downloads_multiple_cases_with_worker_owned_res
     assert terminal.error is None
     assert terminal.result.saved == 2 and terminal.result.filings.saved == 2
     assert terminal.result.filings.complete
-    assert len(list(dest.glob('Cases/*/CaseFiles/*.pdf'))) == 2
+    assert len(list(dest.glob('Case No. */Case Events/*.pdf'))) == 2
     assert cases.get_case(session, workspace.id).case_number == ''
     assert docket.searches(session, old_case.id) == [old_search]
     assert len(ctl.connections) == len(ctl.closed) == 3

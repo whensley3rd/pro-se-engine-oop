@@ -512,8 +512,8 @@ class DocketSearcher(ABC):
     ) -> DocketPrintResult:
         """Save dockets AND all accessible original filings for every matching case.
         Attorney searches use their saved bar number; case numbers are collected
-        automatically. Original documents and attachments are saved in CaseFiles/
-        beneath each case folder, with a durable identity/size/hash manifest.
+        automatically. Original documents and attachments are saved beneath each
+        case folder (layout below), with a durable identity/size/hash manifest.
         The manifest is created when discovery starts, including zero-document
         cases. Its discovery status and issues persist on failure/cancellation;
         advertised documents without usable controls/identity are incomplete,
@@ -526,13 +526,29 @@ class DocketSearcher(ABC):
         Save the Register of Actions of every case of the search as a PDF
         under ``dest_folder``. Layout::
 
-            <dest_folder>/Cases/CaseNo<case number, path-safe>/
-                <YYYY-MM-DD>-Docket-CaseNo<case number>.pdf
-                CaseFiles/<original stem>--<document identity hash>.<original extension>
-                CaseFiles/.prose-case-files.json
+            <dest_folder>/Case File Index.csv
+            <dest_folder>/Case No. <case number, path-safe>/
+                Docket/<YYYY-MM-DD> Case No. <case> Docket.pdf
+                Case Events/<event date> Case No. <case> <event name>.<ext>
+                Hearings/Notices & Orders/<event date> Case No. <case> <event name>.<ext>
+                .prose-case-files.json
 
-        with ``" v02"``, ``" v03"``... appended on a same-day name
-        collision. A case whose folder already holds any docket PDF is
+        The layout matches the original engine's case tree. ``<event name>``
+        is the event type, then `` - <description>`` when the row has one
+        (the description alone when it already starts with the type). A
+        document whose event row cannot be read keeps the portal's own file
+        name. ``" v02"``, ``" v03"``... are appended on a name collision.
+
+        ``Case File Index.csv`` (UTF-8 with BOM, header written once) gets
+        one appended row per docket or document saved, and per document
+        moved to a new name, with the original engine's columns:
+        CaseNumber, County, Caption, Category, EventDate, EventIndex,
+        Description, CreatedDateTime, JudicialOfficer, FilingParty,
+        DownloadedDateTime, SourceUrl, LocalPath, SHA256. A row that cannot
+        be written (e.g. the file is open in Excel) is a filing discovery
+        issue; a document's row is retried on the next run.
+
+        A case whose ``Docket`` folder already holds any docket PDF is
         skipped for printing and counted in ``already_present``; filings
         are still discovered and downloaded. Nothing
         is ever overwritten. Deleting the PDF forces a re-print. (Printed
