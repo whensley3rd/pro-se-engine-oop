@@ -1008,7 +1008,10 @@ _ROA_LABEL_SELECTOR = ".roa-label"
 # once its heading is on the page the sections above it have loaded.
 _CASE_PAGE_END_JS = r"""() => /^\s*Financial Information\s*$/im.test(document.body ? document.body.innerText : '')"""
 _ROA_SECTIONS = ("#case-events", "#hearings")
-_ROA_SECTION_READY = "{sec} .roa-event-info, {sec} .roa-pad-0"
+# Live portal: the id is on the section title bar and rows are in the sibling
+# .roa-section-content; older markup nests the rows under the id itself.
+_ROA_SECTION_READY = ("{sec} ~ .roa-section-content .roa-event-info, {sec} ~ .roa-section-content .roa-pad-0, "
+                      "{sec} .roa-event-info, {sec} .roa-pad-0")
 _ROA_LABEL_VALUES_JS = """() => {
     const labels = Array.from(document.querySelectorAll('.roa-label'));
     const values = Array.from(document.querySelectorAll('.roa-value'));
@@ -1021,7 +1024,7 @@ _ROA_LABEL_VALUES_JS = """() => {
 }"""
 _ROA_HEARINGS_TEXT_JS = """() => {
     const h = document.querySelector('#hearings');
-    const section = h && h.closest('section');
+    const section = h && h.closest('md-card, section');
     return section ? section.innerText : '';
 }"""
 _ROA_EVENT_TEXTS_JS = """() => Array.from(

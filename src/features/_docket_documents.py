@@ -25,8 +25,15 @@ _DOC_SELECTOR = 'img[ng-click*="onLaunchDocumentViewerEvent"]'
 # The ROA section/icon/anchor selectors below are copied from the legacy
 # scraper. DOM attributes and Angular binding values are read at runtime;
 # document identity fields/URLs are never fabricated from a case number.
+# On the live portal (checked 2026-10-16) #case-events and #hearings are the
+# section title bars (md-toolbar.roa-section-header); the rows live in the
+# sibling md-card-content of the same md-card. A selector that is not a title
+# bar is its own root.
+_SECTION_ROOT = ("(el => el && el.matches('.roa-section-header') ? (el.closest('md-card') || el.parentElement) : el)"
+                 "(document.querySelector(section))")
+
 _DOCUMENTS_JS = r"""({section, stamp}) => {
-    const root = document.querySelector(section);
+    const root = SECTION_ROOT;
     if (!root) return {exists:false, documents:[], ready:false};
     const documents=[];
     const seen=new Set();
@@ -38,7 +45,8 @@ _DOCUMENTS_JS = r"""({section, stamp}) => {
         if (!value || typeof value !== 'object' || seen.has(value)) return out;
         seen.add(value);
         for (const key of Object.keys(value).sort()) {
-            if (key.startsWith('$') || /url|token|session|expire|signature/i.test(key)) continue;
+            // Encrypted*ID values may be per-session; plain DocumentID/VersionID are stable.
+            if (key.startsWith('$') || /url|token|session|expire|signature|encrypted/i.test(key)) continue;
             const v=value[key], p=path ? path+'.'+key : key;
             if (/id$|key$/i.test(key) && /doc|attach|file|event/i.test(p) &&
                 ['string','number'].includes(typeof v) && String(v)) out[p]=v;
@@ -146,14 +154,14 @@ _DOCUMENTS_JS = r"""({section, stamp}) => {
     return {exists:true,documents,advertised,widgets,expansion,unknown_pagination:unknown || repeats.length>0,
         ready:!!root.querySelector('.roa-event-info, .roa-event-info-event, .roa-pad-0'),
         busy:root.getAttribute('aria-busy')==='true'};
-}"""
+}""".replace("SECTION_ROOT", _SECTION_ROOT)
 
 _EXPAND_SECTION_JS = """({section, id}) => {
-    const root=document.querySelector(section);
+    const root=SECTION_ROOT;
     const control=root && Array.from(root.querySelectorAll('[aria-controls]'))
         .find(el=>el.getAttribute('aria-controls')===id && el.getAttribute('aria-expanded')==='false');
     if(control) control.click();
-}"""
+}""".replace("SECTION_ROOT", _SECTION_ROOT)
 
 
 def _identity(item: dict) -> str:
@@ -237,13 +245,13 @@ class _DocumentBrowser:
                 page.evaluate(_EXPAND_SECTION_JS, {"section": section, "id": control})
                 try:
                     waiter.wait("""({section,id})=>{
-                        const root=document.querySelector(section), target=document.getElementById(id);
+                        const root=SECTION_ROOT, target=document.getElementById(id);
                         const closed=root && Array.from(root.querySelectorAll('[aria-controls]')).some(el=>
                             el.getAttribute('aria-controls')===id && el.getAttribute('aria-expanded')==='false');
                         return !closed && target && target.getAttribute('aria-busy')!=='true' &&
                             (target.matches('.roa-event-info, .roa-event-info-event, .roa-pad-0') ||
                              target.querySelector('.roa-event-info, .roa-event-info-event, .roa-pad-0'));
-                    }""", {"section":section, "id":control})
+                    }""".replace("SECTION_ROOT", _SECTION_ROOT), {"section":section, "id":control})
                 except self.portal._timeout_error:
                     uncertain.append((section, 1, "document_expansion_timeout"))
 
@@ -273,10 +281,10 @@ class _DocumentBrowser:
             # when a lazy section never becomes ready.
             try:
                 waiter.wait("""section=>{
-                    const root=document.querySelector(section);
+                    const root=SECTION_ROOT;
                     return root && root.getAttribute('aria-busy')!=='true' &&
                         root.querySelector('.roa-event-info, .roa-event-info-event, .roa-pad-0');
-                }""", section)
+                }""".replace("SECTION_ROOT", _SECTION_ROOT), section)
             except self.portal._timeout_error:
                 uncertain.append((section, 1, "document_section_timeout"))
             snapshot = page.evaluate(_DOCUMENTS_JS, {"section": section, "stamp": stamp})

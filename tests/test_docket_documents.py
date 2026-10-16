@@ -498,3 +498,16 @@ def test_case_page_without_financial_information_is_incomplete_and_not_printed(p
     assert caught.value.reason == "case_page_not_settled"
     with pytest.raises(DocketPortalError, match="case_page_not_settled"):
         portal._do_print_docket("C1")
+
+
+def test_live_layout_rows_beside_the_section_title_bar_are_found(portal):
+    """Live portal: #case-events is the title bar; rows are in its sibling card content."""
+    from src.features._docket_documents import _DOCUMENTS_JS
+    from src.features.docket import _ROA_SECTION_READY
+    portal._page.set_content((Path(__file__).parent / "fixtures/roa_live_layout.html").read_text())
+    assert portal._page.query_selector(_ROA_SECTION_READY.format(sec="#case-events"))
+    assert portal._page.query_selector(_ROA_SECTION_READY.format(sec="#hearings"))
+    docs = list(_DocumentBrowser(portal).iter_case("25CV011675-910"))
+    assert [d.title for d in docs] == ["2025-10-10 Amended Pleading - Motion to Show Cause"]
+    snapshot = portal._page.evaluate(_DOCUMENTS_JS, {"section": "#case-events", "stamp": "x"})
+    assert not any("ncrypted" in key for key in snapshot["documents"][0]["identity"])

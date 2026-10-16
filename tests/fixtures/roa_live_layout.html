@@ -1,0 +1,37 @@
+<!-- Layout copied from the live Register of Actions page (read 2026-10-16):
+     the section id is on the md-toolbar title bar, and the event rows are in
+     the sibling md-card-content. Row text is synthetic. -->
+<md-card class="no-print-section-border">
+  <md-toolbar class="roa-section-header" id="case-events" data-header-text="Case Events">
+    <div class="md-toolbar-tools"><h1><span class="header-text">Case Events</span></h1></div>
+  </md-toolbar>
+  <md-card-content class="roa-section-content">
+    <div class="roa-pad-0 roa-event-info ng-scope roa-event-info-event">
+      <div class="roa-inline roa-align-top roa-event-date-col"><div><span>10/10/2025</span></div></div>
+      <div class="roa-inline roa-align-top"><div><div>
+        <roa-documents><div><span><span><span><span>
+          <img ng-click="$scope.onLaunchDocumentViewerEvent(intent, doc, version, {contextType: 'event', context: event})"
+               class="roa-icon roa-clickable" title="A document is available. Click here to view the document."
+               role="button" src="Content/images/PDF.gif">
+        </span></span></span></span></div></roa-documents>
+        <div>Amended Pleading</div>
+        <div>Motion to Show Cause</div>
+        <div>Filed By:</div><div>Defendant Dant, Taylor Morgan</div>
+        <div>Created: 10/10/2025 8:16 AM</div>
+        <div>Index # 20</div>
+      </div></div></div>
+    </div>
+  </md-card-content>
+</md-card>
+<md-card class="no-print-section-border">
+  <md-toolbar class="roa-section-header" id="hearings" data-header-text="Hearings">
+    <div class="md-toolbar-tools"><h1><span class="header-text">Hearings</span></h1></div>
+  </md-toolbar>
+  <md-card-content class="roa-section-content"><div class="roa-pad-0"></div></md-card-content>
+</md-card>
+<md-card><md-toolbar class="roa-section-header" id="financial-info"><h1>Financial Information</h1></md-toolbar></md-card>
+<script>
+window.angular = {element: el => ({scope: () => ({event: {EventId: 1337064171},
+    doc: {DocumentID: 64935628, DocumentVersion: {DocumentVersionID: 128720492, EncryptedDocumentVersionID: 'PER-SESSION'}},
+    $eval(key) { return this[key]; }})})};
+</script>
