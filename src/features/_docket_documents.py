@@ -252,6 +252,10 @@ class _DocumentBrowser:
         self.portal._open_case(case_number)
         page = self.portal._page
         uncertain = []
+        if not getattr(self.portal, "_case_settled", True):
+            # Still loading after the settle cap: collect what is there, but
+            # never call it complete. Saved files stay; the next run retries.
+            uncertain.append(("case", 1, "case_page_not_settled"))
         missing_sections = False
         for section in ("#case-events", "#hearings"):
             _stop(stop)

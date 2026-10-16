@@ -1004,6 +1004,9 @@ _NO_RESULTS_JS = r"""() => Array.from(
 # Register of Actions page (scraper): there is no saved source for it. These
 # selectors and patterns are exactly what the working scraper used.
 _ROA_LABEL_SELECTOR = ".roa-label"
+# "Financial Information" is the last section Tyler renders on a case page;
+# once its heading is on the page the sections above it have loaded.
+_CASE_PAGE_END_JS = r"""() => /^\s*Financial Information\s*$/im.test(document.body ? document.body.innerText : '')"""
 _ROA_SECTIONS = ("#case-events", "#hearings")
 _ROA_SECTION_READY = "{sec} .roa-event-info, {sec} .roa-pad-0"
 _ROA_LABEL_VALUES_JS = """() => {
@@ -1107,6 +1110,11 @@ def _is_navigation_transition(exc: BaseException) -> bool:
 class _PlaywrightPortal(_Portal):
     """Drives the human's debug Chrome over CDP. One instance per run."""
 
+    # Case page wait (see _wait_for_case_page).
+    _SETTLE_EXTRA_S = 3.0
+    _SETTLE_MAX_S = 45.0
+    _SETTLE_POLL_S = 0.25
+
     def __init__(self, cdp_url: str, delay_range: tuple[float, float] = (5.0, 10.0), launch_wait_s: float = 30.0) -> None:
         self._cdp_url = cdp_url
         self._delay_range = delay_range
@@ -1119,6 +1127,7 @@ class _PlaywrightPortal(_Portal):
         self._timeout_error: type[Exception] = TimeoutError
         self._rows: dict[str, _ResultRow] = {}
         self._pages_opened = 0
+        self._case_settled = True
 
     # ------------------------------------------------------------------ #
     # _Portal
@@ -1361,7 +1370,28 @@ class _PlaywrightPortal(_Portal):
                 page.wait_for_selector(_ROA_SECTION_READY.format(sec=sec), timeout=8_000)
             except self._timeout_error:
                 pass
+        self._case_settled = self._wait_for_case_page()
         return row
+
+    def _wait_for_case_page(self) -> bool:
+        """Wait for the "Financial Information" heading, the last section of
+        the case page, then ``_SETTLE_EXTRA_S`` more before anything reads or
+        prints it. ``False`` if the heading does not appear within
+        ``_SETTLE_MAX_S``. Time spent on a human CAPTCHA is not counted."""
+        page = self._page
+        deadline = time.monotonic() + self._SETTLE_MAX_S
+        while True:
+            started = time.monotonic()
+            self._handle_captcha()
+            deadline += time.monotonic() - started
+            if page.evaluate(_CASE_PAGE_END_JS):
+                break
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(self._SETTLE_POLL_S)
+        time.sleep(self._SETTLE_EXTRA_S)
+        self._handle_captcha()
+        return True
 
     def _pause(self, stop: StopCheck | None = None) -> None:
         """Politeness delay between portal page navigations, with cancellation."""
@@ -1443,6 +1473,9 @@ class _PlaywrightPortal(_Portal):
 
     def _do_print_docket(self, case_number: str) -> bytes:
         self._open_case(case_number)
+        if not self._case_settled:
+            # A half-loaded docket would be kept forever (dockets are not re-printed).
+            raise PortalError("case_page_not_settled")
         page = self._page
         page.evaluate(_NEUTER_PRINT_JS)  # no native dialog can hang the browser; CDP prints
         handle = self._print_control(page)

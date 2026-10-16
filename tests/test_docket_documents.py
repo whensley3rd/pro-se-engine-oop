@@ -448,3 +448,53 @@ def test_same_event_name_gets_version_suffix_and_old_names_are_renamed(tmp_path)
     assert (folder / "2024-08-05 Order.pdf").read_bytes() == pdf and not (folder / "Document.pdf").exists()
     with _CaseFileStore(folder, "C1") as store:
         assert store.verified("c")["saved_filename"] == "2024-08-05 Order.pdf"
+
+
+_GROWING_EVENTS = """<section id="case-events"></section><section id="hearings"><div class="roa-pad-0"></div></section>
+<script>
+let n = 0;
+const add = () => {
+    n += 1;
+    const row = document.createElement('div'); row.className = 'roa-event-info-event';
+    row.innerHTML = '<div>10/0' + (n % 9 + 1) + '/2025</div><a href="javascript:void(0)" ng-click="onLaunchDocumentViewerEvent(event)">' +
+        '<img alt="A document is available. Click here to view the document."></a><div>Motion ' + n + '</div><div>Index # ' + n + '</div>';
+    document.getElementById('case-events').appendChild(row);
+};
+add();
+const timer = setInterval(() => {
+    add();
+    if (n >= LIMIT) {
+        clearInterval(timer);
+        const end = document.createElement('div'); end.innerHTML = '<h3>Financial Information</h3>';
+        document.body.appendChild(end);
+    }
+}, 300);
+</script>"""
+
+
+def _waiting_portal(portal, extra, cap):
+    portal._SETTLE_EXTRA_S, portal._SETTLE_MAX_S, portal._SETTLE_POLL_S = extra, cap, 0.05
+    portal._open_case = lambda number: setattr(portal, "_case_settled", portal._wait_for_case_page())
+    return portal
+
+
+def test_documents_wait_for_financial_information_then_extra_time(portal):
+    """Tyler renders Case Events in batches; Financial Information comes last."""
+    import time
+    _waiting_portal(portal, extra=0.5, cap=10)
+    portal._page.set_content(_GROWING_EVENTS.replace("LIMIT", "6"))
+    started = time.monotonic()
+    docs = list(_DocumentBrowser(portal).iter_case("C1"))
+    assert len(docs) == 6 and docs[-1].title.endswith("Motion 6")
+    assert time.monotonic() - started >= 1.5 + 0.5  # five more batches, then the extra wait
+
+
+def test_case_page_without_financial_information_is_incomplete_and_not_printed(portal):
+    from src.features.docket import PortalError as DocketPortalError
+    _waiting_portal(portal, extra=0, cap=1.0)
+    portal._page.set_content(_GROWING_EVENTS.replace("LIMIT", "100000"))
+    with pytest.raises(IncompleteCollectionError) as caught:
+        list(_DocumentBrowser(portal).iter_case("C1"))
+    assert caught.value.reason == "case_page_not_settled"
+    with pytest.raises(DocketPortalError, match="case_page_not_settled"):
+        portal._do_print_docket("C1")
