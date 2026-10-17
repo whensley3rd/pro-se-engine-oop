@@ -76,7 +76,9 @@ from contracts import (
 )
 
 from src.features._docket_pagination import _Collection, _ResultCollector, _ResultRow
-from src.features._docket_files import _FilingBatch, _PortalDocument, _DocumentPayload
+from src.features._docket_files import (
+    CASE_FILE_INDEX, _CaseFileIndex, _CaseInfo, _DocumentPayload, _FilingBatch, _PortalDocument,
+)
 
 # --------------------------------------------------------------------------- #
 # Portal facts (reference/portal/README.md, captured 2026-10-04)
@@ -565,30 +567,34 @@ class ProductionDocketSearcher(DocketSearcher):
         portal = self._portal_for_run()
         portal.connect(on_captcha)
         saved = failed = present = 0
-        filings = _FilingBatch()
+        filings = _FilingBatch(_CaseFileIndex(dest / CASE_FILE_INDEX))
         collection = _Collection()
         today = datetime.now().strftime("%Y-%m-%d")  # local date: a file name for the human, not a timestamp
         try:
             _check_stop(stop)
             collection = portal.search(search.params, on_progress, stop)
-            numbers = collection.case_numbers
-            total = len(numbers)
-            for i, number in enumerate(numbers):
+            total = len(collection.rows)
+            for i, row in enumerate(collection.rows):
+                number = row.case_number
                 _check_stop(stop)
                 _tick(on_progress, DOCKET_PHASE_DOWNLOAD, i, total, number)
                 clean = _sanitize(number)
-                folder = dest / "Cases" / f"CaseNo{clean}"
-                if _has_docket_pdf(folder):
+                folder = dest / f"Case No. {clean}"  # the original engine's case tree
+                case = _CaseInfo(row.location, row.style, row.data_url)
+                if _has_docket_pdf(folder / "Docket"):
                     present += 1
                 else:
                     try:
                         data = portal.print_docket(number)
-                        if _save_versioned(folder, f"{today}-Docket-CaseNo{clean}.pdf", _DOCKET_PDF_GLOB, data):
+                        docket = _save_versioned(folder / "Docket", f"{today} Case No. {clean} Docket.pdf",
+                                                 _DOCKET_PDF_GLOB, data)
+                        if docket is not None:
                             saved += 1
+                            filings.index_docket(number, case, docket, hashlib.sha256(data).hexdigest())
                     except (PortalError, BrowserUnavailableError):
                         failed += 1
                 # Independent resume: existing dockets never suppress discovery.
-                filings.process(portal, number, folder / "CaseFiles", on_progress, stop)
+                filings.process(portal, number, folder, on_progress, stop, case)
             _tick(on_progress, DOCKET_PHASE_DOWNLOAD, total, total)
             _check_stop(stop)
         except DocketError as exc:
@@ -895,7 +901,7 @@ def _change_from_row(row: tuple) -> ChangeRecord:
     )
 
 
-_DOCKET_PDF_GLOB = "*-Docket-CaseNo*.pdf"
+_DOCKET_PDF_GLOB = "* Case No. * Docket*.pdf"
 
 
 def _has_docket_pdf(folder: Path) -> bool:
@@ -908,17 +914,17 @@ def _has_docket_pdf(folder: Path) -> bool:
         raise StorageError(str(exc)) from exc
 
 
-def _save_versioned(folder: Path, name: str, pattern: str, data: bytes) -> bool:
+def _save_versioned(folder: Path, name: str, pattern: str, data: bytes) -> Path | None:
     """Write ``data`` as ``folder/name`` unless a file matching ``pattern`` in
     the folder already has identical bytes. A name collision with different
     bytes gets `` v02``, `` v03``... (``filestore.save_pdf_bytes``). Returns
-    ``True`` when a file was written."""
+    the path written, or ``None`` when an identical file was already there."""
     digest = hashlib.sha256(data).hexdigest()
     try:
         folder.mkdir(parents=True, exist_ok=True)
         for existing in folder.glob(pattern):
             if hashlib.sha256(existing.read_bytes()).hexdigest() == digest:
-                return False
+                return None
         dest = folder / name
         version = 2
         while dest.exists():
@@ -927,7 +933,7 @@ def _save_versioned(folder: Path, name: str, pattern: str, data: bytes) -> bool:
         dest.write_bytes(data)
     except OSError as exc:
         raise StorageError(str(exc)) from exc
-    return True
+    return dest
 
 
 # --------------------------------------------------------------------------- #

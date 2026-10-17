@@ -92,6 +92,20 @@ class Field:
         self.entry.delete(0, "end")
 
 
+def bring_to_front(widget: tk.Misc) -> None:
+    """Raise the widget's window above the browser and beep, so a blocking
+    prompt parented to it is seen. Topmost is only toggled, never kept, so
+    the human can still click back into Chrome."""
+    window = widget.winfo_toplevel()
+    window.deiconify()
+    window.lift()
+    window.attributes("-topmost", True)
+    window.update_idletasks()
+    window.attributes("-topmost", False)
+    window.focus_force()
+    window.bell()
+
+
 # --------------------------------------------------------------------------- #
 # Display formatting and syntax parsing
 # --------------------------------------------------------------------------- #

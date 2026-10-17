@@ -2074,18 +2074,22 @@ class MockDocketSearcher(DocketSearcher):
                     "",
                 ] + [f"{e.index}  {e.event_date or ''}  {e.description}  {e.filing_party}" for e in events]
                 pdf = _simple_pdf(lines)
-                folder = dest / "Cases" / ("CaseNo" + re.sub(r"[^\w.-]", "_", number))
+                clean = re.sub(r'[<>:"/\\|?*]', " ", number).strip()
+                folder = dest / f"Case No. {clean}"
+                dockets = folder / "Docket"
+                case = (data.get("location", ""), data["style"])
                 try:
-                    if folder.is_dir() and any(folder.glob("*.pdf")):
+                    if dockets.is_dir() and any(dockets.glob("*.pdf")):
                         present += 1
                     else:
-                        folder.mkdir(parents=True, exist_ok=True)
-                        target = folder / f"{_now().date().isoformat()}-Docket-CaseNo{number}.pdf"
+                        dockets.mkdir(parents=True, exist_ok=True)
+                        target = dockets / f"{_now().date().isoformat()} Case No. {clean} Docket.pdf"
                         _write_bytes(target, pdf)
                         saved += 1
+                        _mock_index(dest, number, case, "Docket", "Register of Actions", target, pdf)
                 except (OSError, StorageError):
                     failed += 1
-                documents.extend(_mock_filings(self._portal, number, folder / "CaseFiles", on_progress, stop))
+                documents.extend(_mock_filings(self._portal, number, folder, on_progress, stop, dest, case))
                 if number in self._portal.discovery_failures:
                     discovery.append(FilingDiscoveryIssue(number, "navigation_timeout", "documents", 2))
         except IncompleteCollectionError as exc:
@@ -2112,10 +2116,32 @@ def _mock_filing_report(documents, issues, complete):
         tuple(documents), tuple(issues))
 
 
-def _mock_filings(portal, number, folder, progress, stop):
+_MOCK_INDEX_FIELDS = (
+    "CaseNumber", "County", "Caption", "Category", "EventDate", "EventIndex",
+    "Description", "CreatedDateTime", "JudicialOfficer", "FilingParty",
+    "DownloadedDateTime", "SourceUrl", "LocalPath", "SHA256",
+)
+
+
+def _mock_index(dest, number, case, category, description, path, data):
+    """One ``Case File Index.csv`` row, header written once (see the contract)."""
+    import csv
+    index = dest / "Case File Index.csv"
+    new = not index.exists() or index.stat().st_size == 0
+    with index.open("a", newline="", encoding="utf-8-sig") as output:
+        writer = csv.DictWriter(output, fieldnames=_MOCK_INDEX_FIELDS)
+        if new:
+            writer.writeheader()
+        writer.writerow(dict.fromkeys(_MOCK_INDEX_FIELDS, "") | {
+            "CaseNumber": number, "County": case[0], "Caption": case[1], "Category": category,
+            "Description": description, "DownloadedDateTime": _now().isoformat(timespec="seconds"),
+            "LocalPath": str(path), "SHA256": hashlib.sha256(data).hexdigest()})
+
+
+def _mock_filings(portal, number, folder, progress, stop, dest, case):
     _mock_discovery(folder, number, "running")
     try:
-        out = _mock_download_entries(portal, number, folder, progress, stop)
+        out = _mock_download_entries(portal, number, folder, progress, stop, dest, case)
     except (SearchAbortedError, CaptchaUnsolvedError) as exc:
         _mock_discovery(folder, number, "cancelled" if isinstance(exc, SearchAbortedError) else "incomplete",
                         [{"reason":"cancelled" if isinstance(exc, SearchAbortedError) else "captcha_unsolved"}])
@@ -2150,7 +2176,7 @@ def _mock_discovery(folder, number, status, issues=(), observed=0):
         temp.unlink(missing_ok=True)
 
 
-def _mock_download_entries(portal, number, folder, progress, stop):
+def _mock_download_entries(portal, number, folder, progress, stop, dest, case):
     """Disk outputs for the mock contract; no portal/browser or feature imports."""
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / ".prose-case-files.json"
@@ -2170,7 +2196,7 @@ def _mock_download_entries(portal, number, folder, progress, stop):
             exc.documents = tuple(out)
             raise exc
         entry = manifest["documents"].get(identity, {})
-        target = folder / entry.get("saved_filename", "absent")
+        target = folder.joinpath(*entry.get("saved_filename", "absent").split("/"))
         if (entry.get("status") == "saved" and target.is_file() and target.stat().st_size == entry.get("size")
                 and hashlib.sha256(target.read_bytes()).hexdigest() == entry.get("sha256")):
             status, error = FilingDownloadStatus.PRESENT, ""
@@ -2184,13 +2210,16 @@ def _mock_download_entries(portal, number, folder, progress, stop):
             if error:
                 status = FilingDownloadStatus.FAILED
             else:
+                # Mock documents carry no event row, so the portal's own name is kept.
                 name = re.sub(r'[^\w. -]', '_', original.replace('\\', '/').split('/')[-1]) or "Document"
-                target = folder / f"{Path(name).stem[:90]}--{hashlib.sha256(identity.encode()).hexdigest()[:16]}{Path(name).suffix}"
+                events = folder / "Case Events"
+                events.mkdir(parents=True, exist_ok=True)
+                target = events / name
                 version = 1
                 while target.exists():
                     version += 1
-                    target = folder / f"{Path(name).stem}--{hashlib.sha256(identity.encode()).hexdigest()[:16]} v{version:02d}{Path(name).suffix}"
-                staging = folder / f".prose-{uuid.uuid4().hex}.part"
+                    target = events / f"{Path(name).stem} v{version:02d}{Path(name).suffix}"
+                staging = events / f".prose-{uuid.uuid4().hex}.part"
                 try:
                     with staging.open("xb") as output:
                         output.write(data)
@@ -2202,9 +2231,10 @@ def _mock_download_entries(portal, number, folder, progress, stop):
                         os.link(staging, target)
                 finally:
                     staging.unlink(missing_ok=True)
-                entry = dict(status="saved", original_filename=original, saved_filename=target.name,
+                entry = dict(status="saved", original_filename=original, saved_filename=f"Case Events/{target.name}",
                              size=len(data), sha256=hashlib.sha256(data).hexdigest())
                 status = FilingDownloadStatus.SAVED
+                _mock_index(dest, number, case, "Case Event", original, target, data)
         if status in (FilingDownloadStatus.FAILED, FilingDownloadStatus.UNAVAILABLE):
             entry = dict(status=status.value, original_filename=original, saved_filename="", size=0, sha256="", error=error)
         manifest["documents"][identity] = entry

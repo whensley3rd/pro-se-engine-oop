@@ -8,11 +8,12 @@ import json
 import mimetypes
 import os
 import re
+import csv
 import uuid
 import zipfile
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
 from contracts import (
@@ -22,6 +23,18 @@ from contracts import (
 )
 
 
+# The original engine's case tree and catalog (pro-se-litigation-engine
+# app/filestore.py FOLDER_MAP and CSV_FIELDS), so both engines' output merges.
+CASE_FILE_INDEX = "Case File Index.csv"
+_INDEX_FIELDS = (
+    "CaseNumber", "County", "Caption", "Category", "EventDate", "EventIndex",
+    "Description", "CreatedDateTime", "JudicialOfficer", "FilingParty",
+    "DownloadedDateTime", "SourceUrl", "LocalPath", "SHA256",
+)
+_EVENTS_DIR = "Case Events"
+_HEARINGS_DIR = "Hearings/Notices & Orders"
+
+
 @dataclass(frozen=True)
 class _PortalDocument:
     identity: str
@@ -29,7 +42,13 @@ class _PortalDocument:
     token: str
     url: str = ""
     unavailable: str = ""
-    title: str = ""
+    title: str = ""            # "YYYY-MM-DD <event name>", or "" when the row could not be read
+    section: str = ""          # "#hearings" files under Hearings/Notices & Orders
+    event_date: str = ""       # the portal's own m/d/yyyy text; the rest feed Case File Index.csv
+    event_index: str = ""
+    created: str = ""
+    filed_by: str = ""
+    officer: str = ""
 
 
 @dataclass(frozen=True)
@@ -95,8 +114,19 @@ def _event_title(date: str, kind: str, description: str) -> str:
     return f"{year}-{int(month):02d}-{int(day):02d} {label}"
 
 
+def _case_title(title: str, case_number: str) -> str:
+    """'YYYY-MM-DD Case No. <case> <event name>' from an event title, or ''."""
+    if not title:
+        return ""
+    return f"{title[:10]} Case No. {case_number} {title[11:]}"
+
+
+def _subdir(document: _PortalDocument) -> str:
+    return _HEARINGS_DIR if document.section == "#hearings" else _EVENTS_DIR
+
+
 def _safe_stem(stem: str) -> str:
-    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem)[:120].strip(" .")
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem)[:150].strip(" .")
     if re.fullmatch(r"(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", stem):
         stem = "_" + stem
     return stem
@@ -184,9 +214,8 @@ class _CaseFileStore:
         entry = self.manifest["documents"].get(identity)
         if not isinstance(entry, dict) or entry.get("status") != Status.SAVED.value:
             return None
-        name = entry.get("saved_filename", "")
-        target = self.folder / name
-        if not name or Path(name).name != name or "\\" in name or target.is_symlink():
+        target = self._inside(entry.get("saved_filename", ""))
+        if target is None or target.is_symlink():
             return None
         try:
             data = target.read_bytes()
@@ -197,20 +226,32 @@ class _CaseFileStore:
             return None
         return entry
 
+    def _inside(self, name: str) -> Path | None:
+        """``name`` as a file under this case folder: relative, '/'-separated,
+        at most two folders deep, no '..'. Anything else is not ours."""
+        path = PurePosixPath(name)
+        if (not name or "\\" in name or path.is_absolute() or len(path.parts) > 3
+                or any(part in ("", ".", "..") for part in path.parts)):
+            return None
+        return self.folder.joinpath(*path.parts)
+
     def rename(self, document: _PortalDocument, entry: dict) -> dict:
-        """Move a verified file saved under an older naming scheme to its event name."""
-        if not document.title:
+        """Move a verified file saved under an older name to its event name."""
+        title = _case_title(document.title, self.case_number)
+        if not title:
             return entry
         current = entry["saved_filename"]
-        wanted = _filename(entry["original_filename"], document.title, entry.get("content_type", "application/octet-stream"))
+        subdir = _subdir(document)
+        wanted = _filename(entry["original_filename"], title, entry.get("content_type", "application/octet-stream"))
         stem, suffix = Path(wanted).stem, Path(wanted).suffix
-        if current == wanted or re.fullmatch(re.escape(stem) + r" v\d{2,}" + re.escape(suffix), current):
+        if re.fullmatch(re.escape(f"{subdir}/{stem}") + r"(?: v\d{2,})?" + re.escape(suffix), current):
             return entry
         try:
-            target = _publish(self.folder / current, self.folder, wanted)
+            (self.folder / subdir).mkdir(parents=True, exist_ok=True)
+            target = _publish(self.folder.joinpath(*PurePosixPath(current).parts), self.folder / subdir, wanted)
         except OSError as exc:
             raise StorageError(f"document_rename:{exc}") from exc
-        entry = {**entry, "saved_filename": target.name}
+        entry = {**entry, "saved_filename": f"{subdir}/{target.name}", "indexed": False}
         self.record(document.identity, entry)
         return entry
 
@@ -249,9 +290,12 @@ class _CaseFileStore:
     def save(self, document: _PortalDocument, payload: _DocumentPayload, stop: Callable | None) -> dict:
         _validate_document(payload)
         original = payload.filename or document.filename
-        filename = _filename(original, document.title, payload.content_type)
-        staging = self.folder / f".prose-{uuid.uuid4().hex}.part"
+        filename = _filename(original, _case_title(document.title, self.case_number), payload.content_type)
+        subdir = _subdir(document)
+        folder = self.folder / subdir
+        staging = folder / f".prose-{uuid.uuid4().hex}.part"
         try:
+            folder.mkdir(parents=True, exist_ok=True)
             with staging.open("xb") as output:
                 for start in range(0, len(payload.data), 65536):
                     _stop(stop)
@@ -259,10 +303,11 @@ class _CaseFileStore:
                 output.flush()
                 os.fsync(output.fileno())
             _stop(stop)
-            target = _publish(staging, self.folder, filename)
-            entry ={"status": Status.SAVED.value, "original_filename": original,
-                     "saved_filename": target.name, "size": len(payload.data),
-                     "sha256": hashlib.sha256(payload.data).hexdigest(), "content_type": payload.content_type}
+            target = _publish(staging, folder, filename)
+            entry = {"status": Status.SAVED.value, "original_filename": original,
+                     "saved_filename": f"{subdir}/{target.name}", "size": len(payload.data),
+                     "sha256": hashlib.sha256(payload.data).hexdigest(), "content_type": payload.content_type,
+                     "indexed": False}
             self.record(document.identity, entry)
             return entry
         except OSError as exc:
@@ -271,20 +316,82 @@ class _CaseFileStore:
             staging.unlink(missing_ok=True)
 
 
+class _CaseFileIndex:
+    """``Case File Index.csv`` in the download folder: one appended row per
+    file saved or moved, header written once."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def append(self, row: dict) -> None:
+        try:
+            new = not self.path.exists() or self.path.stat().st_size == 0
+            # utf-8-sig writes the BOM only at the start of the file, so Excel
+            # reads it as UTF-8 and later appends never repeat it.
+            with self.path.open("a", newline="", encoding="utf-8-sig") as output:
+                writer = csv.DictWriter(output, fieldnames=_INDEX_FIELDS, extrasaction="ignore")
+                if new:
+                    writer.writeheader()
+                writer.writerow({field: row.get(field, "") for field in _INDEX_FIELDS})
+        except OSError as exc:
+            raise StorageError(f"case_file_index:{exc}") from exc
+
+
+@dataclass(frozen=True)
+class _CaseInfo:
+    """What the search result list says about a case, for the index."""
+
+    county: str = ""
+    caption: str = ""
+    source_url: str = ""
+
+
 class _FilingBatch:
-    def __init__(self):
+    def __init__(self, index: _CaseFileIndex | None = None):
         self.results: dict[tuple[str, str], FilingDocumentResult] = {}
         self.issues: list[FilingDiscoveryIssue] = []
         self.pagination_error: IncompleteCollectionError | None = None
+        self.index = index
 
-    def process(self, portal: Any, case_number: str, folder: Path, on_progress=None, stop=None) -> None:
+    @staticmethod
+    def _index_row(case_number: str, case: _CaseInfo, category: str, path: Path, sha256: str, **event) -> dict:
+        return {"CaseNumber": case_number, "County": case.county, "Caption": case.caption, "Category": category,
+                "DownloadedDateTime": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "SourceUrl": case.source_url, "LocalPath": str(path), "SHA256": sha256, **event}
+
+    def index_docket(self, case_number: str, case: _CaseInfo, path: Path, sha256: str) -> None:
+        """Catalog a docket PDF just saved. A failed write is a discovery issue."""
+        if self.index is None:
+            return
+        try:
+            self.index.append(self._index_row(case_number, case, "Docket", path, sha256,
+                                              Description="Register of Actions"))
+        except StorageError as exc:
+            self.issues.append(FilingDiscoveryIssue(case_number, str(exc), "index"))
+
+    def _index_document(self, store: _CaseFileStore, case: _CaseInfo, doc: _PortalDocument, entry: dict) -> dict:
+        """Catalog a saved or moved document once; retried on later runs until it succeeds."""
+        if self.index is None or entry.get("indexed", True):
+            return entry
+        self.index.append(self._index_row(
+            store.case_number, case, "Hearing" if doc.section == "#hearings" else "Case Event",
+            store.folder.joinpath(*PurePosixPath(entry["saved_filename"]).parts), entry["sha256"],
+            EventDate=doc.event_date, EventIndex=doc.event_index,
+            Description=doc.title[11:] if doc.title else entry.get("original_filename", doc.filename),
+            CreatedDateTime=doc.created, JudicialOfficer=doc.officer, FilingParty=doc.filed_by))
+        entry = {**entry, "indexed": True}
+        store.record(doc.identity, entry)
+        return entry
+
+    def process(self, portal: Any, case_number: str, folder: Path, on_progress=None, stop=None,
+                case: _CaseInfo = _CaseInfo()) -> None:
         seen = set()
         first_issue = len(self.issues)
         try:
             with _CaseFileStore(folder, case_number) as store:
                 store.discovery("running")
                 try:
-                    self._collect_case(portal, store, case_number, folder, seen, on_progress, stop)
+                    self._collect_case(portal, store, case_number, folder, seen, on_progress, stop, case)
                 except IncompleteCollectionError as exc:
                     self.pagination_error = self.pagination_error or exc
                     self.issues.append(FilingDiscoveryIssue(case_number, exc.reason, exc.scope, exc.page, exc.diagnostics))
@@ -307,7 +414,7 @@ class _FilingBatch:
         except (StorageError, OSError) as exc:
             self.issues.append(FilingDiscoveryIssue(case_number, str(exc), "documents"))
 
-    def _collect_case(self, portal, store, case_number, folder, seen, on_progress, stop):
+    def _collect_case(self, portal, store, case_number, folder, seen, on_progress, stop, case):
         for doc in portal.iter_documents(case_number, on_progress, stop):
             _stop(stop)
             if not doc.identity:
@@ -336,6 +443,11 @@ class _FilingBatch:
                 status, error = Status.UNAVAILABLE, str(exc)
             except (PortalError, StorageError, OSError) as exc:
                 error = str(exc)
+            if entry and status in (Status.SAVED, Status.PRESENT):
+                try:
+                    entry = self._index_document(store, case, doc, entry)
+                except StorageError as exc:  # the file is saved; only its catalog row is missing
+                    self.issues.append(FilingDiscoveryIssue(case_number, str(exc), "index"))
             if status in (Status.UNAVAILABLE, Status.FAILED):
                 store.record(doc.identity, {"status": status.value, "original_filename": doc.filename,
                                             "saved_filename": "", "size": 0, "sha256": "", "error": error})

@@ -248,11 +248,11 @@ def test_print_dockets_skips_a_case_that_already_has_a_docket(world, tmp_path: P
     dest.mkdir()
 
     result = searcher.print_dockets(session, case.id, search.id, str(dest))
-    case_dir = dest / "Cases" / "CaseNo20CVD006144-590"
+    case_dir = dest / "Case No. 20CVD006144-590" / "Docket"
     files = sorted(p.name for p in case_dir.glob("*.pdf"))
     assert (result.saved, result.failed, result.dest_folder) == (1, 0, str(dest))
     assert result.finished_at.tzinfo is not None
-    assert len(files) == 1 and files[0].endswith("-Docket-CaseNo20CVD006144-590.pdf")
+    assert len(files) == 1 and files[0].endswith(" Case No. 20CVD006144-590 Docket.pdf")
     assert (case_dir / files[0]).read_bytes().startswith(b"%PDF-")
 
     portal.update("20CVD006144-590", status="Disposed")

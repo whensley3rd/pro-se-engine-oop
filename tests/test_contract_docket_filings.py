@@ -41,11 +41,11 @@ def test_attorney_multiple_cases_originals_manifest_and_independent_docket_resum
     assert result.filings.complete
     for doc in result.filings.documents:
         target = Path(doc.saved_path)
-        assert target.parent.name == "CaseFiles"
+        assert target.parent.name == "Case Events" and target.parent.parent.name.startswith("Case No. ")
         assert target.read_bytes() == _simple_pdf([doc.document_id])
         assert hashlib.sha256(target.read_bytes()).hexdigest() == doc.sha256
-        manifest = json.loads((target.parent / ".prose-case-files.json").read_text())
-        assert manifest["documents"][doc.document_id]["saved_filename"] == target.name
+        manifest = json.loads((target.parent.parent / ".prose-case-files.json").read_text())
+        assert manifest["documents"][doc.document_id]["saved_filename"] == f"Case Events/{target.name}"
     second = run(world, tmp_path)
     assert second.filings.already_present == 2 and second.filings.saved == 0
     publish(world, "new")
@@ -125,7 +125,7 @@ def test_old_print_result_positional_constructor_remains_valid_and_reports_unatt
 def test_zero_document_cases_write_completed_discovery_ledger(world, tmp_path):
     result = run(world, tmp_path)
     assert result.filings.complete and result.filings.discovered == 0
-    ledgers = list(tmp_path.glob('Cases/*/CaseFiles/.prose-case-files.json'))
+    ledgers = list(tmp_path.glob('Case No. */.prose-case-files.json'))
     assert len(ledgers) == 2
     for path in ledgers:
         data = json.loads(path.read_text())
@@ -138,7 +138,7 @@ def test_discovery_failure_before_first_document_is_durable(world, tmp_path):
     world[1].discovery_failures.add('20CVD006144-590')
     with pytest.raises(IncompleteCollectionError):
         run(world, tmp_path)
-    ledger = tmp_path / 'Cases/CaseNo20CVD006144-590/CaseFiles/.prose-case-files.json'
+    ledger = tmp_path / 'Case No. 20CVD006144-590/.prose-case-files.json'
     data = json.loads(ledger.read_text())
     assert data['documents'] == {}
     assert data['discovery']['status'] == 'incomplete'
@@ -155,6 +155,28 @@ def test_cancel_before_first_filing_is_durable_in_ledger(world, tmp_path):
     with pytest.raises(SearchAbortedError) as caught:
         run(world, tmp_path, on_progress=progress, stop=lambda: cancel)
     assert caught.value.print_result.filings.saved == 0
-    ledger = tmp_path / 'Cases/CaseNo20CVD006144-590/CaseFiles/.prose-case-files.json'
+    ledger = tmp_path / 'Case No. 20CVD006144-590/.prose-case-files.json'
     assert json.loads(ledger.read_text())['discovery']['status'] == 'cancelled'
-    assert not list(ledger.parent.glob('*.pdf'))
+    assert not list(ledger.parent.glob('Case Events/*.pdf'))
+
+
+def test_original_engine_layout_and_case_file_index(world, tmp_path):
+    """Case No. <case>/Docket and /Case Events, plus the original Case File Index.csv."""
+    import csv
+    publish(world)
+    result = run(world, tmp_path)
+    dockets = sorted(tmp_path.glob("Case No. */Docket/* Case No. * Docket.pdf"))
+    assert [p.parent.parent.name for p in dockets] == ["Case No. 20CVD006144-590", "Case No. 21CVD000001-590"]
+    (doc,) = result.filings.documents
+    with (tmp_path / "Case File Index.csv").open(encoding="utf-8-sig", newline="") as source:
+        rows = list(csv.DictReader(source))
+    assert list(rows[0]) == ["CaseNumber", "County", "Caption", "Category", "EventDate", "EventIndex",
+                             "Description", "CreatedDateTime", "JudicialOfficer", "FilingParty",
+                             "DownloadedDateTime", "SourceUrl", "LocalPath", "SHA256"]
+    assert sorted(r["Category"] for r in rows) == ["Case Event", "Docket", "Docket"]
+    (event,) = [r for r in rows if r["Category"] == "Case Event"]
+    assert (event["CaseNumber"], Path(event["LocalPath"]), event["SHA256"]) == (
+        "20CVD006144-590", Path(doc.saved_path), doc.sha256)
+    run(world, tmp_path)  # nothing new saved, nothing new cataloged
+    with (tmp_path / "Case File Index.csv").open(encoding="utf-8-sig", newline="") as source:
+        assert len(list(csv.DictReader(source))) == 3

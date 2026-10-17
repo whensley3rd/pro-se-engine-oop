@@ -614,7 +614,7 @@ def test_docket_visible_controls_save_run_and_download_at_minimum_size(harness, 
     screen._dest.insert(0, str(harness.tmp))
     screen._download_dockets.invoke()
     assert "1 saved" in window._status.get()
-    assert list((harness.tmp / "Cases" / "CaseNo20CVD006144-590").glob("*.pdf"))
+    assert list((harness.tmp / "Case No. 20CVD006144-590" / "Docket").glob("*.pdf"))
 
 
 def test_docket_save_run_changes_and_delete(harness: Harness):
@@ -655,7 +655,7 @@ def test_docket_save_run_changes_and_delete(harness: Harness):
     screen._dest.insert(0, str(harness.tmp))
     screen._on_print()
     assert "1 saved" in window._status.get()
-    assert list((harness.tmp / "Cases" / "CaseNo20CVD006144-590").glob("*-Docket-CaseNo20CVD006144-590.pdf"))
+    assert list((harness.tmp / "Case No. 20CVD006144-590" / "Docket").glob("* Case No. 20CVD006144-590 Docket.pdf"))
 
     screen._confirm = lambda _q: False
     screen._on_delete()

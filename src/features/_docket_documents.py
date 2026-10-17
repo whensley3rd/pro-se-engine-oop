@@ -93,7 +93,18 @@ _DOCUMENTS_JS = r"""({section, stamp}) => {
             if(/^(?:a\s+document\s+is|documents\s+are)\s+available|^click\s+here/i.test(line)) continue;
             heading.push(line);
         }
+        // Catalog fields: Created time, Filed By parties, judicial officer.
+        const lines=eventText.split('\n').map(s=>s.trim()).filter(Boolean);
+        const created=(lines.map(l=>l.match(/^Created\s*:\s*(.+)$/i)).find(Boolean) || [])[1] || '';
+        const filedBy=[];
+        const filedAt=lines.findIndex(l=>/^Filed\s+By\s*:/i.test(l));
+        if(filedAt>=0) for(const line of [lines[filedAt].replace(/^Filed\s+By\s*:\s*/i,''), ...lines.slice(filedAt+1)]) {
+            if(/^(?:Against|Party|Created)\s*:|^Index\s*#/i.test(line)) break;
+            if(line) filedBy.push(line.replace(/\s*;\s*$/,''));
+        }
+        const officer=((heading[0] || '').match(/\(Judicial Officer:\s*([^)]*)\)/i) || [])[1] || '';
         documents.push({token,href,identity,expression,filename,event_date:eventDate,
+            event_created:created,event_filed_by:filedBy.join('; '),event_officer:officer.trim(),
             event_type:(heading[0] || '').replace(/\s*\(Judicial Officer:[^)]*\)\s*$/i,''),
             event_description:heading[1] || '',
             event_text:eventText,event_index:indexes.length===1 ? indexes[0][1] : '',section,
@@ -226,7 +237,9 @@ class _DocumentBrowser:
                 continue
             title = _event_title(item.get("event_date", ""), item.get("event_type", ""), item.get("event_description", ""))
             yield _PortalDocument(identity, item["filename"], item["token"], item.get("href", ""),
-                                  item.get("unavailable", ""), title)
+                                  item.get("unavailable", ""), title, section,
+                                  item.get("event_date", ""), item.get("event_index", ""), item.get("event_created", ""),
+                                  item.get("event_filed_by", ""), item.get("event_officer", ""))
 
     def _expand_lazy(self, section, stamp, uncertain, stop):
         page = self.portal._page

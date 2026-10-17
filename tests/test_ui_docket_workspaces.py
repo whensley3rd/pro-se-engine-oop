@@ -41,7 +41,7 @@ def test_named_workspace_attorney_search_and_downloads_multiple_cases(harness, m
         screen._dest.insert(0, str(harness.tmp)); screen._on_print()
         pump(win, lambda: not screen.busy)
         assert 'Filings: 2 discovered, 2 saved' in win._status.get()
-        assert len(list(harness.tmp.glob('Cases/*/CaseFiles/*.pdf'))) == 2
+        assert len(list(harness.tmp.glob('Case No. */Case Events/*.pdf'))) == 2
         assert params and all(p.bar_number == '12345' and p.case_number == '' for p in params)
         assert win._case_box.get() == 'Bannon'
         assert screen._state.get() == 'North Carolina'

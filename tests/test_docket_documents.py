@@ -386,7 +386,7 @@ def test_attorney_bar_search_two_party_pages_inner_pages_downloads_all_originals
         saved = searcher.save_search(session, case.id, "attorney", SearchParams(SearchMode.ATTORNEY, bar_number="12345"))
         result = searcher.print_dockets(session, case.id, saved.id, str(tmp_path))
         assert result.saved == 6 and result.filings.saved == 6 and result.filings.complete
-        assert len(list(tmp_path.glob("Cases/*/CaseFiles/*.pdf"))) == 6
+        assert len(list(tmp_path.glob("Case No. */Case Events/*.pdf"))) == 6
         assert all(Path(d.saved_path).read_bytes() == original for d in result.filings.documents)
     finally:
         searcher._close(); cases._close(); auth._close()
@@ -428,26 +428,89 @@ def test_filename_uses_event_title_and_falls_back_without_hash():
     assert _filename("Complaint.pdf", "", "application/pdf") == "Complaint.pdf"
     assert _filename("", "", "application/pdf") == "Document.pdf"
     assert _filename("CON.pdf", "", "application/pdf") == "_CON.pdf"
-    assert len(_filename("x.pdf", "2024-08-05 " + "y" * 300, "application/pdf")) == 124
+    assert len(_filename("x.pdf", "2024-08-05 " + "y" * 300, "application/pdf")) == 154
 
 
 def test_same_event_name_gets_version_suffix_and_old_names_are_renamed(tmp_path):
-    folder = tmp_path / "CaseFiles"
+    folder = tmp_path / "Case No. C1"
     pdf = _simple_pdf(["filing"])
     with _CaseFileStore(folder, "C1") as store:
         first = store.save(_PortalDocument("a", "x", "", title="2025-04-22 Injunction"), _DocumentPayload(pdf, "", "application/pdf"), None)
         second = store.save(_PortalDocument("b", "x", "", title="2025-04-22 Injunction"), _DocumentPayload(pdf, "", "application/pdf"), None)
         old = store.save(_PortalDocument("c", "Document", ""), _DocumentPayload(pdf, "", "application/pdf"), None)
-    assert (first["saved_filename"], second["saved_filename"], old["saved_filename"]) == (
-        "2025-04-22 Injunction.pdf", "2025-04-22 Injunction v02.pdf", "Document.pdf")
+        hearing = store.save(_PortalDocument("h", "x", "", title="2025-04-21 Order", section="#hearings"),
+                             _DocumentPayload(pdf, "", "application/pdf"), None)
+    assert (first["saved_filename"], second["saved_filename"], old["saved_filename"], hearing["saved_filename"]) == (
+        "Case Events/2025-04-22 Case No. C1 Injunction.pdf", "Case Events/2025-04-22 Case No. C1 Injunction v02.pdf",
+        "Case Events/Document.pdf", "Hearings/Notices & Orders/2025-04-21 Case No. C1 Order.pdf")
     with _CaseFileStore(folder, "C1") as store:
         renamed = store.rename(_PortalDocument("c", "Document", "", title="2024-08-05 Order"), store.verified("c"))
         # Already-versioned names under the right event name are left alone.
         assert store.rename(_PortalDocument("b", "x", "", title="2025-04-22 Injunction"), store.verified("b")) == store.verified("b")
-    assert renamed["saved_filename"] == "2024-08-05 Order.pdf"
-    assert (folder / "2024-08-05 Order.pdf").read_bytes() == pdf and not (folder / "Document.pdf").exists()
+    assert renamed["saved_filename"] == "Case Events/2024-08-05 Case No. C1 Order.pdf"
+    assert (folder / "Case Events/2024-08-05 Case No. C1 Order.pdf").read_bytes() == pdf
+    assert not (folder / "Case Events/Document.pdf").exists()
     with _CaseFileStore(folder, "C1") as store:
-        assert store.verified("c")["saved_filename"] == "2024-08-05 Order.pdf"
+        assert store.verified("c")["saved_filename"] == "Case Events/2024-08-05 Case No. C1 Order.pdf"
+        # Paths that leave the case folder are never trusted.
+        for bad in ("../x.pdf", "/abs.pdf", "a\\b.pdf", "a/b/c/d.pdf", ""):
+            assert store._inside(bad) is None
+
+
+def test_document_rows_in_case_file_index_with_event_fields(tmp_path):
+    import csv
+    from src.features._docket_files import _CaseFileIndex, _CaseInfo, _FilingBatch
+    pdf = _simple_pdf(["filing"])
+    doc = _PortalDocument("d1", "x", "", title="2025-10-10 Amended Pleading - Motion to Show Cause",
+                          event_date="10/10/2025", event_index="20", created="10/10/2025 8:16 AM",
+                          filed_by="Attorney Dant, Taylor Morgan; Defendant Dant, Taylor", officer="")
+
+    class Portal:
+        def iter_documents(self, number, on_progress=None, stop=None):
+            yield doc
+
+        def download_document(self, document, stop=None):
+            return _DocumentPayload(pdf, "", "application/pdf")
+
+    index = tmp_path / "Case File Index.csv"
+    case = _CaseInfo("Wake", "The North Carolina State Bar VS Taylor Morgan Dant", "https://portal/case")
+    _FilingBatch(_CaseFileIndex(index)).process(Portal(), "25CV011675-910", tmp_path / "Case No. 25CV011675-910", case=case)
+    _FilingBatch(_CaseFileIndex(index)).process(Portal(), "25CV011675-910", tmp_path / "Case No. 25CV011675-910", case=case)
+    with index.open(encoding="utf-8-sig", newline="") as source:
+        (row,) = list(csv.DictReader(source))  # the second run found it present: no duplicate row
+    assert {k: row[k] for k in ("CaseNumber", "County", "Caption", "Category", "EventDate", "EventIndex",
+                                "Description", "CreatedDateTime", "FilingParty", "SourceUrl")} == {
+        "CaseNumber": "25CV011675-910", "County": "Wake", "Caption": "The North Carolina State Bar VS Taylor Morgan Dant",
+        "Category": "Case Event", "EventDate": "10/10/2025", "EventIndex": "20",
+        "Description": "Amended Pleading - Motion to Show Cause", "CreatedDateTime": "10/10/2025 8:16 AM",
+        "FilingParty": "Attorney Dant, Taylor Morgan; Defendant Dant, Taylor", "SourceUrl": "https://portal/case"}
+    assert Path(row["LocalPath"]).name == "2025-10-10 Case No. 25CV011675-910 Amended Pleading - Motion to Show Cause.pdf"
+
+
+def test_locked_case_file_index_is_an_issue_and_the_row_is_retried(tmp_path, monkeypatch):
+    import csv
+    from contracts import StorageError
+    from src.features._docket_files import _CaseFileIndex, _FilingBatch
+    doc = _PortalDocument("d1", "x", "", title="2024-08-05 Order")
+
+    class Portal:
+        def iter_documents(self, number, on_progress=None, stop=None):
+            yield doc
+
+        def download_document(self, document, stop=None):
+            return _DocumentPayload(_simple_pdf(["o"]), "", "application/pdf")
+
+    index = _CaseFileIndex(tmp_path / "Case File Index.csv")
+    real = _CaseFileIndex.append
+    monkeypatch.setattr(_CaseFileIndex, "append", lambda self, row: (_ for _ in ()).throw(StorageError("case_file_index:locked")))
+    first = _FilingBatch(index); first.process(Portal(), "C1", tmp_path / "Case No. C1")
+    assert first.report().saved == 1 and not first.report().complete
+    assert first.report().issues[0].reason == "case_file_index:locked"
+    monkeypatch.setattr(_CaseFileIndex, "append", real)
+    second = _FilingBatch(index); second.process(Portal(), "C1", tmp_path / "Case No. C1")
+    assert second.report().already_present == 1 and second.report().complete
+    with (tmp_path / "Case File Index.csv").open(encoding="utf-8-sig", newline="") as source:
+        assert len(list(csv.DictReader(source))) == 1
 
 
 _GROWING_EVENTS = """<section id="case-events"></section><section id="hearings"><div class="roa-pad-0"></div></section>
@@ -511,3 +574,14 @@ def test_live_layout_rows_beside_the_section_title_bar_are_found(portal):
     assert [d.title for d in docs] == ["2025-10-10 Amended Pleading - Motion to Show Cause"]
     snapshot = portal._page.evaluate(_DOCUMENTS_JS, {"section": "#case-events", "stamp": "x"})
     assert not any("ncrypted" in key for key in snapshot["documents"][0]["identity"])
+
+
+def test_event_rows_give_catalog_fields(portal):
+    from src.features._docket_documents import _DOCUMENTS_JS
+    portal._page.set_content((Path(__file__).parent / "fixtures/roa_event_rows.html").read_text())
+    docs = portal._page.evaluate(_DOCUMENTS_JS, {"section": "#case-events", "stamp": "t"})["documents"]
+    first, injunction = docs[0], docs[3]
+    assert (first["event_created"], first["event_filed_by"], first["event_index"]) == (
+        "10/10/2025 8:16 AM", "Attorney Dant, Taylor Morgan", "20")
+    assert (injunction["event_type"], injunction["event_officer"]) == ("Injunction", "HICKS, GEORGE R, III")
+    assert injunction["event_filed_by"] == "Plaintiff The North Carolina State Bar"

@@ -25,7 +25,7 @@ from contracts import (
     Session,
 )
 
-from src.ui.screens.base import Field, Screen, Shell, Table, fmt_date, fmt_dt, parse_date
+from src.ui.screens.base import Field, Screen, Shell, Table, bring_to_front, fmt_date, fmt_dt, parse_date
 from src.ui.errors import describe_error
 
 _PHASES = {DOCKET_PHASE_SEARCH: "Searching the portal", DOCKET_PHASE_CASE: "Fetching case", DOCKET_PHASE_DOWNLOAD: "Saving docket", DOCKET_PHASE_DOCUMENT: "Saving filing"}
@@ -615,6 +615,9 @@ class DocketScreen(Screen):
 
     def _on_captcha(self) -> None:
         """Blocks until the human says the CAPTCHA in the browser is solved."""
+        # Behind Chrome the prompt went unseen and the run looked stalled.
+        self._status("Waiting for you: solve the CAPTCHA in Chrome, then click OK in the prompt.")
+        bring_to_front(self.root)
         messagebox.showinfo(
             "CAPTCHA required",
             "The portal is showing a CAPTCHA. Solve it in the browser window, then click OK to continue.",
