@@ -579,6 +579,34 @@ def test_case_without_financial_information_settles_once_the_page_stops_changing
     assert time.monotonic() - started >= 1.2 + 0.6  # four more batches, then the quiet window
 
 
+def test_case_with_no_hearings_is_complete_once_the_page_settles(portal):
+    """Live: 21CVS016535-910 and three other Bannon cases have no hearings, so
+    the page has no Hearings section. That is not a section that failed to load."""
+    _waiting_portal(portal, extra=0, cap=10)
+    portal._page.set_content(_GROWING_EVENTS.replace("LIMIT", "3")
+                             .replace('<section id="hearings"><div class="roa-pad-0"></div></section>', ""))
+    docs = list(_DocumentBrowser(portal).iter_case("C1"))
+    assert [d.title.split()[-1] for d in docs] == ["1", "2", "3"]
+
+
+def test_missing_case_events_is_still_incomplete(portal):
+    _waiting_portal(portal, extra=0, cap=10)
+    portal._page.set_content('<section id="hearings"><div class="roa-pad-0"></div></section>'
+                             '<div><h3>Financial Information</h3></div>')
+    with pytest.raises(IncompleteCollectionError) as caught:
+        list(_DocumentBrowser(portal).iter_case("C1"))
+    assert (caught.value.scope, caught.value.reason) == ("#case-events", "document_section_missing")
+
+
+def test_no_hearings_section_on_an_unsettled_page_is_still_incomplete(portal):
+    _waiting_portal(portal, extra=0, cap=1.0)
+    portal._page.set_content(_GROWING_EVENTS.replace("LIMIT", "100000")
+                             .replace('<section id="hearings"><div class="roa-pad-0"></div></section>', ""))
+    with pytest.raises(IncompleteCollectionError) as caught:
+        list(_DocumentBrowser(portal).iter_case("C1"))
+    assert caught.value.reason == "case_page_not_settled"
+
+
 def test_live_layout_rows_beside_the_section_title_bar_are_found(portal):
     """Live portal: #case-events is the title bar; rows are in its sibling card content."""
     from src.features._docket_documents import _DOCUMENTS_JS
