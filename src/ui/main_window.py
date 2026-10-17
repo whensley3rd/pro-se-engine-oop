@@ -60,6 +60,8 @@ class MainWindow:
         normalizer, classifier, review, docket, mail, scheduler, forms, setup:
             Optional services; a tab appears for each one supplied.
         title: Window title.
+        session: Start signed in with this session instead of showing the
+            login screen (``main.py --no-login``).
     """
 
     def __init__(
@@ -77,6 +79,7 @@ class MainWindow:
         setup: SetupChecker | None = None,
         title: str = "Pro Se Engine",
         docket_worker: DocketWorker | None = None,
+        session: Session | None = None,
     ) -> None:
         self._auth = authenticator
         self._cases = cases
@@ -108,7 +111,12 @@ class MainWindow:
         self._build_login_frame()
         self._build_main_frame()
         self._build_status_bar()
-        self._show_login()
+        if session is None:
+            self._show_login()
+        else:
+            self._session = session
+            self.set_status(f"Welcome, {session.user.username}.")
+            self._show_main()
 
     # ------------------------------------------------------------------ #
     # Public API (what main.py calls)

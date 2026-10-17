@@ -192,6 +192,25 @@ def test_login_logout_flow(window):
     assert window._session is None
 
 
+def test_window_started_with_a_session_skips_the_login_screen():
+    auth = MockAuthenticator()
+    cases = MockCaseRegistry(auth)
+    session = auth.login(DEMO_USERNAME, DEMO_PASSWORD)
+    try:
+        win = MainWindow(authenticator=auth, cases=cases, intake=MockFileIntake(auth, cases), session=session)
+    except tk.TclError as exc:  # no display
+        pytest.skip(f"Tk unavailable: {exc}")
+    win._root.withdraw()
+    try:
+        assert win._session == session
+        assert "Welcome" in win._status.get()
+        assert not win._login_frame.winfo_manager()
+        win._on_logout()
+        assert win._session is None and win._login_frame.winfo_manager()
+    finally:
+        win.destroy()
+
+
 def test_bad_login_stays_on_login_screen(window):
     window._username.insert(0, DEMO_USERNAME)
     window._password.insert(0, "wrong")
