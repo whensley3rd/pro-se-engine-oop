@@ -535,8 +535,9 @@ const timer = setInterval(() => {
 </script>"""
 
 
-def _waiting_portal(portal, extra, cap):
+def _waiting_portal(portal, extra, cap, quiet=0.5):
     portal._SETTLE_EXTRA_S, portal._SETTLE_MAX_S, portal._SETTLE_POLL_S = extra, cap, 0.05
+    portal._SETTLE_QUIET_S = quiet
     portal._open_case = lambda number: setattr(portal, "_case_settled", portal._wait_for_case_page())
     return portal
 
@@ -561,6 +562,21 @@ def test_case_page_without_financial_information_is_incomplete_and_not_printed(p
     assert caught.value.reason == "case_page_not_settled"
     with pytest.raises(DocketPortalError, match="case_page_not_settled"):
         portal._do_print_docket("C1")
+
+
+def test_case_without_financial_information_settles_once_the_page_stops_changing(portal):
+    """Live: 21CVS002048-910 has no fees, so no Financial Information section;
+    its page ends at Dispositions and must still be read and printed."""
+    import time
+    _waiting_portal(portal, extra=0, cap=10, quiet=0.6)
+    page = (_GROWING_EVENTS.replace("LIMIT", "5")
+            .replace("<h3>Financial Information</h3>", "<h3>Dispositions</h3>")
+            .replace('<section id="case-events">', '<md-toolbar class="roa-section-header"></md-toolbar><section id="case-events">'))
+    portal._page.set_content(page)
+    started = time.monotonic()
+    docs = list(_DocumentBrowser(portal).iter_case("C1"))
+    assert len(docs) == 5 and docs[-1].title.endswith("Motion 5")
+    assert time.monotonic() - started >= 1.2 + 0.6  # four more batches, then the quiet window
 
 
 def test_live_layout_rows_beside_the_section_title_bar_are_found(portal):

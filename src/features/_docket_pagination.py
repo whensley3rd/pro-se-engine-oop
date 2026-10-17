@@ -208,7 +208,8 @@ class _ScopedPager:
             deadline += time.monotonic() - checkpoint_started
             remaining = int((deadline - time.monotonic()) * 1000)
             if remaining <= 0:
-                raise self.timeout_error()
+                # Playwright's TimeoutError requires a message argument.
+                raise self.timeout_error(f"render_wait_timeout:{self.owner.get('id')}")
             try:
                 self.page.wait_for_function(expression, arg=arg, timeout=min(250, remaining))
                 self.checkpoint()

@@ -383,3 +383,18 @@ def test_human_captcha_wait_does_not_spend_navigation_timeout(monkeypatch):
                          human_gate, lambda: None, TimeoutError, timeout_ms=1000)
     pager.wait("render-ready", {})
     assert len(polls) == 2
+
+
+def test_render_wait_timeout_raises_playwrights_own_timeout_error():
+    # Live: Playwright's TimeoutError needs a message; a bare call raised
+    # TypeError and dropped the whole case's document discovery.
+    from playwright.sync_api import TimeoutError as PWTimeout
+
+    class NeverReady:
+        def wait_for_function(self, expression, *, arg, timeout):
+            raise PWTimeout("not yet")
+
+    pager = _ScopedPager(NeverReady(), {"id": "case-events", "kind": "documents"},
+                         lambda: None, lambda: None, PWTimeout, timeout_ms=1)
+    with pytest.raises(PWTimeout, match="render_wait_timeout:case-events"):
+        pager.wait("render-ready", {})

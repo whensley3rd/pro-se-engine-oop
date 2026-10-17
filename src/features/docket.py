@@ -1013,6 +1013,18 @@ _ROA_LABEL_SELECTOR = ".roa-label"
 # "Financial Information" is the last section Tyler renders on a case page;
 # once its heading is on the page the sections above it have loaded.
 _CASE_PAGE_END_JS = r"""() => /^\s*Financial Information\s*$/im.test(document.body ? document.body.innerText : '')"""
+# Live: cases with no fees (e.g. 21CVS002048-910) have no Financial Information
+# section at all; their page ends at Dispositions. Those are settled once the
+# section cards are present, nothing is loading, and the page stops changing.
+_CASE_PAGE_SIGNATURE_JS = r"""() => {
+    const body = document.body;
+    if (!body) return null;
+    const busy = !!document.querySelector('[aria-busy="true"]') ||
+        Array.from(document.querySelectorAll('.k-loading-mask, md-progress-circular, md-progress-linear'))
+            .some(el => el.getClientRects().length);
+    return {sections: document.querySelectorAll('.roa-section-header').length, busy,
+            signature: body.innerText.length + ':' + body.getElementsByTagName('*').length};
+}"""
 _ROA_SECTIONS = ("#case-events", "#hearings")
 # Live portal: the id is on the section title bar and rows are in the sibling
 # .roa-section-content; older markup nests the rows under the id itself.
@@ -1121,6 +1133,7 @@ class _PlaywrightPortal(_Portal):
 
     # Case page wait (see _wait_for_case_page).
     _SETTLE_EXTRA_S = 3.0
+    _SETTLE_QUIET_S = 5.0
     _SETTLE_MAX_S = 45.0
     _SETTLE_POLL_S = 0.25
 
@@ -1385,20 +1398,29 @@ class _PlaywrightPortal(_Portal):
     def _wait_for_case_page(self) -> bool:
         """Wait for the "Financial Information" heading, the last section of
         the case page, then ``_SETTLE_EXTRA_S`` more before anything reads or
-        prints it. ``False`` if the heading does not appear within
+        prints it. A case without that section is settled once its section
+        cards are present, nothing is loading, and the page has not changed for
+        ``_SETTLE_QUIET_S``. ``False`` if neither happens within
         ``_SETTLE_MAX_S``. Time spent on a human CAPTCHA is not counted."""
         page = self._page
         deadline = time.monotonic() + self._SETTLE_MAX_S
+        last, quiet_since = None, None
         while True:
             started = time.monotonic()
             self._handle_captcha()
             deadline += time.monotonic() - started
             if page.evaluate(_CASE_PAGE_END_JS):
+                time.sleep(self._SETTLE_EXTRA_S)
                 break
-            if time.monotonic() >= deadline:
+            state = page.evaluate(_CASE_PAGE_SIGNATURE_JS) or {}
+            now = time.monotonic()
+            if not state.get("sections") or state.get("busy") or state.get("signature") != last:
+                last, quiet_since = state.get("signature"), now
+            elif now - quiet_since >= self._SETTLE_QUIET_S:
+                break  # already quiet for longer than the extra wait
+            if now >= deadline:
                 return False
             time.sleep(self._SETTLE_POLL_S)
-        time.sleep(self._SETTLE_EXTRA_S)
         self._handle_captcha()
         return True
 
