@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B tools/agent-guardrails/emit_guardrails.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
