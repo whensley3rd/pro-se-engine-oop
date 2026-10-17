@@ -11,13 +11,14 @@ from typing import Protocol
 
 from contracts import Progress, ProgressCallback, Session
 
-from src.ui.widgets import Field, Table, fmt_date, fmt_dt, parse_date, parse_int, split_list
+from src.ui.widgets import Field, Table, bring_to_front, fmt_date, fmt_dt, parse_date, parse_int, split_list
 
 __all__ = [
     "Shell",
     "Screen",
     "Table",
     "Field",
+    "bring_to_front",
     "fmt_dt",
     "fmt_date",
     "parse_date",
