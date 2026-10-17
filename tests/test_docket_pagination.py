@@ -128,6 +128,20 @@ def test_portal_stale_widget_total_does_not_confuse_party_count_with_unique_case
     assert page.evaluate("trace") == [["Grid",2]]
 
 
+def test_widget_without_page_size_does_not_fail_a_single_party(page):
+    # Live: one attorney card whose list widget answers pageSize() with nothing,
+    # so Number(undefined) gave a NaN size and a row_count_mismatch on 1 vs nan.
+    load(page, [[party("a", [f"CASE{i}" for i in range(6)])]])
+    page.evaluate("""() => {
+        const root=document.getElementById('Grid');
+        root._data={kendoListView:{dataSource:{page:()=>1,pageSize:()=>undefined,total:()=>1}}};
+        window.jQuery=el=>({data:key=>key ? (el._data||{})[key] : (el._data||{})});
+    }""")
+    result = collect(page)
+    assert result.issue is None
+    assert len(result.rows) == 6
+
+
 def test_count_diagnostics_are_scoped_raw_party_listings_and_unique_cases(page):
     load(page, [[party(str(i), [f"CASE{i % 6}"]) for i in range(10)]], total=15, size=12)
     result = collect(page)

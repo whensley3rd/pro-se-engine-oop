@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -90,7 +91,9 @@ const count = arg.kind === 'parties' ? cards.length :
 const selectedIndex = selected ? Number(selected.getAttribute('data-page') || selected.textContent.trim()) : null;
 const rangeSize = range ? (selectedIndex > 1 ? (Number(range[1]) - 1) / (selectedIndex - 1) :
     Number(range[2]) - Number(range[1]) + 1) : null;
-const size = ds ? Number(ds.pageSize()) : (sizeInput ? Number(sizeInput.value) : rangeSize);
+// The portal's party list widget can answer pageSize() with nothing (NaN).
+const dsSize = ds ? Number(ds.pageSize()) : NaN;
+const size = Number.isFinite(dsSize) && dsSize >= 1 ? dsSize : (sizeInput ? Number(sizeInput.value) : rangeSize);
 const index = selectedIndex || (ds ? Number(ds.page() || 1) :
     (range && size ? Math.floor((Number(range[1]) - 1) / size) + 1 : null));
 // This portal's dataSource.total() can be 1 despite a correct rendered pager.
@@ -308,6 +311,8 @@ class _ResultCollector:
             current_total = state.get("total")
             count = state.get("count", 0)
             size = state.get("size")
+            if size is not None and not math.isfinite(size):
+                size = None  # NaN passes `not size or size < 1`; treat it as missing
             if state.get("busy") or not state.get("exists") or state.get("index") != index or current_total is None:
                 raise _PaginationFailure(pager.owner["id"], index, "invalid_page_metadata")
             if total is None:
