@@ -6,6 +6,7 @@
     python main.py --workspace D:\\cases  # where normalized case folders go
     python main.py --cdp-url http://127.0.0.1:9222   # the debug Chrome for docket searches
     python main.py --mail-token t.json   # where the Gmail OAuth token is cached
+    python main.py --no-login            # skip the login screen; sign in a local user
 
 Configuration is read here and nowhere else: features and the UI take
 their paths through their constructors and never look at the environment or
@@ -19,7 +20,7 @@ import argparse
 import logging
 from pathlib import Path
 
-from src.container import build_mock, build_production
+from src.container import build_mock, build_production, local_session
 from src.ui import MainWindow
 
 DATA_DIR_NAME = "ProSe Engine"
@@ -27,6 +28,8 @@ DEFAULT_CDP_URL = "http://127.0.0.1:9222"
 #: Where the legacy app cached the Gmail token; keeping it means an existing
 #: consent carries over.
 TOKEN_RELATIVE = Path(".pro-se-litigation-engine") / "gmail_token.json"
+#: ``--no-login`` keeps the local user's generated credentials here, beside the database.
+LOCAL_CREDENTIALS = "local-login.json"
 
 
 def _parse(argv: list[str] | None) -> argparse.Namespace:
@@ -49,6 +52,11 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         "--log", type=Path, default=data_dir / "debug.log",
         help="application log (default: %(default)s; the mock environment logs to stderr)",
     )
+    parser.add_argument(
+        "--no-login", action="store_true",
+        help=f"skip the login screen; sign in a local user whose credentials are kept in {LOCAL_CREDENTIALS} "
+             "beside the database (created on first use)",
+    )
     return parser.parse_args(argv)
 
 
@@ -70,6 +78,10 @@ def main(argv: list[str] | None = None) -> None:
             log_path=args.log,
         )
 
+    session = None
+    if args.no_login:
+        session = local_session(services.authenticator, None if args.mock else args.db.parent / LOCAL_CREDENTIALS)
+
     # 2. Inject them into the UI (The Shell). The notifier has no screen and
     #    is deliberately not passed; the container uses it behind the scheduler.
     app = MainWindow(
@@ -85,6 +97,7 @@ def main(argv: list[str] | None = None) -> None:
         scheduler=services.scheduler,
         forms=services.forms,
         setup=services.setup,
+        session=session,
     )
 
     # 3. Run
