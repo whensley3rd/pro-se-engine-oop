@@ -142,6 +142,21 @@ def test_widget_without_page_size_does_not_fail_a_single_party(page):
     assert len(result.rows) == 6
 
 
+def test_single_party_needs_no_page_size_when_its_pager_has_no_info_or_sizes(page):
+    # Live run 2 also had pager_total=None: the outer pager showed no range text.
+    load(page, [[party("a", [f"CASE{i}" for i in range(6)])]])
+    page.evaluate("""() => {
+        const outer=document.querySelector('#Grid > .k-pager-wrap');
+        outer.querySelectorAll('.k-pager-info, .k-pager-sizes').forEach(el => el.remove());
+        const root=document.getElementById('Grid');
+        root._data={kendoListView:{dataSource:{page:()=>1,pageSize:()=>undefined,total:()=>1}}};
+        window.jQuery=el=>({data:key=>key ? (el._data||{})[key] : (el._data||{})});
+    }""")
+    result = collect(page)
+    assert result.issue is None
+    assert len(result.rows) == 6
+
+
 def test_count_diagnostics_are_scoped_raw_party_listings_and_unique_cases(page):
     load(page, [[party(str(i), [f"CASE{i % 6}"]) for i in range(10)]], total=15, size=12)
     result = collect(page)

@@ -319,7 +319,8 @@ class _ResultCollector:
                 total = current_total
             if current_total != total or expected_total is not None and total != expected_total:
                 raise _PaginationFailure(pager.owner["id"], index, "total_changed")
-            if total and state.get("pager") and (not size or size < 1):
+            # A first page already showing every item needs no size to be exhausted.
+            if total and state.get("pager") and (not size or size < 1) and not (index == 1 and count == total):
                 raise _PaginationFailure(pager.owner["id"], index, "missing_page_size")
             size = size or total or 1
             expected = min(size, max(0, total - (index - 1) * size))
