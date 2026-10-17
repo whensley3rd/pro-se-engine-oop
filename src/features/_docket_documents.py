@@ -283,6 +283,12 @@ class _DocumentBrowser:
             stamp = hashlib.sha256(f"{case_number}:{section}:{time.monotonic()}".encode()).hexdigest()[:20]
             snapshot = page.evaluate(_DOCUMENTS_JS, {"section": section, "stamp": stamp})
             if not snapshot.get("exists"):
+                if (section == "#hearings" and not missing_sections
+                        and getattr(self.portal, "_case_settled", True)):
+                    # A case with no hearings has no Hearings section. Once the
+                    # page has settled and Case Events was found, that is the
+                    # whole page, not a section that failed to load.
+                    continue
                 uncertain.append((section, 1, "document_section_missing"))
                 missing_sections = True
                 continue
