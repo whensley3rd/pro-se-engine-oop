@@ -737,3 +737,18 @@ def test_event_rows_give_catalog_fields(portal):
         "10/10/2025 8:16 AM", "Attorney Dant, Taylor Morgan", "20")
     assert (injunction["event_type"], injunction["event_officer"]) == ("Injunction", "HICKS, GEORGE R, III")
     assert injunction["event_filed_by"] == "Plaintiff The North Carolina State Bar"
+
+
+def test_document_pause_is_short_but_page_pause_keeps_its_range(monkeypatch):
+    import random
+    ranges = []
+    monkeypatch.setattr(random, "uniform", lambda a, b: ranges.append((a, b)) or 0)
+    slow = _PlaywrightPortal("unused", delay_range=(5.0, 10.0))
+    slow._pages_opened = 1
+    slow._pause_document()
+    slow._pause()
+    assert ranges == [(1.0, 2.0), (5.0, 10.0)]
+    ranges.clear()
+    off = _PlaywrightPortal("unused", delay_range=(0, 0))
+    off._pause_document()
+    assert ranges == []

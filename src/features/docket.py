@@ -1429,6 +1429,20 @@ class _PlaywrightPortal(_Portal):
         self._handle_captcha()
         return True
 
+    def _pause_document(self, stop: StopCheck | None = None) -> None:
+        """Short delay between document downloads on an already-loaded page.
+
+        The long ``delay_range`` protects page navigations. A document click
+        on the page in hand is not a navigation: measured 2026-10-18, the
+        5-10 s pause was about 69% of the ~11 s between saved filings.
+        """
+        low, high = min(self._delay_range[0], 1.0), min(self._delay_range[1], 2.0)
+        if high > 0:
+            deadline = time.monotonic() + random.uniform(low, high)
+            while time.monotonic() < deadline:
+                _check_stop(stop)
+                time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+
     def _pause(self, stop: StopCheck | None = None) -> None:
         """Politeness delay between portal page navigations, with cancellation."""
         if self._pages_opened and self._delay_range[1] > 0:

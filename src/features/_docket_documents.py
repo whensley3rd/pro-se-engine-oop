@@ -505,7 +505,7 @@ class _DocumentBrowser:
 
     def download(self, document: _PortalDocument, stop=None) -> _DocumentPayload:
         _stop(stop)
-        self.portal._pause(stop)
+        self.portal._pause_document(stop)
         if document.url:
             return self._fetch(document.url, document.filename, stop)
         page = self.portal._page
