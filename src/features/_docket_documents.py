@@ -169,7 +169,16 @@ _DOCUMENTS_JS = r"""({section, stamp}) => {
             if(Array.isArray(value) && /limitTo|filter.*page|currentPage/i.test(expr)) repeats.push(value.length);
         } catch(_) {} }
     }
-    return {exists:true,documents,advertised,widgets,expansion,material_pager:material,unknown_pagination:unknown || repeats.length>0,
+    // The portal's own event total for this section (roaSection.eventInfo.Count),
+    // so a page that shows fewer events than the case has is never called complete.
+    let eventTotal=null;
+    try {
+        const content=root.matches('md-card') && root.querySelector('md-card-content');
+        const info=content && angular.element(content).scope().roaSection.eventInfo;
+        if(info && Number.isInteger(info.Count)) eventTotal=info.Count;
+    } catch(_) {}
+    const eventRows=root.querySelectorAll('.roa-event-info-event').length;
+    return {exists:true,documents,advertised,widgets,expansion,material_pager:material,event_total:eventTotal,event_rows:eventRows,unknown_pagination:unknown || repeats.length>0,
         ready:!!root.querySelector('.roa-event-info, .roa-event-info-event, .roa-pad-0'),
         busy:root.getAttribute('aria-busy')==='true'};
 }""".replace("SECTION_ROOT", _SECTION_ROOT)
@@ -304,6 +313,13 @@ class _DocumentBrowser:
                                   item.get("event_date", ""), item.get("event_index", ""), item.get("event_created", ""),
                                   item.get("event_filed_by", ""), item.get("event_officer", ""))
 
+    @staticmethod
+    def _check_event_total(section, index, snapshot, observed, uncertain):
+        """The events read across all pages must equal the portal's own event total."""
+        total = snapshot.get("event_total")
+        if total is not None and observed != total:
+            uncertain.append((section, index, "document_event_total_mismatch"))
+
     def _material_page(self, section, index, first, uncertain, stop):
         """Verify the current page of the section's Material pager, then open the next.
 
@@ -409,9 +425,22 @@ class _DocumentBrowser:
             snapshot = page.evaluate(_DOCUMENTS_JS, {"section": section, "stamp": stamp})
             widgets = snapshot.get("widgets", [])
             owners = widgets or [None]
+            if (not widgets and not snapshot.get("material_pager")
+                    and (snapshot.get("event_total") or 0) > snapshot.get("event_rows", 0)):
+                # The portal reports more events than are drawn and the pager
+                # (ng-if totalPages > 1) is not there yet. Give it time to render;
+                # if it never does, the event total check reports the case.
+                try:
+                    waiter.wait("""section=>{
+                        const root=SECTION_ROOT;
+                        return !!root && !!root.querySelector('md-content.md-pagination');
+                    }""".replace("SECTION_ROOT", _SECTION_ROOT), section)
+                except self.portal._timeout_error:
+                    pass
             for owner in owners:
                 index = 1
                 material = None
+                observed = 0
                 while True:
                     _stop(stop)
                     self.portal._handle_captcha()
@@ -419,11 +448,16 @@ class _DocumentBrowser:
                     if snapshot.get("unknown_pagination") or snapshot.get("busy"):
                         uncertain.append((section, index, "unverified_document_pagination"))
                     yield from self._documents(snapshot, section, index, uncertain)
+                    observed += snapshot.get("event_rows", 0)
                     if not owner:
                         if not snapshot.get("material_pager"):
+                            self._check_event_total(section, index, snapshot, observed, uncertain)
                             break
+                        before = len(uncertain)
                         outcome = self._material_page(section, index, material, uncertain, stop)
                         if not outcome:
+                            if len(uncertain) == before:
+                                self._check_event_total(section, index, snapshot, observed, uncertain)
                             break
                         material, index = outcome, index + 1
                         continue
