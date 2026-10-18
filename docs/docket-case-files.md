@@ -20,11 +20,20 @@ party listings. Per-document results retain paths, names, sizes, hashes and
 errors; discovery issues retain case, scope, page and reason. Incomplete and
 cancelled downloads retain their partial report on the exception.
 
-`_docket_files.py` owns validation/persistence. Originals are saved beneath
-`<destination>/Cases/CaseNo<case number>/CaseFiles/`. A case-local manifest
-records stable document identity, original/saved names, bytes, SHA-256, MIME
-type, status and failure reason. Original extensions/formats are retained;
-identity suffixes and collision versions prevent user-file overwrites.
+`_docket_files.py` owns validation/persistence. Each case gets one folder,
+`<destination>/Case No. <case number>/` (the original engine's tree), holding:
+
+- `Docket/<date> Case No. <case> Docket.pdf` - the printed docket.
+- `Case Events/<date> Case No. <case> <event name>.pdf` - original filings.
+- `Hearings/Notices & Orders/` - originals from the hearings section.
+- `.prose-case-files.json` (manifest) and `.prose-case-files.lock` - the
+  case-local manifest records stable document identity, original/saved names
+  (relative to the case folder), bytes, SHA-256, MIME type, status and failure
+  reason.
+
+`<destination>/Case File Index.csv` is one catalog for all cases. Original
+extensions/formats are retained; a name collision gets a ` vNN` suffix
+(`... Civil Summons v02.pdf`) so no existing file is overwritten.
 
 Verified entries are reused only after checking size, hash and content.
 Missing, failed or corrupt entries are retried from fresh discovery; temporary
