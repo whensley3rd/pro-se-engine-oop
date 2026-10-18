@@ -569,13 +569,14 @@ class ProductionDocketSearcher(DocketSearcher):
         portal.connect(on_captcha)
         saved = failed = present = 0
         failures: list[DocketPrintFailure] = []
+        cases_found = 0
         filings = _FilingBatch(_CaseFileIndex(dest / CASE_FILE_INDEX))
         collection = _Collection()
         today = datetime.now().strftime("%Y-%m-%d")  # local date: a file name for the human, not a timestamp
         try:
             _check_stop(stop)
             collection = portal.search(search.params, on_progress, stop)
-            total = len(collection.rows)
+            total = cases_found = len(collection.rows)
             for i, row in enumerate(collection.rows):
                 number = row.case_number
                 _check_stop(stop)
@@ -602,13 +603,13 @@ class ProductionDocketSearcher(DocketSearcher):
             _check_stop(stop)
         except DocketError as exc:
             exc.print_result = DocketPrintResult(search_id, str(dest), saved, failed, _now(),
-                                                 filings.report(False), present, tuple(failures))
+                                                 filings.report(False), present, tuple(failures), cases_found)
             raise
         finally:
             portal.close()
         result = DocketPrintResult(search_id=search_id, dest_folder=str(dest), saved=saved, failed=failed,
                                    finished_at=_now(), filings=filings.report(collection.issue is None), already_present=present,
-                                   failures=tuple(failures))
+                                   failures=tuple(failures), cases_found=cases_found)
         if collection.issue:
             raise collection.issue.exception(print_result=result)
         if filings.pagination_error:

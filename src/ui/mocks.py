@@ -2061,9 +2061,11 @@ class MockDocketSearcher(DocketSearcher):
         documents = []
         discovery = []
         failures: list[DocketPrintFailure] = []
+        found = 0
         issue = None
         try:
             for number, data in self._fetch(search, DOCKET_PHASE_DOWNLOAD, on_progress, stop, on_captcha):
+                found += 1
                 if data is None:
                     failed += 1
                     failures.append(DocketPrintFailure(number, "case_unavailable"))
@@ -2102,11 +2104,11 @@ class MockDocketSearcher(DocketSearcher):
             documents.extend(getattr(exc, "documents", ()))
             exc.print_result = DocketPrintResult(search_id, str(dest.resolve()), saved, failed, _now(),
                                                _mock_filing_report(documents, discovery, False), present,
-                                               tuple(failures))
+                                               tuple(failures), found)
             raise
         report = _mock_filing_report(documents, discovery, not issue)
         result = DocketPrintResult(search_id, str(dest.resolve()), saved, failed, _now(), report, present,
-                                    tuple(failures))
+                                    tuple(failures), found)
         if issue:
             raise IncompleteCollectionError(issue.scope, issue.page, issue.reason, print_result=result) from issue
         if discovery:
