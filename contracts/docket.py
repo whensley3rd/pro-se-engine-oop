@@ -272,6 +272,7 @@ class DocketPrintResult:
     filings: FilingDownloadReport = field(default_factory=FilingDownloadReport)
     already_present: int = 0
     failures: tuple[DocketPrintFailure, ...] = ()
+    cases_found: int = 0  # cases the search returned, whether or not their dockets saved
 
 
 # --------------------------------------------------------------------------- #

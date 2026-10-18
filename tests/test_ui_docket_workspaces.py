@@ -80,6 +80,8 @@ def test_print_summary_names_each_failed_docket_and_its_reason():
     from src.ui.screens.docket import DocketScreen
     result = DocketPrintResult(1, "D:/out", 0, 2, datetime.now(timezone.utc),
                                failures=(DocketPrintFailure("20CR218872-910", "waf_challenge"),
-                                         DocketPrintFailure("24SP001304-000", "print_timeout")))
+                                         DocketPrintFailure("24SP001304-000", "print_timeout")),
+                               cases_found=212)
     text = DocketScreen._print_summary(result)
     assert "2 failed [20CR218872-910: waf_challenge] [24SP001304-000: print_timeout]." in text
+    assert "212 cases found." in text
