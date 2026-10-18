@@ -29,6 +29,14 @@ def server():
             calls.append(self.path)
             if self.headers.get("Cookie") != "portal=authenticated":
                 self.send_response(401); self.end_headers(); return
+            if self.path.startswith("/Portal/DocumentViewer/DisplayDoc"):
+                if "documentID=CHALLENGE" in self.path:
+                    self.send_response(202); self.send_header("Content-Type", "text/html"); self.end_headers(); return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Disposition", 'attachment; filename="Direct.pdf"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers(); self.wfile.write(data); return
             if self.path.startswith("/redirect"):
                 self.send_response(302); self.send_header("Location", "/document/original"); self.end_headers(); return
             if "token=expired" in self.path:
@@ -827,3 +835,24 @@ def test_direct_download_falls_back_to_the_click_and_stops_trying_after_three_mi
         with pytest.raises(PortalError, match="document_handle_expired_rediscover_required"):
             browser.download(doc)  # the click path runs after each failed direct fetch
     assert len(calls) == 3
+
+
+def test_direct_viewer_fetch_end_to_end_uses_the_session_and_skips_the_click(portal, server):
+    base, data, calls = server
+    portal._ctx.add_cookies([{"name": "portal", "value": "authenticated", "url": base}])
+    browser = _DocumentBrowser(portal)
+    doc = _PortalDocument("d1", "f.pdf", "no-such-handle", "", viewer_url=base + "/Portal/DocumentViewer/DisplayDoc?documentID=ABC&caseNum=1")
+    payload = browser.download(doc)  # no page handle exists, so this can only have come from the direct fetch
+    _validate_document(payload)
+    assert payload.data == data and payload.filename == "Direct.pdf"
+    assert any(c.startswith("/Portal/DocumentViewer/DisplayDoc") for c in calls)
+
+
+def test_bot_check_202_is_not_saved_as_a_document_and_falls_back(portal, server):
+    base, data, calls = server
+    portal._ctx.add_cookies([{"name": "portal", "value": "authenticated", "url": base}])
+    browser = _DocumentBrowser(portal)
+    doc = _PortalDocument("d1", "f.pdf", "no-such-handle", "", viewer_url=base + "/Portal/DocumentViewer/DisplayDoc?documentID=CHALLENGE")
+    with pytest.raises(PortalError, match="document_handle_expired_rediscover_required"):
+        browser.download(doc)  # the 202 page never became a saved file; the click path ran next
+    assert browser._direct_misses == 1
