@@ -90,6 +90,7 @@ from contracts import (
     Direction,
     DocketError,
     DocketEvent,
+    DocketPrintFailure,
     DocketPrintResult,
     FilingDocumentResult, FilingDownloadReport, FilingDownloadStatus, FilingDiscoveryIssue,
     DocketScheduler,
@@ -2059,11 +2060,13 @@ class MockDocketSearcher(DocketSearcher):
         saved = failed = present = 0
         documents = []
         discovery = []
+        failures: list[DocketPrintFailure] = []
         issue = None
         try:
             for number, data in self._fetch(search, DOCKET_PHASE_DOWNLOAD, on_progress, stop, on_captcha):
                 if data is None:
                     failed += 1
+                    failures.append(DocketPrintFailure(number, "case_unavailable"))
                     continue
                 events = [_event(e) for e in data["events"]]  # type: ignore[union-attr]
                 lines = [
@@ -2087,8 +2090,9 @@ class MockDocketSearcher(DocketSearcher):
                         _write_bytes(target, pdf)
                         saved += 1
                         _mock_index(dest, number, case, "Docket", "Register of Actions", target, pdf)
-                except (OSError, StorageError):
+                except (OSError, StorageError) as exc:
                     failed += 1
+                    failures.append(DocketPrintFailure(number, str(exc) or type(exc).__name__))
                 documents.extend(_mock_filings(self._portal, number, folder, on_progress, stop, dest, case))
                 if number in self._portal.discovery_failures:
                     discovery.append(FilingDiscoveryIssue(number, "navigation_timeout", "documents", 2))
@@ -2097,10 +2101,12 @@ class MockDocketSearcher(DocketSearcher):
         except SearchAbortedError as exc:
             documents.extend(getattr(exc, "documents", ()))
             exc.print_result = DocketPrintResult(search_id, str(dest.resolve()), saved, failed, _now(),
-                                               _mock_filing_report(documents, discovery, False), present)
+                                               _mock_filing_report(documents, discovery, False), present,
+                                               tuple(failures))
             raise
         report = _mock_filing_report(documents, discovery, not issue)
-        result = DocketPrintResult(search_id, str(dest.resolve()), saved, failed, _now(), report, present)
+        result = DocketPrintResult(search_id, str(dest.resolve()), saved, failed, _now(), report, present,
+                                    tuple(failures))
         if issue:
             raise IncompleteCollectionError(issue.scope, issue.page, issue.reason, print_result=result) from issue
         if discovery:

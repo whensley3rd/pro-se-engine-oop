@@ -52,6 +52,7 @@ from contracts import (
     ChangeType,
     DocketError,
     DocketEvent,
+    DocketPrintFailure,
     DocketPrintResult,
     DocketSearcher,
     InvalidSearchError,
@@ -567,6 +568,7 @@ class ProductionDocketSearcher(DocketSearcher):
         portal = self._portal_for_run()
         portal.connect(on_captcha)
         saved = failed = present = 0
+        failures: list[DocketPrintFailure] = []
         filings = _FilingBatch(_CaseFileIndex(dest / CASE_FILE_INDEX))
         collection = _Collection()
         today = datetime.now().strftime("%Y-%m-%d")  # local date: a file name for the human, not a timestamp
@@ -591,20 +593,22 @@ class ProductionDocketSearcher(DocketSearcher):
                         if docket is not None:
                             saved += 1
                             filings.index_docket(number, case, docket, hashlib.sha256(data).hexdigest())
-                    except (PortalError, BrowserUnavailableError):
+                    except (PortalError, BrowserUnavailableError) as exc:
                         failed += 1
+                        failures.append(DocketPrintFailure(number, str(exc) or type(exc).__name__))
                 # Independent resume: existing dockets never suppress discovery.
                 filings.process(portal, number, folder, on_progress, stop, case)
             _tick(on_progress, DOCKET_PHASE_DOWNLOAD, total, total)
             _check_stop(stop)
         except DocketError as exc:
             exc.print_result = DocketPrintResult(search_id, str(dest), saved, failed, _now(),
-                                                 filings.report(False), present)
+                                                 filings.report(False), present, tuple(failures))
             raise
         finally:
             portal.close()
         result = DocketPrintResult(search_id=search_id, dest_folder=str(dest), saved=saved, failed=failed,
-                                   finished_at=_now(), filings=filings.report(collection.issue is None), already_present=present)
+                                   finished_at=_now(), filings=filings.report(collection.issue is None), already_present=present,
+                                   failures=tuple(failures))
         if collection.issue:
             raise collection.issue.exception(print_result=result)
         if filings.pagination_error:

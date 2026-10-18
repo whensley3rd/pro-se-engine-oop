@@ -165,6 +165,8 @@ def test_incomplete_subset_attempts_other_cases_after_one_detail_failure(saved, 
         searcher.print_dockets(session, case.id, search.id, str(tmp_path))
     assert caught.value.print_result.saved == 1
     assert caught.value.print_result.failed == 1
+    [failure] = caught.value.print_result.failures
+    assert failure.case_number == "20CVD006144-590" and failure.reason
 
 
 def test_dataclasses_are_frozen():

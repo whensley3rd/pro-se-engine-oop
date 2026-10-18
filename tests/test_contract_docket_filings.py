@@ -119,7 +119,7 @@ def test_old_print_result_positional_constructor_remains_valid_and_reports_unatt
     from datetime import datetime, timezone
     result = DocketPrintResult(1, "folder", 2, 0, datetime.now(timezone.utc))
     assert result.saved == 2 and result.filings.discovered == 0
-    assert not result.filings.complete
+    assert not result.filings.complete and result.failures == ()
 
 
 def test_zero_document_cases_write_completed_discovery_ledger(world, tmp_path):
