@@ -13,7 +13,7 @@ import re
 import time
 from email.message import Message
 from pathlib import Path
-from urllib.parse import parse_qsl, unquote, urlparse
+from urllib.parse import parse_qsl, quote, unquote, urlparse
 
 from contracts import CaptchaUnsolvedError, DocketError, IncompleteCollectionError, PaginationDiagnostics, PortalError, SearchAbortedError
 from src.features._docket_files import _DocumentPayload, _PortalDocument, _event_title, _stop
@@ -74,6 +74,19 @@ _DOCUMENTS_JS = r"""({section, stamp}) => {
                 try { values[key]=scope.$eval(key); } catch (_) {}
             }
         }
+        // The parts the portal's own click handler turns into the DisplayDoc
+        // address (rt, ft, et in its controller): read, never invoked.
+        let viewer=null;
+        try {
+            const doc=values.doc, version=values.version, ev=values.event;
+            const link=(doc.ParentLinks || []).filter(l=>String(l.ParentTypeID)==='1').pop();
+            const current=!!version.IsCurrentVersion;
+            const documentId=current ? version.DocumentFragments[0].EncryptedDocumentFragmentID : version.EncryptedDocumentVersionID;
+            if (documentId && link && doc.DocumentTypeID) viewer={document_id:documentId,
+                node_id:link.NodeID, case_id:link.ParentID, doc_type_id:doc.DocumentTypeID.CodeID,
+                is_version_id:!current, doc_type:doc.DocumentTypeID.Description || '', doc_name:doc.DocumentName || '',
+                event_name:(ev && ev.Event && ev.Event.TypeId && ev.Event.TypeId.Description) || ''};
+        } catch (_) {}
         const identity=ids(values);
         for (const attr of Array.from(el.attributes))
             if (/doc.*(?:id|key)|attach.*(?:id|key)|file.*(?:id|key)/i.test(attr.name)) identity[attr.name]=attr.value;
@@ -103,7 +116,7 @@ _DOCUMENTS_JS = r"""({section, stamp}) => {
             if(line) filedBy.push(line.replace(/\s*;\s*$/,''));
         }
         const officer=((heading[0] || '').match(/\(Judicial Officer:\s*([^)]*)\)/i) || [])[1] || '';
-        documents.push({token,href,identity,expression,filename,event_date:eventDate,
+        documents.push({token,href,viewer,identity,expression,filename,event_date:eventDate,
             event_created:created,event_filed_by:filedBy.join('; '),event_officer:officer.trim(),
             event_type:(heading[0] || '').replace(/\s*\(Judicial Officer:[^)]*\)\s*$/i,''),
             event_description:heading[1] || '',
@@ -247,6 +260,28 @@ class _MaterialPager(_ScopedPager):
             raise _PaginationFailure(self.owner["id"], index, "navigation_error") from exc
 
 
+_URI_SAFE = "!'()*"  # what JavaScript's encodeURIComponent leaves alone
+
+
+def _viewer_url(base: str, case_number: str, parts: dict | None) -> str:
+    """The DisplayDoc address the portal's click handler would open, from page data.
+
+    Mirrors the portal's own et(): documentID, caseNum, locationId, caseId,
+    docTypeId, isVersionId, then docType, docName and eventName when present.
+    """
+    if not parts or not parts.get("document_id") or not case_number:
+        return ""
+    query = [("documentID", parts["document_id"]), ("caseNum", case_number),
+             ("locationId", parts.get("node_id", "")), ("caseId", parts.get("case_id", "")),
+             ("docTypeId", parts.get("doc_type_id", "")),
+             ("isVersionId", "true" if parts.get("is_version_id") else "false")]
+    for key, field in (("docType", "doc_type"), ("docName", "doc_name"), ("eventName", "event_name")):
+        if parts.get(field):
+            query.append((key, parts[field]))
+    return base.rstrip("/") + "/DocumentViewer/DisplayDoc?" + "&".join(
+        f"{key}={quote(str(value), safe=_URI_SAFE)}" for key, value in query)
+
+
 def _identity(item: dict) -> str:
     def canonical(fields):
         groups = {}
@@ -291,9 +326,15 @@ def _response_filename(headers: dict) -> str:
 class _DocumentBrowser:
     def __init__(self, portal):
         self.portal = portal
+        self._case_number = ""
+        self._direct_misses = 0  # consecutive direct fetches that fell back to the click
+
+    def _portal_base(self) -> str:
+        parsed = urlparse(getattr(self.portal._page, "url", "") or "")
+        return f"{parsed.scheme}://{parsed.netloc}/Portal" if parsed.scheme in ("http", "https") and parsed.netloc else ""
 
     @staticmethod
-    def _documents(snapshot, section, index, uncertain):
+    def _documents(snapshot, section, index, uncertain, base="", case_number=""):
         items = snapshot.get("documents", [])
         advertised = snapshot.get("advertised", 0)
         if advertised > len(items):
@@ -311,7 +352,8 @@ class _DocumentBrowser:
             yield _PortalDocument(identity, item["filename"], item["token"], item.get("href", ""),
                                   item.get("unavailable", ""), title, section,
                                   item.get("event_date", ""), item.get("event_index", ""), item.get("event_created", ""),
-                                  item.get("event_filed_by", ""), item.get("event_officer", ""))
+                                  item.get("event_filed_by", ""), item.get("event_officer", ""),
+                                  _viewer_url(base, case_number, item.get("viewer")) if base else "")
 
     @staticmethod
     def _check_event_total(section, index, snapshot, observed, uncertain):
@@ -386,6 +428,7 @@ class _DocumentBrowser:
 
     def iter_case(self, case_number, on_progress=None, stop=None):
         _stop(stop)
+        self._case_number = case_number
         self.portal._open_case(case_number)
         page = self.portal._page
         uncertain = []
@@ -447,7 +490,7 @@ class _DocumentBrowser:
                     snapshot = self._expand_lazy(section, f"{stamp}-{index}", uncertain, stop)
                     if snapshot.get("unknown_pagination") or snapshot.get("busy"):
                         uncertain.append((section, index, "unverified_document_pagination"))
-                    yield from self._documents(snapshot, section, index, uncertain)
+                    yield from self._documents(snapshot, section, index, uncertain, self._portal_base(), self._case_number)
                     observed += snapshot.get("event_rows", 0)
                     if not owner:
                         if not snapshot.get("material_pager"):
@@ -498,7 +541,7 @@ class _DocumentBrowser:
             # section IDs differ. Do not navigate a body-wide pager or claim
             # complete collection without verifying those missing sections.
             snapshot = page.evaluate(_DOCUMENTS_JS, {"section":"body", "stamp":f"fallback-{time.monotonic_ns()}"})
-            yield from self._documents(snapshot, "body", 1, uncertain)
+            yield from self._documents(snapshot, "body", 1, uncertain, self._portal_base(), self._case_number)
         if uncertain:
             scope, index, reason, *extra = uncertain[0]
             raise IncompleteCollectionError(scope, index, reason, diagnostics=extra[0] if extra else None)
@@ -508,6 +551,17 @@ class _DocumentBrowser:
         self.portal._pause_document(stop)
         if document.url:
             return self._fetch(document.url, document.filename, stop)
+        if document.viewer_url and self._direct_misses < 3:
+            try:
+                payload = self._fetch_direct(document.viewer_url, document.filename)
+                self._direct_misses = 0
+                return payload
+            except (SearchAbortedError, CaptchaUnsolvedError):
+                raise
+            except Exception:
+                # The click path below is the proven one. After three misses in a
+                # row stop trying (the bot check has not cleared for plain requests).
+                self._direct_misses += 1
         page = self.portal._page
         handle = page.query_selector(f'[data-prose-document-handle="{document.token}"]')
         if handle is None:
@@ -643,6 +697,24 @@ class _DocumentBrowser:
         expected = int(length) if length.isdigit() and not headers.get("content-encoding") else None
         return _DocumentPayload(data, _response_filename(headers) or filename,
                                 headers.get("content-type", "application/octet-stream"), expected)
+
+    def _fetch_direct(self, url, filename):
+        """Plain GET of the portal's own viewer address with the browser session.
+
+        Only a 200 that is not HTML counts. The portal's bot check answers 202
+        with an HTML page until the session has cleared it; that, any other
+        status, or HTML raises so the caller uses the click.
+        """
+        response = self.portal._ctx.request.get(url, timeout=45_000, fail_on_status_code=False)
+        try:
+            if response.status != 200:
+                raise PortalError(f"direct_http_{response.status}")
+            payload = self._payload(response, filename)
+            if "html" in payload.content_type.lower():
+                raise PortalError("direct_returned_html")
+            return payload
+        finally:
+            response.dispose()
 
     def _fetch(self, url, filename, stop, depth=0):
         _stop(stop)

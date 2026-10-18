@@ -752,3 +752,78 @@ def test_document_pause_is_short_but_page_pause_keeps_its_range(monkeypatch):
     off = _PlaywrightPortal("unused", delay_range=(0, 0))
     off._pause_document()
     assert ranges == []
+
+
+_REAL_VIEWER_URL = ("https://portal-nc.tylertech.cloud/Portal/DocumentViewer/DisplayDoc?documentID=79C46736A0F4EF2765001CFE8C2DB0CA"
+                    "&caseNum=24CV001288-910&locationId=101092001&caseId=36294484&docTypeId=1418&isVersionId=false&docType=Public"
+                    "&docName=2024%2001%2018%20Certificate%20of%20Service%20of%20Consent%20Order%20(24CV001288-910).pdf"
+                    "&eventName=Certificate%20of%20Service")
+
+
+def test_viewer_url_matches_the_address_the_portal_builds_on_click():
+    from src.features._docket_documents import _viewer_url
+    parts = {"document_id": "79C46736A0F4EF2765001CFE8C2DB0CA", "node_id": 101092001, "case_id": 36294484,
+             "doc_type_id": 1418, "is_version_id": False, "doc_type": "Public",
+             "doc_name": "2024 01 18 Certificate of Service of Consent Order (24CV001288-910).pdf",
+             "event_name": "Certificate of Service"}
+    assert _viewer_url("https://portal-nc.tylertech.cloud/Portal", "24CV001288-910", parts) == _REAL_VIEWER_URL
+    assert _viewer_url("https://portal-nc.tylertech.cloud/Portal", "24CV001288-910", None) == ""
+    assert _viewer_url("", "24CV001288-910", dict(parts, document_id="")) == ""
+
+
+def test_viewer_parts_follow_the_portal_rule_for_current_and_older_versions(portal):
+    """documentID is the fragment id for the current version, else the version id (portal rt())."""
+    from src.features._docket_documents import _DOCUMENTS_JS
+    portal._page.set_content("""<div id="case-events"><div class="roa-event-info-event">
+      <img id="a" ng-click="onLaunchDocumentViewerEvent(intent, doc, version, {contextType:'event', context:event})" title="x">
+      <img id="b" ng-click="onLaunchDocumentViewerEvent(intent, doc, version, {contextType:'event', context:event})" title="y">
+    </div></div><script>
+    const doc={DocumentID:5, DocumentName:'n.pdf', DocumentTypeID:{CodeID:1418, Description:'Public'},
+      ParentLinks:[{ParentTypeID:'2',ParentID:9,NodeID:8},{ParentTypeID:'1',ParentID:36294484,NodeID:101092001}]};
+    const cur={IsCurrentVersion:true, EncryptedDocumentVersionID:'VER1', DocumentFragments:[{EncryptedDocumentFragmentID:'FRAG1'}]};
+    const old={IsCurrentVersion:false, EncryptedDocumentVersionID:'VER2', DocumentFragments:[{EncryptedDocumentFragmentID:'FRAG2'}]};
+    const event={Event:{TypeId:{Description:'Order'}}};
+    const maps={a:{intent:1,doc,version:cur,event}, b:{intent:1,doc,version:old,event}};
+    window.angular={element:el=>({scope:()=>({event, $eval:k=>maps[el.id][k]})})};
+    </script>""")
+    docs = portal._page.evaluate(_DOCUMENTS_JS, {"section": "#case-events", "stamp": "t"})["documents"]
+    viewers = {d["filename"]: d["viewer"] for d in docs}
+    assert viewers["x"]["document_id"] == "FRAG1" and viewers["x"]["is_version_id"] is False
+    assert viewers["y"]["document_id"] == "VER2" and viewers["y"]["is_version_id"] is True
+    assert viewers["x"]["case_id"] == 36294484 and viewers["x"]["node_id"] == 101092001
+    assert viewers["x"]["event_name"] == "Order" and viewers["x"]["doc_type"] == "Public"
+
+
+class _FakeResponse:
+    def __init__(self, status, content_type, body=b"%PDF-1.4 x"):
+        self.status, self.headers, self._body = status, {"content-type": content_type}, body
+
+    def body(self):
+        return self._body
+
+    def dispose(self):
+        pass
+
+
+def _browser_with(portal, response):
+    portal._ctx = type("Ctx", (), {"request": type("Req", (), {"get": lambda self, url, **kw: response})()})()
+    return _DocumentBrowser(portal)
+
+
+def test_direct_fetch_accepts_only_a_200_that_is_not_html(portal):
+    assert _browser_with(portal, _FakeResponse(200, "application/pdf"))._fetch_direct("u", "f.pdf").data.startswith(b"%PDF")
+    for response in (_FakeResponse(202, "text/html"), _FakeResponse(200, "text/html"), _FakeResponse(403, "application/pdf")):
+        with pytest.raises(PortalError):
+            _browser_with(portal, response)._fetch_direct("u", "f.pdf")
+
+
+def test_direct_download_falls_back_to_the_click_and_stops_trying_after_three_misses(portal, monkeypatch):
+    browser = _DocumentBrowser(portal)
+    calls = []
+    monkeypatch.setattr(browser, "_fetch_direct", lambda url, name: calls.append(url) or (_ for _ in ()).throw(PortalError("direct_http_202")))
+    portal._page.set_content("<html></html>")
+    doc = _PortalDocument("d1", "f.pdf", "tok", "", viewer_url="https://example.test/viewer")
+    for _ in range(5):
+        with pytest.raises(PortalError, match="document_handle_expired_rediscover_required"):
+            browser.download(doc)  # the click path runs after each failed direct fetch
+    assert len(calls) == 3

@@ -49,6 +49,7 @@ class _PortalDocument:
     created: str = ""
     filed_by: str = ""
     officer: str = ""
+    viewer_url: str = ""       # the DisplayDoc address built from page data; tried before the click
 
 
 @dataclass(frozen=True)
