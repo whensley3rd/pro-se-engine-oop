@@ -835,6 +835,7 @@ def test_direct_download_falls_back_to_the_click_and_stops_trying_after_three_mi
         with pytest.raises(PortalError, match="document_handle_expired_rediscover_required"):
             browser.download(doc)  # the click path runs after each failed direct fetch
     assert len(calls) == 3
+    assert _DocumentBrowser(portal)._direct_misses == 3  # a new browser object sees the same count
 
 
 def test_direct_viewer_fetch_end_to_end_uses_the_session_and_skips_the_click(portal, server):

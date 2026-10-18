@@ -327,7 +327,15 @@ class _DocumentBrowser:
     def __init__(self, portal):
         self.portal = portal
         self._case_number = ""
-        self._direct_misses = 0  # consecutive direct fetches that fell back to the click
+
+    @property
+    def _direct_misses(self):
+        # On the portal, not here: download_document builds a new browser per call.
+        return getattr(self.portal, "_direct_misses", 0)
+
+    @_direct_misses.setter
+    def _direct_misses(self, value):
+        self.portal._direct_misses = value
 
     def _portal_base(self) -> str:
         parsed = urlparse(getattr(self.portal._page, "url", "") or "")
@@ -429,6 +437,7 @@ class _DocumentBrowser:
     def iter_case(self, case_number, on_progress=None, stop=None):
         _stop(stop)
         self._case_number = case_number
+        self._direct_misses = 0  # a new case gets a fresh chance at the direct fetch
         self.portal._open_case(case_number)
         page = self.portal._page
         uncertain = []
