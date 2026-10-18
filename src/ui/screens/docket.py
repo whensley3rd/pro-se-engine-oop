@@ -139,7 +139,8 @@ class DocketScreen(Screen):
     def _print_summary(result: DocketPrintResult) -> str:
         f = result.filings
         prefix = "Complete" if f.complete and not result.failed else "Partial / incomplete"
-        return (f"{prefix}. Docket PDFs: {result.saved} saved, {result.already_present} already present, {result.failed} failed. "
+        why = "".join(f" [{x.case_number}: {x.reason}]" for x in result.failures)
+        return (f"{prefix}. Docket PDFs: {result.saved} saved, {result.already_present} already present, {result.failed} failed{why}. "
                 f"Filings: {f.discovered} discovered, {f.saved} saved, {f.already_present} already present, "
                 f"{f.unavailable} unavailable, {f.failed} failed; {len(f.issues)} discovery issue(s). Under {result.dest_folder}.")
 

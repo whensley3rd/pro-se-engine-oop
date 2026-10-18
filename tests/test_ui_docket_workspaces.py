@@ -72,3 +72,14 @@ def test_docket_missing_workspace_requests_name_instead_of_case_number(harness):
     assert 'Create or select a workspace' in win._status.get()
     win._new_case_button.invoke()
     assert 'Enter a workspace name' in win._status.get()
+
+
+def test_print_summary_names_each_failed_docket_and_its_reason():
+    from datetime import datetime, timezone
+    from contracts import DocketPrintFailure, DocketPrintResult
+    from src.ui.screens.docket import DocketScreen
+    result = DocketPrintResult(1, "D:/out", 0, 2, datetime.now(timezone.utc),
+                               failures=(DocketPrintFailure("20CR218872-910", "waf_challenge"),
+                                         DocketPrintFailure("24SP001304-000", "print_timeout")))
+    text = DocketScreen._print_summary(result)
+    assert "2 failed [20CR218872-910: waf_challenge] [24SP001304-000: print_timeout]." in text

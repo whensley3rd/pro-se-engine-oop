@@ -251,6 +251,14 @@ class PaginationDiagnostics:
 
 
 @dataclass(frozen=True)
+class DocketPrintFailure:
+    """One case whose docket PDF was not saved, and why (the exception's reason)."""
+
+    case_number: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class DocketPrintResult:
     """Docket counts stay in saved/failed; original filings have their own report.
     Existing positional construction remains supported.
@@ -263,6 +271,7 @@ class DocketPrintResult:
     finished_at: datetime
     filings: FilingDownloadReport = field(default_factory=FilingDownloadReport)
     already_present: int = 0
+    failures: tuple[DocketPrintFailure, ...] = ()
 
 
 # --------------------------------------------------------------------------- #
