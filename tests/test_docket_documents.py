@@ -1,5 +1,6 @@
 """Synthetic ROA markup/local HTTP only. These tests do not verify live portal markup."""
 import json
+import re
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -335,6 +336,49 @@ def test_material_pager_does_not_excuse_another_unrecognised_pager(portal):
     portal._page.set_content(material([["a", "b"], ["c"]]))
     portal._page.evaluate("document.getElementById('case-events').insertAdjacentHTML('beforeend','<button ng-click=\"loadMore()\">More</button>')")
     with pytest.raises(IncompleteCollectionError, match="unverified_document_pagination"):
+        list(_DocumentBrowser(portal).iter_case("C1"))
+
+
+def card(pages, count, pager=True):
+    """The live layout: a title bar and md-card-content in one md-card, with the portal's own event total."""
+    html = material(pages)
+    html = html.replace('<section id="case-events">', '<md-card><md-toolbar class="roa-section-header" id="case-events"></md-toolbar><md-card-content>', 1)
+    html = html.replace('</md-content></section>', '</md-content></md-card-content></md-card>', 1)
+    html = html.replace("window.angular={element:el=>({scope:()=>({event:",
+                        "window.angular={element:el=>({scope:()=>({roaSection:{eventInfo:{Count:%d}},event:" % count, 1)
+    if not pager:
+        html = re.sub(r'<md-content class="md-pagination">.*?</md-content>', '', html, count=1, flags=re.S)
+        html = html.replace("document.getElementById('next').disabled=i===pages.length;", "")
+        html = html.replace("document.getElementById('next').onclick=()=>setTimeout(()=>render(current+1),20);", "")
+    return html
+
+
+def test_event_total_matching_the_pages_read_is_complete(portal):
+    portal._page.set_content(card([["a", "b"], ["c", "d"], ["e"]], 5))
+    assert len(list(_DocumentBrowser(portal).iter_case("C1"))) == 5
+
+
+def test_pager_drawn_after_the_rows_is_waited_for_and_every_page_read(portal):
+    html = card([["a", "b"], ["c", "d"], ["e"]], 5)
+    html = html.replace("document.getElementById('next')", "nav.querySelector('#next')")
+    html = html.replace("const pages=", "const nav=document.querySelector('md-content.md-pagination'); nav.remove();"
+                        "setTimeout(()=>{document.querySelector('md-card-content').append(nav);render(current)},600);const pages=", 1)
+    portal._page.set_content(html)
+    assert len(list(_DocumentBrowser(portal).iter_case("C1"))) == 5
+
+
+def test_no_pager_but_the_portal_reports_more_events_is_incomplete(portal):
+    # Bannon 26CV026858-910: 50 rows drawn, no pager seen, portal total 65.
+    portal._page.set_content(card([["a", "b"]], 5, pager=False))
+    docs = []
+    with pytest.raises(IncompleteCollectionError, match="document_event_total_mismatch"):
+        docs.extend(_DocumentBrowser(portal).iter_case("C1"))
+    assert [d.filename for d in docs] == ["a.pdf", "b.pdf"]
+
+
+def test_pager_walk_that_reads_fewer_events_than_the_portal_total_is_incomplete(portal):
+    portal._page.set_content(card([["a", "b"], ["c", "d"], ["e"]], 6))
+    with pytest.raises(IncompleteCollectionError, match="document_event_total_mismatch"):
         list(_DocumentBrowser(portal).iter_case("C1"))
 
 
