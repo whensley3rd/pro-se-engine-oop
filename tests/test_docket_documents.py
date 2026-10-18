@@ -274,6 +274,70 @@ def test_unrecognized_document_pagination_reports_partial_discovery(portal):
     assert len(docs) == 3
 
 
+_MATERIAL = r"""<section id="case-events"><div id="events"></div><md-content class="md-pagination">
+<button ng-click="selectPage(1)">First</button><button ng-click="selectPage(page - 1)">Previous</button>
+<button ng-click="selectPage(page.number)" data-n="1">1</button><button ng-click="selectPage(page.number)" data-n="2">2</button>
+<button ng-click="selectPage(page.number)" data-n="3">3</button>
+<button id="next" ng-click="selectPage(page + 1)">Next</button><button ng-click="selectPage(totalPages)">Last</button>
+</md-content></section><section id="hearings"><div class="roa-pad-0"></div></section><script>
+const pages=PAGES; let current=1;
+window.angular={element:el=>({scope:()=>({event:{EventId:el.dataset.doc,DocumentId:el.dataset.doc}})})};
+function render(i){current=i;const root=document.getElementById('events');root.replaceChildren();
+ for(const id of pages[i-1]){const row=document.createElement('div');row.className='roa-event-info-event';
+  row.innerHTML=`<img data-doc="${id}" title="${id}.pdf" ng-click="onLaunchDocumentViewerEvent(event)"> Event ${id}`;root.append(row);}
+ for(const b of document.querySelectorAll('[data-n]')) b.classList.toggle('md-primary',Number(b.dataset.n)===i);
+ document.getElementById('next').disabled=i===pages.length;}
+document.getElementById('next').onclick=()=>MOVE;
+render(1);
+</script>"""
+_MOVE = "setTimeout(()=>render(current+1),20)"
+
+
+def material(pages, move=_MOVE):
+    return _MATERIAL.replace("PAGES", json.dumps(pages)).replace("MOVE", move)
+
+
+def test_material_pager_is_walked_page_by_page_and_every_filing_found(portal):
+    portal._page.set_content(material([["a", "b"], ["c", "d"], ["e"]]))
+    docs = list(_DocumentBrowser(portal).iter_case("C1"))
+    assert [d.filename for d in docs] == ["a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf"]
+
+
+def test_material_pager_that_never_moves_is_incomplete_and_keeps_page_one(portal, monkeypatch):
+    from src.features import _docket_documents as documents_module
+    real = documents_module._MaterialPager
+    monkeypatch.setattr(documents_module, "_MaterialPager", lambda *a: real(*a, timeout_ms=300))
+    portal._page.set_content(material([["a", "b"], ["c"]], move="0"))
+    docs = []
+    with pytest.raises(IncompleteCollectionError, match="navigation_timeout"):
+        docs.extend(_DocumentBrowser(portal).iter_case("C1"))
+    assert [d.filename for d in docs] == ["a.pdf", "b.pdf"]
+
+
+def test_material_pager_landing_on_the_wrong_page_is_incomplete(portal, monkeypatch):
+    from src.features import _docket_documents as documents_module
+    real = documents_module._MaterialPager
+    monkeypatch.setattr(documents_module, "_MaterialPager", lambda *a: real(*a, timeout_ms=300))
+    portal._page.set_content(material([["a", "b"], ["c", "d"], ["e"]], move="setTimeout(()=>render(3),20)"))
+    with pytest.raises(IncompleteCollectionError, match="navigation_timeout"):
+        list(_DocumentBrowser(portal).iter_case("C1"))
+
+
+def test_material_pager_short_page_before_the_last_is_incomplete(portal):
+    portal._page.set_content(material([["a", "b"], ["c"], ["d"]]))
+    docs = []
+    with pytest.raises(IncompleteCollectionError, match="document_row_count_mismatch"):
+        docs.extend(_DocumentBrowser(portal).iter_case("C1"))
+    assert [d.filename for d in docs] == ["a.pdf", "b.pdf", "c.pdf"]
+
+
+def test_material_pager_does_not_excuse_another_unrecognised_pager(portal):
+    portal._page.set_content(material([["a", "b"], ["c"]]))
+    portal._page.evaluate("document.getElementById('case-events').insertAdjacentHTML('beforeend','<button ng-click=\"loadMore()\">More</button>')")
+    with pytest.raises(IncompleteCollectionError, match="unverified_document_pagination"):
+        list(_DocumentBrowser(portal).iter_case("C1"))
+
+
 def test_stalled_event_pagination_retains_originals_and_reports_incomplete(portal, tmp_path, monkeypatch):
     from src.features import _docket_documents as documents_module
     from src.features._docket_files import _FilingBatch

@@ -15,9 +15,9 @@ from email.message import Message
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlparse
 
-from contracts import CaptchaUnsolvedError, IncompleteCollectionError, PaginationDiagnostics, PortalError, SearchAbortedError
+from contracts import CaptchaUnsolvedError, DocketError, IncompleteCollectionError, PaginationDiagnostics, PortalError, SearchAbortedError
 from src.features._docket_files import _DocumentPayload, _PortalDocument, _event_title, _stop
-from src.features._docket_pagination import _ScopedPager
+from src.features._docket_pagination import _PaginationFailure, _ScopedPager
 
 
 _DOC_SELECTOR = 'img[ng-click*="onLaunchDocumentViewerEvent"]'
@@ -150,8 +150,15 @@ _DOCUMENTS_JS = r"""({section, stamp}) => {
         .filter(el => ['A','BUTTON'].includes(el.tagName)).map(el=>el.getAttribute('aria-controls'));
     // Recognize standard pager semantics only. Unknown Angular paging is reported,
     // rather than guessing a control and declaring the document list complete.
+    // An Angular Material pager (md-content.md-pagination with selectPage buttons)
+    // is recognised, and walked by _MaterialPager, only when it is the section's
+    // single pager and there is no Kendo widget to page as well.
+    const materialNavs=Array.from(root.querySelectorAll('md-content.md-pagination'));
+    const material=materialNavs.length===1 && widgets.length===0 &&
+        materialNavs[0].querySelectorAll('button[ng-click^="selectPage("]').length>0;
     const unknown=Array.from(root.querySelectorAll('[ng-click]')).some(el =>
         !el.closest('.k-pager-wrap') && !el.matches('img[ng-click*="onLaunchDocumentViewerEvent"]') &&
+        !(material && el.closest('md-content.md-pagination') && /^selectPage\(/.test(el.getAttribute('ng-click'))) &&
         /page|loadmore|load.more|showmore|show.more/i.test(el.getAttribute('ng-click')));
     const repeats=[];
     if (window.angular) for(const el of root.querySelectorAll('[ng-repeat]')) {
@@ -162,7 +169,7 @@ _DOCUMENTS_JS = r"""({section, stamp}) => {
             if(Array.isArray(value) && /limitTo|filter.*page|currentPage/i.test(expr)) repeats.push(value.length);
         } catch(_) {} }
     }
-    return {exists:true,documents,advertised,widgets,expansion,unknown_pagination:unknown || repeats.length>0,
+    return {exists:true,documents,advertised,widgets,expansion,material_pager:material,unknown_pagination:unknown || repeats.length>0,
         ready:!!root.querySelector('.roa-event-info, .roa-event-info-event, .roa-pad-0'),
         busy:root.getAttribute('aria-busy')==='true'};
 }""".replace("SECTION_ROOT", _SECTION_ROOT)
@@ -173,6 +180,62 @@ _EXPAND_SECTION_JS = """({section, id}) => {
         .find(el=>el.getAttribute('aria-controls')===id && el.getAttribute('aria-expanded')==='false');
     if(control) control.click();
 }""".replace("SECTION_ROOT", _SECTION_ROOT)
+
+
+# Angular Material pager used by the live Case Events list (checked 2026-10-17 on
+# 26CV026858-910): md-content.md-pagination, numbered buttons selectPage(page.number)
+# with the active one marked md-primary, and a Next button that is disabled on the
+# last page. The portal shows no event total, so a page is verified by its number
+# and by its event count against the first page's.
+_MATERIAL_DOM = r"""
+const root = SECTION_ROOT;
+const navs = root ? Array.from(root.querySelectorAll('md-content.md-pagination')) : [];
+const rows = root ? Array.from(root.querySelectorAll('.roa-event-info-event')) : [];
+const buttons = navs.length === 1 ? Array.from(navs[0].querySelectorAll('button[ng-click]')) : [];
+const numbered = buttons.filter(b => b.getAttribute('ng-click') === 'selectPage(page.number)');
+const active = numbered.filter(b => b.classList.contains('md-primary'));
+const next = buttons.find(b => b.getAttribute('ng-click') === 'selectPage(page + 1)');
+let hash = 5381;
+for (const ch of rows.map(r => r.innerText).join('|')) hash = ((hash * 33) ^ ch.charCodeAt(0)) >>> 0;
+const state = {navs: navs.length, rows: rows.length, numbers: numbered.map(b => Number(b.textContent.trim())),
+    index: active.length === 1 ? Number(active[0].textContent.trim()) : null,
+    next: !!next && !next.disabled && next.getAttribute('aria-disabled') !== 'true',
+    busy: !!root && (root.getAttribute('aria-busy') === 'true' || !!root.querySelector('[aria-busy="true"]')),
+    signature: rows.length + ':' + hash};
+""".replace("SECTION_ROOT", _SECTION_ROOT)
+
+_MATERIAL_STATE_JS = "({section}) => {" + _MATERIAL_DOM + "return state;}"
+_MATERIAL_NEXT_JS = "({section}) => {" + _MATERIAL_DOM + "if (!next || !state.next) return false; next.click(); return true;}"
+_MATERIAL_READY_JS = ("({section, target, previous}) => {" + _MATERIAL_DOM +
+                      "return !state.busy && state.index === target && state.rows > 0 && state.signature !== previous;}")
+
+
+class _MaterialPager(_ScopedPager):
+    """Page-by-page navigation of one section's Angular Material pager."""
+
+    def __init__(self, page, section, checkpoint, pace, timeout_error, timeout_ms=15_000):
+        super().__init__(page, {"id": section.lstrip("#"), "kind": "documents"}, checkpoint, pace,
+                         timeout_error, timeout_ms)
+        self.section = section
+
+    def state(self) -> dict:
+        return self.page.evaluate(_MATERIAL_STATE_JS, {"section": self.section})
+
+    def advance(self, index: int, previous: str) -> None:
+        self.checkpoint()
+        self.pace()
+        arg = {"section": self.section, "target": index, "previous": previous}
+        try:
+            if not self.page.evaluate(_MATERIAL_NEXT_JS, arg):
+                raise _PaginationFailure(self.owner["id"], index, "missing_next")
+            try:
+                self.wait(_MATERIAL_READY_JS, arg)
+            except self.timeout_error as exc:
+                raise _PaginationFailure(self.owner["id"], index, "navigation_timeout") from exc
+        except (DocketError, _PaginationFailure):
+            raise
+        except Exception as exc:
+            raise _PaginationFailure(self.owner["id"], index, "navigation_error") from exc
 
 
 def _identity(item: dict) -> str:
@@ -240,6 +303,43 @@ class _DocumentBrowser:
                                   item.get("unavailable", ""), title, section,
                                   item.get("event_date", ""), item.get("event_index", ""), item.get("event_created", ""),
                                   item.get("event_filed_by", ""), item.get("event_officer", ""))
+
+    def _material_page(self, section, index, first, uncertain, stop):
+        """Verify the current page of the section's Material pager, then open the next.
+
+        `first` is the first page's state. Returns the state to pass on for the
+        next page, or None when the last page was verified or a problem was
+        recorded in `uncertain`.
+        """
+        portal = self.portal
+        pager = _MaterialPager(portal._page, section, lambda: (_stop(stop), portal._handle_captcha()),
+                               lambda: portal._pause(stop), portal._timeout_error)
+        state = pager.state()
+        size = (first or state)["rows"]
+        if state["navs"] != 1:
+            reason = "document_pager_ambiguous"
+        elif state["busy"] or state["index"] != index:
+            reason = "document_pager_page_mismatch"
+        elif state["rows"] < 1 or state["rows"] > size or state["next"] and state["rows"] != size:
+            reason = "document_row_count_mismatch"
+        elif not state["next"] and index != max(state["numbers"], default=0):
+            reason = "document_pager_end_mismatch"
+        else:
+            reason = ""
+        if reason:
+            uncertain.append((section, index, reason))
+            return None
+        if not state["next"]:
+            return None
+        try:
+            pager.advance(index + 1, state["signature"])
+        except Exception as exc:
+            if isinstance(exc, (SearchAbortedError, CaptchaUnsolvedError)):
+                raise
+            issue = getattr(exc, "issue", None)
+            uncertain.append((section, index + 1, issue.reason if issue else "document_navigation_failed"))
+            return None
+        return first or state
 
     def _expand_lazy(self, section, stamp, uncertain, stop):
         page = self.portal._page
@@ -311,6 +411,7 @@ class _DocumentBrowser:
             owners = widgets or [None]
             for owner in owners:
                 index = 1
+                material = None
                 while True:
                     _stop(stop)
                     self.portal._handle_captcha()
@@ -319,7 +420,13 @@ class _DocumentBrowser:
                         uncertain.append((section, index, "unverified_document_pagination"))
                     yield from self._documents(snapshot, section, index, uncertain)
                     if not owner:
-                        break
+                        if not snapshot.get("material_pager"):
+                            break
+                        outcome = self._material_page(section, index, material, uncertain, stop)
+                        if not outcome:
+                            break
+                        material, index = outcome, index + 1
+                        continue
                     pager = _ScopedPager(page, {"id": owner, "kind": "documents"},
                                          lambda: (_stop(stop), self.portal._handle_captcha()),
                                          lambda: self.portal._pause(stop), self.portal._timeout_error)
