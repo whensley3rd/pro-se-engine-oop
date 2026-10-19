@@ -68,6 +68,12 @@
     <p class="muted">Chrome shows a “started debugging this browser” bar while a docket is being printed or a document is clicked. That is the extension printing the page; do not close it.</p>
   </section>
 
+  <section id="logBox">
+    <h2>Log</h2>
+    <div class="row"><button id="copyLog" type="button">Copy log</button><button id="clearLog" type="button">Clear</button></div>
+    <pre id="log" style="max-height:220px;overflow:auto;margin-top:8px"></pre>
+  </section>
+
   <section id="resultBox" hidden>
     <h2 id="resultTitle">Result</h2>
     <div id="result"></div>

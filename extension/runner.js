@@ -11,6 +11,19 @@ const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const FIELDS = ["bar_number", "case_number", "last_name", "first_name", "start_date", "end_date", "dob_from", "dob_to", "status"];
 const MODE_LABEL = { attorney: "Attorney", case_number: "Case number", party: "Party", date_range: "Date range" };
 
+// A running record of what the job did and every error, so a failure can be copied and sent.
+const logLines = [];
+function log(text) {
+  logLines.push(`${new Date().toLocaleTimeString()}  ${text}`);
+  if (logLines.length > 500) logLines.shift();
+  $("log").textContent = logLines.join("\n");
+  $("log").scrollTop = $("log").scrollHeight;
+}
+window.addEventListener("error", (e) => log(`ERROR ${e.message} (${e.filename}:${e.lineno})`));
+window.addEventListener("unhandledrejection", (e) => log(`ERROR ${e.reason?.stack || e.reason}`));
+$("copyLog").addEventListener("click", () => navigator.clipboard.writeText(logLines.join("\n")));
+$("clearLog").addEventListener("click", () => { logLines.length = 0; $("log").textContent = ""; });
+
 let db, root = null, stopRequested = false, busy = false, editingId = null, openSearch = null, openRun = null;
 
 // ---- start up ------------------------------------------------------------------------
@@ -156,7 +169,10 @@ $("searches").addEventListener("click", async (event) => {
 
 const PHASE = { search: "Searching", case: "Reading case", download: "Saving case", document: "Saving filing" };
 
+let lastLogged = "";
 function onProgress({ phase, done, total, current }) {
+  const key = `${phase}|${current}`;
+  if (key !== lastLogged) { lastLogged = key; log(`${phase}${current ? ` ${current}` : ""} ${total ? `${done}/${total}` : done || ""}`); }
   $("jobLine").textContent = `${PHASE[phase] || phase}${current ? `: ${current}` : ""}${total ? ` (${done}/${total})` : done ? ` (${done} found)` : ""}`;
   $("jobBar").max = total || 1;
   $("jobBar").value = total ? done : 0;
@@ -170,18 +186,21 @@ async function startJob(kind, search) {
     await refreshFolder();
   }
   busy = true; stopRequested = false;
+  log(`START ${kind} “${search.label}” folder=${root ? root.name : "none"}`);
   $("job").hidden = false; $("resultBox").hidden = true;
   $("jobTitle").textContent = `${kind === "run" ? "Running" : "Saving dockets & filings for"} “${search.label}”`;
   $("jobLine").textContent = "Starting…"; $("jobBar").value = 0;
   await renderSearches();
   const engine = new Engine({
     db, root: () => root, stop: () => stopRequested,
-    notify: (e) => { if (e.type === "captcha" || e.type === "captcha-cleared") $("captcha").hidden = e.type === "captcha-cleared"; },
+    notify: (e) => { log(`event ${e.type}`); if (e.type === "captcha" || e.type === "captcha-cleared") $("captcha").hidden = e.type === "captcha-cleared"; },
   });
   try {
     if (kind === "run") showRun(await engine.run(search.id, onProgress));
     else showPrint(await engine.printDockets(search.id, onProgress), null);
   } catch (error) {
+    log(`FINISHED WITH ${error.name}: ${error.message}\n${error.stack || ""}`);
+    if (error.printResult) log(`partial result: ${JSON.stringify({ ...error.printResult, filings: { ...error.printResult.filings, documents: undefined } })}`);
     if (error instanceof SearchAbortedError) {
       if (kind === "print" && error.printResult) showPrint(error.printResult, "Stopped. What was saved stays on disk.");
       else showMessage("Stopped.", "Cases already stored are kept; the run is recorded as aborted.");
@@ -217,6 +236,7 @@ function showRun(run) {
 }
 
 function showPrint(result, note) {
+  log(`print result: ${result.cases_found} cases, dockets saved ${result.saved}/failed ${result.failed}/present ${result.already_present}, filings ${JSON.stringify({ ...result.filings, documents: undefined, issues: result.filings.issues.slice(0, 5) })}, failures ${JSON.stringify(result.failures.slice(0, 5))}`);
   const f = result.filings;
   $("resultBox").hidden = false;
   $("resultTitle").textContent = note ? "Saved dockets & filings — not complete" : "Saved dockets & filings";
