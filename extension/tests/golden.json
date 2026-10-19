@@ -1,0 +1,387 @@
+{
+ "identity": [
+  {
+   "item": {
+    "identity": {
+     "event.Documents.0.DocumentID": 123,
+     "x.DocumentVersionID": "abc"
+    }
+   },
+   "id": "portal:3108e30b37927bd1a670d6422af5fcec584fe1509a0b23007304653338370650"
+  },
+  {
+   "item": {
+    "identity": {
+     "doc.AttachmentID": "A1",
+     "doc.DocumentID": "D1",
+     "event.EventID": 9
+    }
+   },
+   "id": "portal:0e1d98522910ffcf21c85f82c066654a70301af86afdad92809457e5cdd97ee1"
+  },
+  {
+   "item": {
+    "identity": {
+     "file.FileID": "é-ü"
+    }
+   },
+   "id": "portal:75410d9759876cb36ba3290c8df36a8f95b7e2ee09e0c9fbf64e0473c6c5c2a7"
+  },
+  {
+   "item": {
+    "identity": {
+     "event.EventID": "77"
+    }
+   },
+   "id": "portal:d29d5c568dfd75ee630f60d7ed2e7755d53646ce23ca84700de9ffb23bf9d0b8"
+  },
+  {
+   "item": {
+    "href": "https://portal-nc.tylertech.cloud/Portal/DocumentViewer/DisplayDoc?documentID=XyZ%2B1&caseNum=21CVS1"
+   },
+   "id": "portal:4678778f83351a974b9bbbeadefa61b3bf8973dff9c5a2c873f61d37686b0bf5"
+  },
+  {
+   "item": {
+    "href": "https://p/Portal/document/12345"
+   },
+   "id": "portal:71103058633d9c62cd23eac22232f4d909e98d164793ba167adf8ecfaf6f140f"
+  },
+  {
+   "item": {
+    "href": "",
+    "event_index": "42",
+    "event_document_count": 1,
+    "section": "#hearings"
+   },
+   "id": "event-index:4193374bf6a41ffdc620d6992a587ae288d6fee9228a8af506c9d100dcab194f"
+  },
+  {
+   "item": {
+    "href": "",
+    "event_index": "42",
+    "event_document_count": 2,
+    "section": ""
+   },
+   "id": ""
+  },
+  {
+   "item": {
+    "href": "",
+    "event_index": "7",
+    "event_document_count": 1,
+    "section": "#case-events"
+   },
+   "id": "event-index:859bcf6c3e8326654e1aa99fbd95ea6ca908ea252a2adb06bc350187e4eb6808"
+  }
+ ],
+ "dump_events": "[{\"created_text\": \"01/02/2026 10:00 AM\", \"description\": \"Motion – Café | x\", \"event_date\": \"2026-01-02\", \"filing_party\": \"Smith, J\", \"index\": \"3\", \"judicial_officer\": \"JUDGE A\"}, {\"created_text\": \"\", \"description\": \"\", \"event_date\": \"\", \"filing_party\": \"\", \"index\": \"\", \"judicial_officer\": \"\"}]",
+ "normalise": {
+  "detail": {
+   "case_number": "21CVS1",
+   "style": " Style é ",
+   "case_type": " Civil ",
+   "status": "03/31/2026 · Pending",
+   "filed_date": "3/4/2026",
+   "location": " Wake ",
+   "judge": " J ",
+   "events": [
+    {
+     "index": "3",
+     "event_date": "2026-01-02",
+     "description": "Motion – Café | x",
+     "filing_party": "Smith, J",
+     "judicial_officer": "JUDGE A",
+     "created_text": "01/02/2026 10:00 AM"
+    },
+    {
+     "index": "",
+     "event_date": "",
+     "description": "",
+     "filing_party": "",
+     "judicial_officer": "",
+     "created_text": ""
+    }
+   ]
+  },
+  "result": {
+   "style": "Style é",
+   "case_type": "Civil",
+   "status": "Pending",
+   "filed_date": "2026-03-04",
+   "location": "Wake",
+   "judge": "J",
+   "events_json": "[{\"created_text\": \"01/02/2026 10:00 AM\", \"description\": \"Motion – Café | x\", \"event_date\": \"2026-01-02\", \"filing_party\": \"Smith, J\", \"index\": \"3\", \"judicial_officer\": \"JUDGE A\"}, {\"created_text\": \"\", \"description\": \"\", \"event_date\": \"\", \"filing_party\": \"\", \"index\": \"\", \"judicial_officer\": \"\"}]"
+  }
+ },
+ "event_title": [
+  {
+   "args": [
+    "1/5/2026",
+    "Order",
+    "Order on motion"
+   ],
+   "result": "2026-01-05 Order on motion"
+  },
+  {
+   "args": [
+    "10/15/2026",
+    "Motion",
+    "to dismiss"
+   ],
+   "result": "2026-10-15 Motion - to dismiss"
+  },
+  {
+   "args": [
+    "10/15/2026",
+    "Notice",
+    ""
+   ],
+   "result": "2026-10-15 Notice"
+  },
+  {
+   "args": [
+    "bad",
+    "Order",
+    "x"
+   ],
+   "result": ""
+  },
+  {
+   "args": [
+    "1/5/2026",
+    "",
+    "x"
+   ],
+   "result": ""
+  },
+  {
+   "args": [
+    "1/5/2026",
+    "  Order   of  Court ",
+    "  desc  "
+   ],
+   "result": "2026-01-05 Order of Court - desc"
+  }
+ ],
+ "case_title": [
+  {
+   "args": [
+    "2026-01-05 Order on motion",
+    "21CVS1"
+   ],
+   "result": "2026-01-05 Case No. 21CVS1 Order on motion"
+  },
+  {
+   "args": [
+    "",
+    "21CVS1"
+   ],
+   "result": ""
+  }
+ ],
+ "filename": [
+  {
+   "args": [
+    "Complaint.pdf",
+    "2026-01-05 Case No. 21CVS1 Order",
+    "application/pdf"
+   ],
+   "result": "2026-01-05 Case No. 21CVS1 Order.pdf"
+  },
+  {
+   "args": [
+    "a/b\\c:d?.PDF",
+    "",
+    "application/pdf"
+   ],
+   "result": "c_d_.PDF"
+  },
+  {
+   "args": [
+    "noext",
+    "2026-01-05 Case No. 1 X",
+    "application/pdf"
+   ],
+   "result": "2026-01-05 Case No. 1 X.pdf"
+  },
+  {
+   "args": [
+    "noext",
+    "",
+    "image/png"
+   ],
+   "result": "noext.png"
+  },
+  {
+   "args": [
+    "x.tar.gz",
+    "",
+    ""
+   ],
+   "result": "x.tar.gz"
+  },
+  {
+   "args": [
+    "CON",
+    "",
+    "application/octet-stream"
+   ],
+   "result": "_CON.bin"
+  },
+  {
+   "args": [
+    ".hidden",
+    "",
+    "application/zip"
+   ],
+   "result": "hidden.zip"
+  },
+  {
+   "args": [
+    "name.",
+    "",
+    "text/plain"
+   ],
+   "result": "name.txt"
+  },
+  {
+   "args": [
+    "report.verylongextension123456",
+    "t",
+    ""
+   ],
+   "result": "t.verylongextensi"
+  }
+ ],
+ "safe_stem": [
+  {
+   "arg": "con",
+   "result": "_con"
+  },
+  {
+   "arg": "NUL",
+   "result": "_NUL"
+  },
+  {
+   "arg": "a<b>c",
+   "result": "a_b_c"
+  },
+  {
+   "arg": "  .x. ",
+   "result": "x"
+  },
+  {
+   "arg": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "result": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "arg": "COM3",
+   "result": "_COM3"
+  },
+  {
+   "arg": "lpt9",
+   "result": "_lpt9"
+  }
+ ],
+ "sanitize": [
+  {
+   "arg": "21CVS 002048-910",
+   "result": "21CVS 002048-910"
+  },
+  {
+   "arg": "a/b:c  d",
+   "result": "a b c d"
+  },
+  {
+   "arg": "  x\ty ",
+   "result": "x y"
+  }
+ ],
+ "viewer_url": {
+  "base": "https://portal-nc.tylertech.cloud/Portal",
+  "case": "21CVS1",
+  "parts": {
+   "document_id": "AbC+/=",
+   "node_id": "12",
+   "case_id": "34",
+   "doc_type_id": "5",
+   "is_version_id": false,
+   "doc_type": "Order (Final)",
+   "doc_name": "Doc é!'*()~",
+   "event_name": "Motion & Co"
+  },
+  "result": "https://portal-nc.tylertech.cloud/Portal/DocumentViewer/DisplayDoc?documentID=AbC%2B%2F%3D&caseNum=21CVS1&locationId=12&caseId=34&docTypeId=5&isVersionId=false&docType=Order%20(Final)&docName=Doc%20%C3%A9!'*()~&eventName=Motion%20%26%20Co"
+ },
+ "csv": {
+  "row": {
+   "CaseNumber": "21CVS1",
+   "County": "Wake",
+   "Caption": "Smith, \"J\" v. Doe",
+   "Category": "Docket",
+   "Description": "Line1\nLine2",
+   "LocalPath": "C:\\x"
+  },
+  "text": "CaseNumber,County,Caption,Category,EventDate,EventIndex,Description,CreatedDateTime,JudicialOfficer,FilingParty,DownloadedDateTime,SourceUrl,LocalPath,SHA256\r\n21CVS1,Wake,\"Smith, \"\"J\"\" v. Doe\",Docket,,,\"Line1\nLine2\",,,,,,C:\\x,\r\n"
+ },
+ "parse_date": [
+  {
+   "arg": "3/4/2026",
+   "result": "2026-03-04"
+  },
+  {
+   "arg": "03/31/2026 · Pending",
+   "result": "2026-03-31"
+  },
+  {
+   "arg": "2026-02-30",
+   "result": null
+  },
+  {
+   "arg": "2026-02-03T10:00",
+   "result": "2026-02-03"
+  },
+  {
+   "arg": "13/1/2026",
+   "result": null
+  },
+  {
+   "arg": "",
+   "result": null
+  },
+  {
+   "arg": "x",
+   "result": null
+  }
+ ],
+ "status": [
+  {
+   "arg": "Pending",
+   "result": "PEND"
+  },
+  {
+   "arg": "pend",
+   "result": "PEND"
+  },
+  {
+   "arg": "Disposed - Other",
+   "result": "DOTHR"
+  },
+  {
+   "arg": "",
+   "result": ""
+  },
+  {
+   "arg": " ",
+   "result": ""
+  },
+  {
+   "arg": "nope",
+   "result": null
+  },
+  {
+   "arg": "dvold",
+   "result": "DVOLD"
+  }
+ ]
+}
