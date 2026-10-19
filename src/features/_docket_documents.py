@@ -242,7 +242,6 @@ _MATERIAL_STATE_JS = "({section}) => {" + _MATERIAL_DOM + "return state;}"
 _MATERIAL_NEXT_JS = "({section}) => {" + _MATERIAL_DOM + "if (!next || !state.next) return false; next.click(); return true;}"
 _MATERIAL_READY_JS = ("({section, target, previous, expected, previousIds}) => {" + _MATERIAL_DOM +
                       "return !state.busy && state.index === target && state.rows > 0 && state.signature !== previous &&"
-                      " (state.data_page === null || (state.data_page === target && state.data_events === state.rows)) &&"
                       " (expected == null || state.rows === expected) &&"
                       " (!state.event_ids || state.event_ids !== previousIds);}")
 
@@ -416,8 +415,7 @@ class _DocumentBrowser:
             reason = "document_pager_ambiguous"
         elif state["busy"] or state["index"] != index:
             reason = "document_pager_page_mismatch"
-        elif (state["rows"] < 1 or state["rows"] > size or state["next"] and state["rows"] != size
-              or state.get("data_events") not in (None, state["rows"])):
+        elif state["rows"] < 1 or state["rows"] > size or state["next"] and state["rows"] != size:
             reason = "document_row_count_mismatch"
         elif not state["next"] and index != max(state["numbers"], default=0):
             reason = "document_pager_end_mismatch"
