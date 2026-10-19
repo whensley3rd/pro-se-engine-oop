@@ -1,0 +1,125 @@
+/* pro-se-litigation-engine — app stylesheet (calm-dashboard design system).
+   @tokens are filled in by app/theme.py for the light or dark theme.
+   Widget roles: QPushButton[variant], QPushButton[size="sm"], QLabel[role],
+   QGroupBox[variant="attention"], QPlainTextEdit#logPane. */
+
+QWidget { font-family: "IBM Plex Sans", "Segoe UI"; font-size: 14px; color: @ink; }
+QMainWindow, QDialog, QTabWidget::pane, QScrollArea, QScrollArea > QWidget > QWidget { background: @surface-page; }
+QScrollArea { border: none; }
+QTabWidget::pane { border: none; border-top: 1px solid @border; }
+
+/* Tabs */
+QTabBar { background: transparent; }
+QTabBar::tab { background: transparent; color: @ink-muted; font-size: 13px; font-weight: 500;
+  padding: 12px 12px 10px; border: none; border-bottom: 2px solid transparent; margin-right: 4px; }
+QTabBar::tab:first { margin-left: 8px; }
+QTabBar::tab:hover { color: @ink; }
+QTabBar::tab:selected { color: @ink; border-bottom: 2px solid @accent; }
+
+/* Step cards (QGroupBox) */
+QGroupBox { background: @surface; border: 1px solid @border; border-radius: 12px;
+  margin-top: 30px; padding: 12px 16px 16px; font-size: 15px; font-weight: 600; }
+QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 4px; padding: 0 0 6px; color: @ink; }
+QGroupBox[variant="attention"] { background: @accent-surface; border: 1px solid @accent; }
+QGroupBox[variant="attention"] QLabel { background: transparent; }
+QGroupBox[variant="attention"] QLabel[role="thumb"] { background: @console-surface; }
+/* QSS fonts cascade from QGroupBox: children go back to body type */
+QGroupBox QWidget { font-size: 14px; font-weight: 400; }
+QGroupBox QPushButton { font-weight: 500; }
+QGroupBox QGroupBox { font-size: 15px; font-weight: 600; }
+QGroupBox QGroupBox QWidget { font-size: 14px; font-weight: 400; }
+QGroupBox QGroupBox QPushButton { font-weight: 500; }
+
+/* Buttons */
+QPushButton { font-weight: 500; padding: 8px 16px; border-radius: 8px;
+  background: @surface; color: @ink; border: 1px solid @border-strong; }
+QPushButton:hover { background: @surface-sunken; }
+QPushButton:focus { outline: none; border: 2px solid @accent; padding: 7px 15px; }
+QPushButton:disabled { color: @ink-subtle; border-color: @border; }
+QPushButton[variant="primary"] { background: @accent; color: @on-accent; border: 1px solid @accent; }
+QPushButton[variant="primary"]:hover { background: @accent-hover; border-color: @accent-hover; }
+QPushButton[variant="primary"]:disabled { background: @surface-sunken; color: @ink-subtle; border-color: @border; }
+QPushButton[variant="ghost"] { background: transparent; color: @accent; border: 1px solid transparent; }
+QPushButton[variant="ghost"]:hover { background: @accent-surface; }
+QPushButton[variant="danger-quiet"] { background: transparent; color: @danger; }
+QPushButton[variant="danger-quiet"]:hover { background: @danger-surface; }
+QPushButton[variant="danger"] { background: @danger; color: @on-danger; border: 1px solid @danger; }
+QPushButton[variant="danger"]:disabled { background: @surface-sunken; color: @ink-subtle; border-color: @border; }
+QPushButton[size="sm"] { font-size: 13px; padding: 5px 12px; }
+
+/* Inputs */
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit { background: @surface; color: @ink;
+  border: 1px solid @border-strong; border-radius: 8px; padding: 6px 12px;
+  selection-background-color: @accent; selection-color: @on-accent; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QTextEdit:focus {
+  border: 2px solid @accent; padding: 5px 11px; }
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled { color: @ink-subtle; border-color: @border; }
+QComboBox::drop-down { border: none; width: 28px; subcontrol-origin: padding; subcontrol-position: center right; }
+QComboBox QAbstractItemView { background: @surface; color: @ink; border: 1px solid @border;
+  selection-background-color: @accent-surface; selection-color: @ink; }
+QSpinBox, QDoubleSpinBox { padding-right: 28px; }
+QSpinBox:focus, QDoubleSpinBox:focus { padding-right: 27px; }
+QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right;
+  width: 24px; border: none; border-left: 1px solid @border; border-top-right-radius: 8px; background: transparent; }
+QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right;
+  width: 24px; border: none; border-left: 1px solid @border; border-bottom-right-radius: 8px; background: transparent; }
+QSpinBox::up-button:hover, QSpinBox::down-button:hover,
+QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover { background: @surface-sunken; }
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url("@icons/chevron-up-@mode.svg"); width: 10px; height: 6px; }
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url("@icons/chevron-down-@mode.svg"); width: 10px; height: 6px; }
+QComboBox::down-arrow { image: url("@icons/chevron-down-@mode.svg"); width: 10px; height: 6px; }
+QCheckBox { spacing: 8px; }
+QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid @border-strong; border-radius: 4px; background: @surface; }
+QCheckBox::indicator:checked { background: @accent; border-color: @accent; }
+
+/* Progress */
+QProgressBar { background: @surface-sunken; border: none; border-radius: 4px; max-height: 8px;
+  color: transparent; }
+QProgressBar::chunk { background: @accent; border-radius: 4px; }
+
+/* Tables and lists */
+QTableView, QTableWidget, QListWidget { background: @surface; border: 1px solid @border; border-radius: 12px;
+  gridline-color: @border; selection-background-color: @accent-surface; selection-color: @ink;
+  alternate-background-color: @surface; }
+QHeaderView { background: transparent; }
+QHeaderView::section { background: @surface-sunken; color: @ink-muted; font-size: 13px; font-weight: 500;
+  padding: 8px 12px; border: none; border-bottom: 1px solid @border; }
+QTableView::item, QListWidget::item { padding: 6px 10px; }
+/* Editors inside table cells stay compact */
+QTableView QComboBox, QTableWidget QComboBox { border: none; border-radius: 0; padding: 0 8px; background: transparent; min-height: 0; }
+QTableView QComboBox:focus, QTableWidget QComboBox:focus { border: none; padding: 0 8px; }
+QTableView QLineEdit { border: none; border-radius: 0; padding: 0 6px; }
+QTableCornerButton::section { background: @surface-sunken; border: none; }
+
+/* Labels with a role */
+QLabel[role="title"] { font-size: 20px; font-weight: 600; }
+QGroupBox QLabel[role="title"] { font-size: 20px; font-weight: 600; }
+QLabel[role="section"] { font-size: 15px; font-weight: 600; }
+QLabel[role="muted"] { color: @ink-muted; }
+QLabel[role="subtle"] { color: @ink-subtle; font-size: 12px; }
+QLabel[role="success"] { color: @success; font-weight: 500; }
+QLabel[role="warning"] { color: @warning; font-weight: 500; }
+QLabel[role="danger"] { color: @danger; font-weight: 500; }
+QLabel[role="hint"] { color: @accent; font-size: 13px; }
+QLabel[role="mono"] { font-family: "IBM Plex Mono", Consolas; font-size: 12px; color: @ink-muted; }
+QLabel[role="tag-high"] { background: @success-surface; color: @success; font-size: 13px; font-weight: 500; padding: 2px 8px; border-radius: 4px; }
+QLabel[role="tag-medium"] { background: @warning-surface; color: @warning; font-size: 13px; font-weight: 500; padding: 2px 8px; border-radius: 4px; }
+QLabel[role="tag-low"] { background: @danger-surface; color: @danger; font-size: 13px; font-weight: 500; padding: 2px 8px; border-radius: 4px; }
+QLabel[role="thumb"] { background: @console-surface; border: 1px solid @border-strong; border-radius: 8px; color: @console-text; }
+
+/* Log pane */
+QPlainTextEdit#logPane { background: @console-surface; color: @console-text; border: none; border-radius: 8px;
+  font-family: "IBM Plex Mono", Consolas; font-size: 12px; padding: 12px 16px; }
+
+/* Scrollbars */
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
+QScrollBar::handle { background: @border; border-radius: 3px; min-height: 32px; min-width: 32px; }
+QScrollBar::handle:hover { background: @border-strong; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+
+QSplitter::handle { background: @surface-page; }
+QStatusBar { background: @surface; color: @ink-muted; border-top: 1px solid @border; }
+QToolTip { background: @ink; color: @surface; border: none; border-radius: 4px; padding: 4px 8px; }
+QMessageBox QLabel { font-size: 14px; }

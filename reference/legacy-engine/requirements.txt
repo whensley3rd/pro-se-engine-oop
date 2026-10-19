@@ -1,0 +1,35 @@
+# ── Core ─────────────────────────────────────────────────────────────────────
+PySide6>=6.7
+playwright>=1.44
+cryptography>=42
+
+# ── AI APIs ──────────────────────────────────────────────────────────────────
+anthropic>=0.25
+openai>=1.30
+
+# ── Google (Gmail, Calendar, Drive) ──────────────────────────────────────────
+google-auth>=2.29
+google-auth-oauthlib>=1.2
+google-api-python-client>=2.127
+
+# ── SMS ──────────────────────────────────────────────────────────────────────
+twilio>=9.0
+
+# ── PDF / OCR / Document handling ────────────────────────────────────────────
+pymupdf>=1.24          # fitz: read/write/OCR PDFs natively
+ocrmypdf>=16.0         # primary OCR engine (Tesseract LSTM, thread-safe, deskew); requires tesseract system install
+Pillow>=10.3           # image handling
+pillow-heif>=0.18      # HEIC/HEIF image support (iPhone photos)
+python-docx>=1.1       # .docx text extraction
+python-pptx>=0.6       # .pptx text extraction
+py7zr>=0.22            # .7z archive extraction
+fpdf2>=2.7             # renders Gmail messages to PDF (imported as `fpdf`)
+
+# ── Data ─────────────────────────────────────────────────────────────────────
+pandas>=2.2
+openpyxl>=3.1          # Excel read/write (.xlsx)
+PyYAML>=6.0            # doc-type registry and rule library (YAML)
+PyYAML>=6.0            # doc-type registry + rule library (cataloging program)
+
+# ── HTTP / utilities ─────────────────────────────────────────────────────────
+requests>=2.31

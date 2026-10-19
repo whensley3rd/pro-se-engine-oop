@@ -1,0 +1,75 @@
+# app/doc_types/motion_filed.yaml
+
+doc_type: motion_filed
+document_family: court_record
+version: 1
+description: |
+  A motion that has been filed with a court of record. Has file-stamp
+  markers, case caption, and filed_date. Distinct from motion_draft,
+  which has no court markers.
+
+fields:
+  court:
+    kind: string
+    required: true
+  case_no:
+    kind: string
+    required: true
+  filer:
+    kind: party_ref
+    required: true
+    description: "Plaintiff, Defendant, third party, court itself."
+  motion_type:
+    kind: enum
+    enum_values:
+      - motion_to_strike
+      - motion_for_sanctions
+      - motion_for_disqualification
+      - motion_for_contempt
+      - rule_11_motion
+      - motion_to_compel
+      - motion_for_summary_judgment
+      - motion_in_limine
+      - motion_for_continuance
+      - motion_for_modification
+      - other
+    required: true
+  filed_date:
+    kind: date
+    required: true
+  served_date:
+    kind: date
+    required: false
+  judge:
+    kind: string
+    required: false
+  opposing_counsel:
+    kind: string
+    required: false
+
+minimum_anchor_classes:
+  - court_caption               # e.g., "GENERAL COURT OF JUSTICE"
+  - case_anchor                 # e.g., "{case_no}"
+  - filing_kind_anchor          # e.g., "MOTION TO STRIKE", "MOTION FOR SANCTIONS"
+  - filed_stamp_anchor          # e.g., "FILED" / file-stamp date pattern
+
+canonical_event_date:
+  field: filed_date
+  basis: filed
+
+default_extractors:
+  case_no:
+    pattern: '(\d{2}\s?CV[A-Z]?\s?\d{6}[-\s]?\d{3})'
+    flags: IGNORECASE
+  filed_date:
+    pattern: 'FILED[\s\S]{0,40}?(\d{1,2}/\d{1,2}/\d{2,4})'
+    flags: IGNORECASE
+  filer:
+    pattern: 'Defendant\b|Plaintiff\b'
+    flags: IGNORECASE
+
+default_privilege_class: none
+
+subgroup_axes:
+  - filer
+  - motion_type

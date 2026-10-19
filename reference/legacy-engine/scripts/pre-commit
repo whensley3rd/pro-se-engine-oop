@@ -1,0 +1,5 @@
+#!/bin/sh
+# Pre-commit hook shim — invokes the PowerShell hook script.
+# Wired via: git config core.hooksPath scripts
+# The actual logic lives in scripts/pre-commit.ps1
+exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(dirname "$0")/pre-commit.ps1"
