@@ -890,3 +890,43 @@ def test_pager_waits_for_the_row_count_the_target_page_must_show(portal):
     portal._page.set_content(html)
     docs = list(_DocumentBrowser(portal).iter_case("C1"))
     assert [d.filename for d in docs] == ["a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf"]
+
+
+def test_failed_filing_is_retried_once_in_the_same_run_and_the_case_completes(tmp_path):
+    from src.features._docket_files import _FilingBatch
+    doc = _PortalDocument("id-1", "f.pdf", "tok", title="2026-01-01 Order")
+    calls = []
+
+    class FlakyPortal:
+        def iter_documents(self, case_number, on_progress=None, stop=None):
+            yield doc
+
+        def download_document(self, document, stop=None):
+            calls.append(document.identity)
+            if len(calls) == 1:
+                raise PortalError("WAF challenge did not clear")  # the portal's bot check, once
+            return _DocumentPayload(_simple_pdf(["filing"]), "f.pdf", "application/pdf")
+
+    batch = _FilingBatch()
+    batch.process(FlakyPortal(), "C1", tmp_path / "Case No. C1")
+    report = batch.report()
+    assert calls == ["id-1", "id-1"]
+    assert (report.saved, report.failed) == (1, 0) and report.complete
+    assert len(list(tmp_path.rglob("*.pdf"))) == 1
+
+
+def test_filing_that_fails_twice_is_still_reported_failed_and_incomplete(tmp_path):
+    from src.features._docket_files import _FilingBatch
+    doc = _PortalDocument("id-1", "f.pdf", "tok", title="2026-01-01 Order")
+
+    class DeadPortal:
+        def iter_documents(self, case_number, on_progress=None, stop=None):
+            yield doc
+
+        def download_document(self, document, stop=None):
+            raise PortalError("WAF challenge did not clear")
+
+    batch = _FilingBatch()
+    batch.process(DeadPortal(), "C1", tmp_path / "Case No. C1")
+    report = batch.report()
+    assert report.failed == 1 and not report.complete
