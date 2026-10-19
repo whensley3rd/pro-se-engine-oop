@@ -69,12 +69,22 @@ def _stop(check: Callable | None) -> None:
         raise SearchAbortedError()
 
 
+_BINARY_SIGNATURES = (
+    b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",  # OLE compound file: .msg, .doc, .xls
+    b"%PDF-", b"PK\x03\x04", b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF8", b"II*\x00", b"MM\x00*",
+)
+
+
 def _validate_document(payload: _DocumentPayload) -> None:
     data = payload.data
     if not data or payload.expected_size is not None and len(data) != payload.expected_size:
         raise PortalError("document_response_incomplete")
     head = data[:8192].lstrip(b"\xef\xbb\xbf\x00 \t\r\n").lower()
-    if "html" in payload.content_type.lower() or re.search(br"<(?:!doctype\s+html|html|head|body|script|form)\b", head):
+    # A file with a binary signature is not an HTML error page even when its text mentions
+    # <html> (an Outlook .msg attachment holds the email body inside it).
+    binary = data.startswith(_BINARY_SIGNATURES)
+    if "html" in payload.content_type.lower() or (not binary and re.search(
+            br"<(?:!doctype\s+html|html|head|body|script|form)\b", head)):
         raise PortalError("document_response_html")
     if data.startswith(b"%PDF-"):
         if b"%%EOF" not in data[-2048:]:

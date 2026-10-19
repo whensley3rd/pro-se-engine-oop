@@ -978,3 +978,13 @@ def test_blocked_direct_fetch_is_recovered_by_loading_the_address_in_a_tab(porta
     assert payload.data == data and browser._direct_misses == 0
     again = browser.download(_PortalDocument("d2", "g.pdf", "no-such-handle", "", viewer_url=base + "/Portal/DocumentViewer/DisplayDoc?documentID=TABONLY"))
     assert again.data == data  # the cleared session now serves plain requests
+
+
+def test_a_binary_attachment_that_mentions_html_is_not_mistaken_for_an_error_page():
+    ole = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64 + b"Subject: Order <html><body>text</body></html>" + b"\x00" * 200
+    _validate_document(_DocumentPayload(ole, "26CV000427-800.msg", "application/binary"))  # no exception
+    for page in (b"<!DOCTYPE html><html><body>Please sign in</body></html>", b"  <html><head></head></html>"):
+        with pytest.raises(PortalError, match="document_response_html"):
+            _validate_document(_DocumentPayload(page, "x.pdf", "application/octet-stream"))
+    with pytest.raises(PortalError, match="document_response_html"):
+        _validate_document(_DocumentPayload(ole, "x.msg", "text/html"))  # a declared HTML type is still refused
