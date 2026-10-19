@@ -11,6 +11,8 @@ import re
 import csv
 import uuid
 import zipfile
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -69,12 +71,22 @@ def _stop(check: Callable | None) -> None:
         raise SearchAbortedError()
 
 
+_BINARY_SIGNATURES = (
+    b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",  # OLE compound file: .msg, .doc, .xls
+    b"%PDF-", b"PK\x03\x04", b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF8", b"II*\x00", b"MM\x00*",
+)
+
+
 def _validate_document(payload: _DocumentPayload) -> None:
     data = payload.data
     if not data or payload.expected_size is not None and len(data) != payload.expected_size:
         raise PortalError("document_response_incomplete")
     head = data[:8192].lstrip(b"\xef\xbb\xbf\x00 \t\r\n").lower()
-    if "html" in payload.content_type.lower() or re.search(br"<(?:!doctype\s+html|html|head|body|script|form)\b", head):
+    # A file with a binary signature is not an HTML error page even when its text mentions
+    # <html> (an Outlook .msg attachment holds the email body inside it).
+    binary = data.startswith(_BINARY_SIGNATURES)
+    if "html" in payload.content_type.lower() or (not binary and re.search(
+            br"<(?:!doctype\s+html|html|head|body|script|form)\b", head)):
         raise PortalError("document_response_html")
     if data.startswith(b"%PDF-"):
         if b"%%EOF" not in data[-2048:]:
@@ -415,10 +427,33 @@ class _FilingBatch:
         except (StorageError, OSError) as exc:
             self.issues.append(FilingDiscoveryIssue(case_number, str(exc), "documents"))
 
+    PREFETCH_WORKERS = 3  # simultaneous plain-HTTP downloads; the saves themselves stay one at a time
+
     def _collect_case(self, portal, store, case_number, folder, seen, on_progress, stop, case):
         failed_once: list = []
+        fetch = getattr(portal, "fetch_http", None)
+        resync = getattr(portal, "refresh_http", None) if fetch else None
+        if resync:
+            resync()
+        pool = ThreadPoolExecutor(max_workers=self.PREFETCH_WORKERS) if fetch else None
+        inflight: deque = deque()
 
-        def handle(doc, retry=False):
+        def settle(limit):
+            """Handle finished prefetches, oldest first, until at most `limit` are still in flight."""
+            while inflight and (len(inflight) > limit or inflight[0][1].done()):
+                doc, future = inflight.popleft()
+                try:
+                    handle(doc, prefetched=future.result())
+                except SearchAbortedError:
+                    raise
+                except Exception:
+                    handle(doc)  # a miss here is the serial path's job: retries, the tab, the click
+                    # Whatever cleared the portal's bot check left the browser with fresh cookies;
+                    # give the worker threads the same ones so they stop being blocked.
+                    if resync:
+                        resync()
+
+        def handle(doc, retry=False, prefetched=None):
             _stop(stop)
             status = Status.FAILED
             entry: dict = {}
@@ -431,7 +466,7 @@ class _FilingBatch:
                 elif doc.unavailable:
                     status, error = Status.UNAVAILABLE, doc.unavailable
                 else:
-                    payload = portal.download_document(doc, stop)
+                    payload = prefetched or portal.download_document(doc, stop)
                     entry = store.save(doc, payload, stop)
                     status = Status.SAVED
             except _UnavailableDocument as exc:
@@ -454,16 +489,26 @@ class _FilingBatch:
             if status is Status.FAILED and not retry:
                 failed_once.append(doc)
 
-        for doc in portal.iter_documents(case_number, on_progress, stop):
-            _stop(stop)
-            if not doc.identity:
-                raise PortalError("missing_stable_document_identity")
-            if doc.identity in seen:
-                continue
-            seen.add(doc.identity)
-            if on_progress:
-                on_progress(Progress(DOCKET_PHASE_DOCUMENT, len(self.results), 0, f"{case_number}: {doc.filename}"))
-            handle(doc)
+        try:
+            for doc in portal.iter_documents(case_number, on_progress, stop):
+                _stop(stop)
+                if not doc.identity:
+                    raise PortalError("missing_stable_document_identity")
+                if doc.identity in seen:
+                    continue
+                seen.add(doc.identity)
+                if on_progress:
+                    on_progress(Progress(DOCKET_PHASE_DOCUMENT, len(self.results), 0, f"{case_number}: {doc.filename}"))
+                if pool and doc.viewer_url and not doc.unavailable and not store.verified(doc.identity):
+                    inflight.append((doc, pool.submit(fetch, doc.viewer_url, doc.filename)))
+                    settle(self.PREFETCH_WORKERS - 1)
+                else:
+                    settle(0)  # keep the saves in order with the documents handled directly
+                    handle(doc)
+            settle(0)
+        finally:
+            if pool:
+                pool.shutdown(wait=True)
         # A transient block (the portal's bot check) should not leave a filing
         # behind: try each failed one once more now that the case is done.
         for doc in failed_once:

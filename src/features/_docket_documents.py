@@ -242,7 +242,6 @@ _MATERIAL_STATE_JS = "({section}) => {" + _MATERIAL_DOM + "return state;}"
 _MATERIAL_NEXT_JS = "({section}) => {" + _MATERIAL_DOM + "if (!next || !state.next) return false; next.click(); return true;}"
 _MATERIAL_READY_JS = ("({section, target, previous, expected, previousIds}) => {" + _MATERIAL_DOM +
                       "return !state.busy && state.index === target && state.rows > 0 && state.signature !== previous &&"
-                      " (state.data_page === null || (state.data_page === target && state.data_events === state.rows)) &&"
                       " (expected == null || state.rows === expected) &&"
                       " (!state.event_ids || state.event_ids !== previousIds);}")
 
@@ -250,7 +249,8 @@ _MATERIAL_READY_JS = ("({section, target, previous, expected, previousIds}) => {
 class _MaterialPager(_ScopedPager):
     """Page-by-page navigation of one section's Angular Material pager."""
 
-    def __init__(self, page, section, checkpoint, pace, timeout_error, timeout_ms=15_000):
+    def __init__(self, page, section, checkpoint, pace, timeout_error, timeout_ms=45_000):
+        # The portal's page responses are sometimes slow (Lee 26CV000427-800 page 2 took longer than 15 s).
         super().__init__(page, {"id": section.lstrip("#"), "kind": "documents"}, checkpoint, pace,
                          timeout_error, timeout_ms)
         self.section = section
@@ -271,11 +271,23 @@ class _MaterialPager(_ScopedPager):
             try:
                 self.wait(_MATERIAL_READY_JS, arg)
             except self.timeout_error as exc:
-                raise _PaginationFailure(self.owner["id"], index, "navigation_timeout") from exc
+                # One last look: the page may have finished loading as the wait gave up.
+                if not self.page.evaluate(_MATERIAL_READY_JS, arg):
+                    raise _PaginationFailure(self.owner["id"], index, "navigation_timeout", self._timeout_evidence(expected)) from exc
         except (DocketError, _PaginationFailure):
             raise
         except Exception as exc:
             raise _PaginationFailure(self.owner["id"], index, "navigation_error") from exc
+
+    def _timeout_evidence(self, expected):
+        """What the page looked like when the wait gave up: rows on screen against the rows
+        the page must show, the portal's event count, and the page the pager had reached."""
+        try:
+            state = self.state()
+            return PaginationDiagnostics("events", expected or 0, state["rows"], state.get("data_total") or 0, 0, 0,
+                                         state.get("data_events"), state.get("index"))
+        except Exception:
+            return None
 
 
 _URI_SAFE = "!'()*"  # what JavaScript's encodeURIComponent leaves alone
@@ -342,6 +354,8 @@ def _response_filename(headers: dict) -> str:
 
 
 class _DocumentBrowser:
+    TAB_TIMEOUT_MS = 60_000  # how long a viewer address may take to clear the bot check and download
+
     def __init__(self, portal):
         self.portal = portal
         self._case_number = ""
@@ -404,8 +418,7 @@ class _DocumentBrowser:
             reason = "document_pager_ambiguous"
         elif state["busy"] or state["index"] != index:
             reason = "document_pager_page_mismatch"
-        elif (state["rows"] < 1 or state["rows"] > size or state["next"] and state["rows"] != size
-              or state.get("data_events") not in (None, state["rows"])):
+        elif state["rows"] < 1 or state["rows"] > size or state["next"] and state["rows"] != size:
             reason = "document_row_count_mismatch"
         elif not state["next"] and index != max(state["numbers"], default=0):
             reason = "document_pager_end_mismatch"
@@ -424,7 +437,8 @@ class _DocumentBrowser:
             if isinstance(exc, (SearchAbortedError, CaptchaUnsolvedError)):
                 raise
             issue = getattr(exc, "issue", None)
-            uncertain.append((section, index + 1, issue.reason if issue else "document_navigation_failed"))
+            uncertain.append((section, index + 1, issue.reason if issue else "document_navigation_failed",
+                              *([issue.diagnostics] if issue and issue.diagnostics else [])))
             return None
         return first or state
 
@@ -514,13 +528,20 @@ class _DocumentBrowser:
                 index = 1
                 material = None
                 observed = 0
+                # With a pager, read every page before downloading anything: downloading
+                # page 1 takes minutes, and the case page does not reliably survive them.
+                pending = []
                 while True:
                     _stop(stop)
                     self.portal._handle_captcha()
                     snapshot = self._expand_lazy(section, f"{stamp}-{index}", uncertain, stop)
                     if snapshot.get("unknown_pagination") or snapshot.get("busy"):
                         uncertain.append((section, index, "unverified_document_pagination"))
-                    yield from self._documents(snapshot, section, index, uncertain, self._portal_base(), self._case_number)
+                    found = self._documents(snapshot, section, index, uncertain, self._portal_base(), self._case_number)
+                    if snapshot.get("material_pager"):
+                        pending.extend(found)
+                    else:
+                        yield from found
                     observed += snapshot.get("event_rows", 0)
                     if not owner:
                         if not snapshot.get("material_pager"):
@@ -566,6 +587,7 @@ class _DocumentBrowser:
                         uncertain.append((owner, index + 1, issue.reason if issue else "document_navigation_failed"))
                         break
                     index += 1
+                yield from pending
         if missing_sections:
             # Salvage identifiable controls from the actual page when legacy
             # section IDs differ. Do not navigate a body-wide pager or claim
@@ -582,16 +604,32 @@ class _DocumentBrowser:
         if document.url:
             return self._fetch(document.url, document.filename, stop)
         if document.viewer_url and self._direct_misses < 3:
+            for attempt in range(3 if self._direct_misses == 0 else 1):
+                try:
+                    payload = self._fetch_direct(document.viewer_url, document.filename)
+                    self._direct_misses = 0
+                    return payload
+                except (SearchAbortedError, CaptchaUnsolvedError):
+                    raise
+                except Exception:
+                    # The portal's bot check answers a plain request with 202 until it
+                    # clears: give it a few seconds before asking again.
+                    if attempt < 2:
+                        self._wait(min(3.0, self.portal._delay_range[1]), stop)
+            self._direct_misses += 1
+        if document.viewer_url:
+            # A plain request is blocked until the browser has cleared the portal's bot check.
+            # The same address in a tab clears it by itself and then downloads the file; it needs
+            # no click handle, so it works after the pager has moved on. A cleared session also
+            # lets the next plain request through, so direct fetches get another chance.
             try:
-                payload = self._fetch_direct(document.viewer_url, document.filename)
+                payload = self._fetch_in_tab(document.viewer_url, document.filename, stop)
                 self._direct_misses = 0
                 return payload
             except (SearchAbortedError, CaptchaUnsolvedError):
                 raise
             except Exception:
-                # The click path below is the proven one. After three misses in a
-                # row stop trying (the bot check has not cleared for plain requests).
-                self._direct_misses += 1
+                pass  # the click below is the last resort
         page = self.portal._page
         handle = page.query_selector(f'[data-prose-document-handle="{document.token}"]')
         if handle is None:
@@ -727,6 +765,34 @@ class _DocumentBrowser:
         expected = int(length) if length.isdigit() and not headers.get("content-encoding") else None
         return _DocumentPayload(data, _response_filename(headers) or filename,
                                 headers.get("content-type", "application/octet-stream"), expected)
+
+    @staticmethod
+    def _wait(seconds, stop):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            _stop(stop)
+            time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+
+    def _fetch_in_tab(self, url, filename, stop):
+        """Open the viewer address in a job-owned tab and take the file the browser downloads."""
+        _stop(stop)
+        tab = self.portal._ctx.new_page()
+        try:
+            with tab.expect_download(timeout=self.TAB_TIMEOUT_MS) as started:
+                try:
+                    tab.goto(url, wait_until="commit", timeout=self.TAB_TIMEOUT_MS)
+                except Exception:
+                    pass  # navigating to a download raises "Download is starting"; the event is what counts
+            download = started.value
+            if download.failure():
+                raise PortalError("document_browser_download_failed")
+            path = download.path()
+            if not path:
+                raise PortalError("document_browser_download_failed")
+            return _DocumentPayload(Path(path).read_bytes(), download.suggested_filename or filename,
+                                    "application/pdf")
+        finally:
+            tab.close()
 
     def _fetch_direct(self, url, filename):
         """Plain GET of the portal's own viewer address with the browser session.

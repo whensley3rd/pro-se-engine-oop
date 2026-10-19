@@ -27,9 +27,13 @@ def server():
 
         def do_GET(self):
             calls.append(self.path)
-            if self.headers.get("Cookie") != "portal=authenticated":
+            if "portal=authenticated" not in (self.headers.get("Cookie") or ""):
                 self.send_response(401); self.end_headers(); return
             if self.path.startswith("/Portal/DocumentViewer/DisplayDoc"):
+                if "documentID=TABONLY" in self.path and "waf=1" not in (self.headers.get("Cookie") or ""):
+                    # the bot check: HTML with a script that sets the cookie and reloads
+                    self.send_response(202); self.send_header("Content-Type", "text/html"); self.end_headers()
+                    self.wfile.write(b"<html><script>document.cookie='waf=1; path=/';location.reload()</script></html>"); return
                 if "documentID=CHALLENGE" in self.path:
                     self.send_response(202); self.send_header("Content-Type", "text/html"); self.end_headers(); return
                 self.send_response(200)
@@ -58,6 +62,11 @@ def server():
     thread = Thread(target=server.serve_forever, daemon=True); thread.start()
     yield f"http://127.0.0.1:{server.server_port}", data, calls
     server.shutdown(); server.server_close(); thread.join()
+
+
+@pytest.fixture(autouse=True)
+def _short_tab_timeout(monkeypatch):
+    monkeypatch.setattr(_DocumentBrowser, "TAB_TIMEOUT_MS", 3000)
 
 
 @pytest.fixture
@@ -318,9 +327,11 @@ def test_material_pager_that_never_moves_is_incomplete_and_keeps_page_one(portal
     monkeypatch.setattr(documents_module, "_MaterialPager", lambda *a: real(*a, timeout_ms=300))
     portal._page.set_content(material([["a", "b"], ["c"]], move="0"))
     docs = []
-    with pytest.raises(IncompleteCollectionError, match="navigation_timeout"):
+    with pytest.raises(IncompleteCollectionError, match="navigation_timeout") as caught:
         docs.extend(_DocumentBrowser(portal).iter_case("C1"))
     assert [d.filename for d in docs] == ["a.pdf", "b.pdf"]
+    evidence = caught.value.diagnostics  # the page as it was when the wait gave up
+    assert evidence.actual == 2 and evidence.pager_total == 1 and evidence.listing_kind == "events"
 
 
 def test_material_pager_landing_on_the_wrong_page_is_incomplete(portal, monkeypatch):
@@ -838,7 +849,7 @@ def test_direct_download_falls_back_to_the_click_and_stops_trying_after_three_mi
     for _ in range(5):
         with pytest.raises(PortalError, match="document_handle_expired_rediscover_required"):
             browser.download(doc)  # the click path runs after each failed direct fetch
-    assert len(calls) == 3
+    assert len(calls) == 5  # three tries for the first document, one each for the next two, then no more direct fetches
     assert _DocumentBrowser(portal)._direct_misses == 3  # a new browser object sees the same count
 
 
@@ -930,3 +941,123 @@ def test_filing_that_fails_twice_is_still_reported_failed_and_incomplete(tmp_pat
     batch.process(DeadPortal(), "C1", tmp_path / "Case No. C1")
     report = batch.report()
     assert report.failed == 1 and not report.complete
+
+
+def test_every_page_is_read_before_the_first_document_is_handed_over(portal):
+    """Downloading page 1 takes minutes; the pager must already be done by then."""
+    portal._page.set_content(material([["a", "b"], ["c", "d"], ["e"]]))
+    docs = _DocumentBrowser(portal).iter_case("C1")
+    first = next(docs)
+    assert first.filename == "a.pdf"
+    assert portal._page.evaluate("current") == 3  # the pager had already reached the last page
+    assert [d.filename for d in docs] == ["b.pdf", "c.pdf", "d.pdf", "e.pdf"]
+
+
+def test_direct_fetch_is_retried_before_the_click_is_used(portal, monkeypatch):
+    browser = _DocumentBrowser(portal)
+    attempts = []
+
+    def flaky(url, name):
+        attempts.append(url)
+        if len(attempts) < 3:
+            raise PortalError("direct_http_202")
+        return _DocumentPayload(b"%PDF-1.4 x", name, "application/pdf")
+
+    monkeypatch.setattr(browser, "_fetch_direct", flaky)
+    payload = browser.download(_PortalDocument("d1", "f.pdf", "tok", "", viewer_url="https://example.test/v"))
+    assert payload.data.startswith(b"%PDF") and len(attempts) == 3 and browser._direct_misses == 0
+
+
+def test_blocked_direct_fetch_is_recovered_by_loading_the_address_in_a_tab(portal, server):
+    base, data, calls = server
+    portal._ctx.add_cookies([{"name": "portal", "value": "authenticated", "url": base}])
+    browser = _DocumentBrowser(portal)
+    doc = _PortalDocument("d1", "f.pdf", "no-such-handle", "", viewer_url=base + "/Portal/DocumentViewer/DisplayDoc?documentID=TABONLY")
+    payload = browser.download(doc)  # plain requests get the 202 bot check; the tab clears it and downloads
+    _validate_document(payload)
+    assert payload.data == data and browser._direct_misses == 0
+    again = browser.download(_PortalDocument("d2", "g.pdf", "no-such-handle", "", viewer_url=base + "/Portal/DocumentViewer/DisplayDoc?documentID=TABONLY"))
+    assert again.data == data  # the cleared session now serves plain requests
+
+
+def test_a_binary_attachment_that_mentions_html_is_not_mistaken_for_an_error_page():
+    ole = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64 + b"Subject: Order <html><body>text</body></html>" + b"\x00" * 200
+    _validate_document(_DocumentPayload(ole, "26CV000427-800.msg", "application/binary"))  # no exception
+    for page in (b"<!DOCTYPE html><html><body>Please sign in</body></html>", b"  <html><head></head></html>"):
+        with pytest.raises(PortalError, match="document_response_html"):
+            _validate_document(_DocumentPayload(page, "x.pdf", "application/octet-stream"))
+    with pytest.raises(PortalError, match="document_response_html"):
+        _validate_document(_DocumentPayload(ole, "x.msg", "text/html"))  # a declared HTML type is still refused
+
+
+class _PrefetchPortal:
+    """A portal stand-in with the tab-free fetch: records how many fetches overlap."""
+
+    def __init__(self, docs, fail=()):
+        import threading
+        self.docs, self.fail = docs, set(fail)
+        self.lock, self.live, self.peak, self.fetched, self.serial = threading.Lock(), 0, 0, [], []
+
+    def refresh_http(self):
+        self.refreshed = getattr(self, "refreshed", 0) + 1
+
+    def iter_documents(self, case_number, on_progress=None, stop=None):
+        yield from self.docs
+
+    def fetch_http(self, url, filename):
+        import time
+        with self.lock:
+            self.live += 1
+            self.peak = max(self.peak, self.live)
+        try:
+            time.sleep(0.15)
+            if url in self.fail:
+                raise PortalError("direct_http_202")
+            self.fetched.append(url)
+            return _DocumentPayload(_simple_pdf([url]), filename, "application/pdf")
+        finally:
+            with self.lock:
+                self.live -= 1
+
+    def download_document(self, document, stop=None):
+        self.serial.append(document.identity)
+        return _DocumentPayload(_simple_pdf([document.identity]), document.filename, "application/pdf")
+
+
+def _docs(n):
+    return [_PortalDocument(f"id-{i}", f"f{i}.pdf", f"t{i}", title=f"2026-01-{i + 1:02d} Order {i}",
+                            viewer_url=f"https://example.test/v{i}") for i in range(n)]
+
+
+def test_downloads_overlap_and_every_document_is_saved_once(tmp_path):
+    from src.features._docket_files import _FilingBatch
+    portal = _PrefetchPortal(_docs(9))
+    batch = _FilingBatch()
+    batch.process(portal, "C1", tmp_path / "Case No. C1")
+    report = batch.report()
+    assert report.saved == 9 and report.failed == 0 and report.complete
+    assert portal.peak >= 2 and portal.peak <= _FilingBatch.PREFETCH_WORKERS  # overlapped, and bounded
+    assert len(list(tmp_path.rglob("*.pdf"))) == 9 and portal.serial == []
+
+
+def test_a_failed_prefetch_falls_back_to_the_serial_download(tmp_path):
+    from src.features._docket_files import _FilingBatch
+    portal = _PrefetchPortal(_docs(4), fail={"https://example.test/v2"})
+    batch = _FilingBatch()
+    batch.process(portal, "C1", tmp_path / "Case No. C1")
+    report = batch.report()
+    assert report.saved == 4 and report.failed == 0 and portal.serial == ["id-2"]
+
+
+def test_documents_already_saved_are_not_fetched_again(tmp_path):
+    from src.features._docket_files import _FilingBatch
+    first = _PrefetchPortal(_docs(3)); _FilingBatch().process(first, "C1", tmp_path / "Case No. C1")
+    again = _PrefetchPortal(_docs(3)); batch = _FilingBatch(); batch.process(again, "C1", tmp_path / "Case No. C1")
+    assert again.fetched == [] and again.serial == [] and batch.report().already_present == 3
+
+
+def test_the_http_session_is_refreshed_after_a_blocked_fetch_is_recovered(tmp_path):
+    from src.features._docket_files import _FilingBatch
+    portal = _PrefetchPortal(_docs(4), fail={"https://example.test/v1"})
+    _FilingBatch().process(portal, "C1", tmp_path / "Case No. C1")
+    assert portal.refreshed == 2  # once at the start of the case, once after the recovery
