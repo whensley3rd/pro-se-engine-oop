@@ -249,7 +249,8 @@ _MATERIAL_READY_JS = ("({section, target, previous, expected, previousIds}) => {
 class _MaterialPager(_ScopedPager):
     """Page-by-page navigation of one section's Angular Material pager."""
 
-    def __init__(self, page, section, checkpoint, pace, timeout_error, timeout_ms=15_000):
+    def __init__(self, page, section, checkpoint, pace, timeout_error, timeout_ms=45_000):
+        # The portal's page responses are sometimes slow (Lee 26CV000427-800 page 2 took longer than 15 s).
         super().__init__(page, {"id": section.lstrip("#"), "kind": "documents"}, checkpoint, pace,
                          timeout_error, timeout_ms)
         self.section = section
@@ -270,7 +271,9 @@ class _MaterialPager(_ScopedPager):
             try:
                 self.wait(_MATERIAL_READY_JS, arg)
             except self.timeout_error as exc:
-                raise _PaginationFailure(self.owner["id"], index, "navigation_timeout", self._timeout_evidence(expected)) from exc
+                # One last look: the page may have finished loading as the wait gave up.
+                if not self.page.evaluate(_MATERIAL_READY_JS, arg):
+                    raise _PaginationFailure(self.owner["id"], index, "navigation_timeout", self._timeout_evidence(expected)) from exc
         except (DocketError, _PaginationFailure):
             raise
         except Exception as exc:
