@@ -432,8 +432,9 @@ class _FilingBatch:
     def _collect_case(self, portal, store, case_number, folder, seen, on_progress, stop, case):
         failed_once: list = []
         fetch = getattr(portal, "fetch_http", None)
-        if fetch and getattr(portal, "refresh_http", None):
-            portal.refresh_http()
+        resync = getattr(portal, "refresh_http", None) if fetch else None
+        if resync:
+            resync()
         pool = ThreadPoolExecutor(max_workers=self.PREFETCH_WORKERS) if fetch else None
         inflight: deque = deque()
 
@@ -447,6 +448,10 @@ class _FilingBatch:
                     raise
                 except Exception:
                     handle(doc)  # a miss here is the serial path's job: retries, the tab, the click
+                    # Whatever cleared the portal's bot check left the browser with fresh cookies;
+                    # give the worker threads the same ones so they stop being blocked.
+                    if resync:
+                        resync()
 
         def handle(doc, retry=False, prefetched=None):
             _stop(stop)

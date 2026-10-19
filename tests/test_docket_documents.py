@@ -999,7 +999,7 @@ class _PrefetchPortal:
         self.lock, self.live, self.peak, self.fetched, self.serial = threading.Lock(), 0, 0, [], []
 
     def refresh_http(self):
-        pass
+        self.refreshed = getattr(self, "refreshed", 0) + 1
 
     def iter_documents(self, case_number, on_progress=None, stop=None):
         yield from self.docs
@@ -1054,3 +1054,10 @@ def test_documents_already_saved_are_not_fetched_again(tmp_path):
     first = _PrefetchPortal(_docs(3)); _FilingBatch().process(first, "C1", tmp_path / "Case No. C1")
     again = _PrefetchPortal(_docs(3)); batch = _FilingBatch(); batch.process(again, "C1", tmp_path / "Case No. C1")
     assert again.fetched == [] and again.serial == [] and batch.report().already_present == 3
+
+
+def test_the_http_session_is_refreshed_after_a_blocked_fetch_is_recovered(tmp_path):
+    from src.features._docket_files import _FilingBatch
+    portal = _PrefetchPortal(_docs(4), fail={"https://example.test/v1"})
+    _FilingBatch().process(portal, "C1", tmp_path / "Case No. C1")
+    assert portal.refreshed == 2  # once at the start of the case, once after the recovery
