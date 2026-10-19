@@ -352,6 +352,8 @@ def _response_filename(headers: dict) -> str:
 
 
 class _DocumentBrowser:
+    TAB_TIMEOUT_MS = 60_000  # how long a viewer address may take to clear the bot check and download
+
     def __init__(self, portal):
         self.portal = portal
         self._case_number = ""
@@ -601,7 +603,7 @@ class _DocumentBrowser:
         if document.url:
             return self._fetch(document.url, document.filename, stop)
         if document.viewer_url and self._direct_misses < 3:
-            for attempt in range(3):
+            for attempt in range(3 if self._direct_misses == 0 else 1):
                 try:
                     payload = self._fetch_direct(document.viewer_url, document.filename)
                     self._direct_misses = 0
@@ -613,9 +615,20 @@ class _DocumentBrowser:
                     # clears: give it a few seconds before asking again.
                     if attempt < 2:
                         self._wait(min(3.0, self.portal._delay_range[1]), stop)
-            # The click path below is the proven one. After three documents in a row
-            # missed all their tries, stop trying direct fetches for this case.
             self._direct_misses += 1
+        if document.viewer_url:
+            # A plain request is blocked until the browser has cleared the portal's bot check.
+            # The same address in a tab clears it by itself and then downloads the file; it needs
+            # no click handle, so it works after the pager has moved on. A cleared session also
+            # lets the next plain request through, so direct fetches get another chance.
+            try:
+                payload = self._fetch_in_tab(document.viewer_url, document.filename, stop)
+                self._direct_misses = 0
+                return payload
+            except (SearchAbortedError, CaptchaUnsolvedError):
+                raise
+            except Exception:
+                pass  # the click below is the last resort
         page = self.portal._page
         handle = page.query_selector(f'[data-prose-document-handle="{document.token}"]')
         if handle is None:
@@ -758,6 +771,27 @@ class _DocumentBrowser:
         while time.monotonic() < deadline:
             _stop(stop)
             time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+
+    def _fetch_in_tab(self, url, filename, stop):
+        """Open the viewer address in a job-owned tab and take the file the browser downloads."""
+        _stop(stop)
+        tab = self.portal._ctx.new_page()
+        try:
+            with tab.expect_download(timeout=self.TAB_TIMEOUT_MS) as started:
+                try:
+                    tab.goto(url, wait_until="commit", timeout=self.TAB_TIMEOUT_MS)
+                except Exception:
+                    pass  # navigating to a download raises "Download is starting"; the event is what counts
+            download = started.value
+            if download.failure():
+                raise PortalError("document_browser_download_failed")
+            path = download.path()
+            if not path:
+                raise PortalError("document_browser_download_failed")
+            return _DocumentPayload(Path(path).read_bytes(), download.suggested_filename or filename,
+                                    "application/pdf")
+        finally:
+            tab.close()
 
     def _fetch_direct(self, url, filename):
         """Plain GET of the portal's own viewer address with the browser session.

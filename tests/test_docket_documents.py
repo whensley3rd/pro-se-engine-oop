@@ -27,9 +27,13 @@ def server():
 
         def do_GET(self):
             calls.append(self.path)
-            if self.headers.get("Cookie") != "portal=authenticated":
+            if "portal=authenticated" not in (self.headers.get("Cookie") or ""):
                 self.send_response(401); self.end_headers(); return
             if self.path.startswith("/Portal/DocumentViewer/DisplayDoc"):
+                if "documentID=TABONLY" in self.path and "waf=1" not in (self.headers.get("Cookie") or ""):
+                    # the bot check: HTML with a script that sets the cookie and reloads
+                    self.send_response(202); self.send_header("Content-Type", "text/html"); self.end_headers()
+                    self.wfile.write(b"<html><script>document.cookie='waf=1; path=/';location.reload()</script></html>"); return
                 if "documentID=CHALLENGE" in self.path:
                     self.send_response(202); self.send_header("Content-Type", "text/html"); self.end_headers(); return
                 self.send_response(200)
@@ -58,6 +62,11 @@ def server():
     thread = Thread(target=server.serve_forever, daemon=True); thread.start()
     yield f"http://127.0.0.1:{server.server_port}", data, calls
     server.shutdown(); server.server_close(); thread.join()
+
+
+@pytest.fixture(autouse=True)
+def _short_tab_timeout(monkeypatch):
+    monkeypatch.setattr(_DocumentBrowser, "TAB_TIMEOUT_MS", 3000)
 
 
 @pytest.fixture
@@ -840,7 +849,7 @@ def test_direct_download_falls_back_to_the_click_and_stops_trying_after_three_mi
     for _ in range(5):
         with pytest.raises(PortalError, match="document_handle_expired_rediscover_required"):
             browser.download(doc)  # the click path runs after each failed direct fetch
-    assert len(calls) == 9  # three tries per document, for three documents, then no more direct fetches
+    assert len(calls) == 5  # three tries for the first document, one each for the next two, then no more direct fetches
     assert _DocumentBrowser(portal)._direct_misses == 3  # a new browser object sees the same count
 
 
@@ -957,3 +966,15 @@ def test_direct_fetch_is_retried_before_the_click_is_used(portal, monkeypatch):
     monkeypatch.setattr(browser, "_fetch_direct", flaky)
     payload = browser.download(_PortalDocument("d1", "f.pdf", "tok", "", viewer_url="https://example.test/v"))
     assert payload.data.startswith(b"%PDF") and len(attempts) == 3 and browser._direct_misses == 0
+
+
+def test_blocked_direct_fetch_is_recovered_by_loading_the_address_in_a_tab(portal, server):
+    base, data, calls = server
+    portal._ctx.add_cookies([{"name": "portal", "value": "authenticated", "url": base}])
+    browser = _DocumentBrowser(portal)
+    doc = _PortalDocument("d1", "f.pdf", "no-such-handle", "", viewer_url=base + "/Portal/DocumentViewer/DisplayDoc?documentID=TABONLY")
+    payload = browser.download(doc)  # plain requests get the 202 bot check; the tab clears it and downloads
+    _validate_document(payload)
+    assert payload.data == data and browser._direct_misses == 0
+    again = browser.download(_PortalDocument("d2", "g.pdf", "no-such-handle", "", viewer_url=base + "/Portal/DocumentViewer/DisplayDoc?documentID=TABONLY"))
+    assert again.data == data  # the cleared session now serves plain requests
