@@ -217,29 +217,34 @@ const buttons = navs.length === 1 ? Array.from(navs[0].querySelectorAll('button[
 const numbered = buttons.filter(b => b.getAttribute('ng-click') === 'selectPage(page.number)');
 const active = numbered.filter(b => b.classList.contains('md-primary'));
 const next = buttons.find(b => b.getAttribute('ng-click') === 'selectPage(page + 1)');
+// The events' own Index # numbers: a page cannot hold the previous page's events.
+const eventIds = rows.map(r => ((r.innerText || '').match(/Index\s*#\s*(\d+)/i) || [])[1] || '').join(',');
 let hash = 5381;
 for (const ch of rows.map(r => r.innerText).join('|')) hash = ((hash * 33) ^ ch.charCodeAt(0)) >>> 0;
 // The portal's own record of the page it is showing: the rows on screen must be
 // the events of that page, or the pager is mid-render (index moves first).
-let dataPage = null, dataEvents = null;
+let dataPage = null, dataEvents = null, dataTotal = null;
 try {
     const content = root && root.matches('md-card') && root.querySelector('md-card-content');
     const info = content && angular.element(content).scope().roaSection.eventInfo;
     if (info && Array.isArray(info.Events)) { dataPage = info.CurrentPage; dataEvents = info.Events.length; }
+    if (info && Number.isInteger(info.Count)) dataTotal = info.Count;
 } catch (_) {}
-const state = {navs: navs.length, rows: rows.length, data_page: dataPage, data_events: dataEvents,
+const state = {navs: navs.length, rows: rows.length, data_page: dataPage, data_events: dataEvents, data_total: dataTotal,
     numbers: numbered.map(b => Number(b.textContent.trim())),
     index: active.length === 1 ? Number(active[0].textContent.trim()) : null,
     next: !!next && !next.disabled && next.getAttribute('aria-disabled') !== 'true',
     busy: !!root && (root.getAttribute('aria-busy') === 'true' || !!root.querySelector('[aria-busy="true"]')),
-    signature: rows.length + ':' + hash};
+    signature: rows.length + ':' + hash, event_ids: eventIds.replace(/,/g, '') ? eventIds : ''};
 """.replace("SECTION_ROOT", _SECTION_ROOT)
 
 _MATERIAL_STATE_JS = "({section}) => {" + _MATERIAL_DOM + "return state;}"
 _MATERIAL_NEXT_JS = "({section}) => {" + _MATERIAL_DOM + "if (!next || !state.next) return false; next.click(); return true;}"
-_MATERIAL_READY_JS = ("({section, target, previous}) => {" + _MATERIAL_DOM +
+_MATERIAL_READY_JS = ("({section, target, previous, expected, previousIds}) => {" + _MATERIAL_DOM +
                       "return !state.busy && state.index === target && state.rows > 0 && state.signature !== previous &&"
-                      " (state.data_page === null || (state.data_page === target && state.data_events === state.rows));}")
+                      " (state.data_page === null || (state.data_page === target && state.data_events === state.rows)) &&"
+                      " (expected == null || state.rows === expected) &&"
+                      " (!state.event_ids || state.event_ids !== previousIds);}")
 
 
 class _MaterialPager(_ScopedPager):
@@ -253,10 +258,13 @@ class _MaterialPager(_ScopedPager):
     def state(self) -> dict:
         return self.page.evaluate(_MATERIAL_STATE_JS, {"section": self.section})
 
-    def advance(self, index: int, previous: str) -> None:
+    def advance(self, index: int, previous: str, expected: int | None = None, previous_ids: str = "") -> None:
+        """Open page `index`. `expected` is the rows that page must show (portal total and
+        page size); a half-rendered page still showing the previous page's rows never matches."""
         self.checkpoint()
         self.pace()
-        arg = {"section": self.section, "target": index, "previous": previous}
+        arg = {"section": self.section, "target": index, "previous": previous, "expected": expected,
+               "previousIds": previous_ids}
         try:
             if not self.page.evaluate(_MATERIAL_NEXT_JS, arg):
                 raise _PaginationFailure(self.owner["id"], index, "missing_next")
@@ -409,7 +417,9 @@ class _DocumentBrowser:
         if not state["next"]:
             return None
         try:
-            pager.advance(index + 1, state["signature"])
+            total = state.get("data_total")
+            expected = min(size, max(0, total - index * size)) if total is not None else None
+            pager.advance(index + 1, state["signature"], expected or None, state.get("event_ids", ""))
         except Exception as exc:
             if isinstance(exc, (SearchAbortedError, CaptchaUnsolvedError)):
                 raise

@@ -293,7 +293,7 @@ const pages=PAGES; let current=1;
 window.angular={element:el=>({scope:()=>({event:{EventId:el.dataset.doc,DocumentId:el.dataset.doc}})})};
 function render(i){current=i;const root=document.getElementById('events');root.replaceChildren();
  for(const id of pages[i-1]){const row=document.createElement('div');row.className='roa-event-info-event';
-  row.innerHTML=`<img data-doc="${id}" title="${id}.pdf" ng-click="onLaunchDocumentViewerEvent(event)"> Event ${id}`;root.append(row);}
+  row.innerHTML=`<img data-doc="${id}" title="${id}.pdf" ng-click="onLaunchDocumentViewerEvent(event)"> Event ${id} Index # ${id.charCodeAt(0)}`;root.append(row);}
  for(const b of document.querySelectorAll('[data-n]')) b.classList.toggle('md-primary',Number(b.dataset.n)===i);
  document.getElementById('next').disabled=i===pages.length;}
 document.getElementById('next').onclick=()=>MOVE;
@@ -384,9 +384,13 @@ def test_no_pager_but_the_portal_reports_more_events_is_incomplete(portal):
     assert [d.filename for d in docs] == ["a.pdf", "b.pdf"]
 
 
-def test_pager_walk_that_reads_fewer_events_than_the_portal_total_is_incomplete(portal):
+def test_pager_walk_that_reads_fewer_events_than_the_portal_total_is_incomplete(portal, monkeypatch):
+    from src.features import _docket_documents as documents_module
+    real = documents_module._MaterialPager
+    monkeypatch.setattr(documents_module, "_MaterialPager", lambda *a: real(*a, timeout_ms=300))
     portal._page.set_content(card([["a", "b"], ["c", "d"], ["e"]], 6))
-    with pytest.raises(IncompleteCollectionError, match="document_event_total_mismatch"):
+    # The portal says 6 events, so page 3 must show 2 rows; it shows 1 and the case is incomplete.
+    with pytest.raises(IncompleteCollectionError, match="navigation_timeout|document_event_total_mismatch"):
         list(_DocumentBrowser(portal).iter_case("C1"))
 
 
@@ -871,3 +875,18 @@ def test_pager_midrender_with_new_index_but_old_rows_is_not_taken_as_the_next_pa
     portal._page.set_content(html)
     docs = list(_DocumentBrowser(portal).iter_case("C1"))
     assert [d.filename for d in docs][:2] == ["a.pdf", "b.pdf"] and len(docs) == 5
+
+
+def test_pager_waits_for_the_row_count_the_target_page_must_show(portal):
+    """Live 26CV026858-910: after Next the screen and the portal's data both still held 50 rows for 'page 2',
+    which must show 15 (total 65, 50 per page). The row count of the target page is the reliable test."""
+    pages = [["a", "b"], ["c", "d"], ["e"]]
+    move = ("{const t=current+1;setTimeout(()=>{current=t;for(const b of document.querySelectorAll('[data-n]')) b.classList.toggle('md-primary',Number(b.dataset.n)===t);"
+            "document.querySelector('.roa-event-info-event').append(' (updating)')},20);setTimeout(()=>render(t),900)}")
+    html = card(pages, 5).replace(
+        "roaSection:{eventInfo:{Count:5}}",
+        "roaSection:{get eventInfo(){return {Count:5,CurrentPage:current,Events:Array.from(document.querySelectorAll('.roa-event-info-event'))}}}")
+    html = html.replace("onclick=()=>setTimeout(()=>render(current+1),20)", "onclick=()=>" + move)
+    portal._page.set_content(html)
+    docs = list(_DocumentBrowser(portal).iter_case("C1"))
+    assert [d.filename for d in docs] == ["a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf"]
