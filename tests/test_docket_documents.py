@@ -29,6 +29,14 @@ def server():
             calls.append(self.path)
             if self.headers.get("Cookie") != "portal=authenticated":
                 self.send_response(401); self.end_headers(); return
+            if self.path.startswith("/Portal/DocumentViewer/DisplayDoc"):
+                if "documentID=CHALLENGE" in self.path:
+                    self.send_response(202); self.send_header("Content-Type", "text/html"); self.end_headers(); return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Disposition", 'attachment; filename="Direct.pdf"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers(); self.wfile.write(data); return
             if self.path.startswith("/redirect"):
                 self.send_response(302); self.send_header("Location", "/document/original"); self.end_headers(); return
             if "token=expired" in self.path:
@@ -285,7 +293,7 @@ const pages=PAGES; let current=1;
 window.angular={element:el=>({scope:()=>({event:{EventId:el.dataset.doc,DocumentId:el.dataset.doc}})})};
 function render(i){current=i;const root=document.getElementById('events');root.replaceChildren();
  for(const id of pages[i-1]){const row=document.createElement('div');row.className='roa-event-info-event';
-  row.innerHTML=`<img data-doc="${id}" title="${id}.pdf" ng-click="onLaunchDocumentViewerEvent(event)"> Event ${id}`;root.append(row);}
+  row.innerHTML=`<img data-doc="${id}" title="${id}.pdf" ng-click="onLaunchDocumentViewerEvent(event)"> Event ${id} Index # ${id.charCodeAt(0)}`;root.append(row);}
  for(const b of document.querySelectorAll('[data-n]')) b.classList.toggle('md-primary',Number(b.dataset.n)===i);
  document.getElementById('next').disabled=i===pages.length;}
 document.getElementById('next').onclick=()=>MOVE;
@@ -376,9 +384,13 @@ def test_no_pager_but_the_portal_reports_more_events_is_incomplete(portal):
     assert [d.filename for d in docs] == ["a.pdf", "b.pdf"]
 
 
-def test_pager_walk_that_reads_fewer_events_than_the_portal_total_is_incomplete(portal):
+def test_pager_walk_that_reads_fewer_events_than_the_portal_total_is_incomplete(portal, monkeypatch):
+    from src.features import _docket_documents as documents_module
+    real = documents_module._MaterialPager
+    monkeypatch.setattr(documents_module, "_MaterialPager", lambda *a: real(*a, timeout_ms=300))
     portal._page.set_content(card([["a", "b"], ["c", "d"], ["e"]], 6))
-    with pytest.raises(IncompleteCollectionError, match="document_event_total_mismatch"):
+    # The portal says 6 events, so page 3 must show 2 rows; it shows 1 and the case is incomplete.
+    with pytest.raises(IncompleteCollectionError, match="navigation_timeout|document_event_total_mismatch"):
         list(_DocumentBrowser(portal).iter_case("C1"))
 
 
@@ -737,3 +749,184 @@ def test_event_rows_give_catalog_fields(portal):
         "10/10/2025 8:16 AM", "Attorney Dant, Taylor Morgan", "20")
     assert (injunction["event_type"], injunction["event_officer"]) == ("Injunction", "HICKS, GEORGE R, III")
     assert injunction["event_filed_by"] == "Plaintiff The North Carolina State Bar"
+
+
+def test_document_pause_is_short_but_page_pause_keeps_its_range(monkeypatch):
+    import random
+    ranges = []
+    monkeypatch.setattr(random, "uniform", lambda a, b: ranges.append((a, b)) or 0)
+    slow = _PlaywrightPortal("unused", delay_range=(5.0, 10.0))
+    slow._pages_opened = 1
+    slow._pause_document()
+    slow._pause()
+    assert ranges == [(1.0, 2.0), (5.0, 10.0)]
+    ranges.clear()
+    off = _PlaywrightPortal("unused", delay_range=(0, 0))
+    off._pause_document()
+    assert ranges == []
+
+
+_REAL_VIEWER_URL = ("https://portal-nc.tylertech.cloud/Portal/DocumentViewer/DisplayDoc?documentID=79C46736A0F4EF2765001CFE8C2DB0CA"
+                    "&caseNum=24CV001288-910&locationId=101092001&caseId=36294484&docTypeId=1418&isVersionId=false&docType=Public"
+                    "&docName=2024%2001%2018%20Certificate%20of%20Service%20of%20Consent%20Order%20(24CV001288-910).pdf"
+                    "&eventName=Certificate%20of%20Service")
+
+
+def test_viewer_url_matches_the_address_the_portal_builds_on_click():
+    from src.features._docket_documents import _viewer_url
+    parts = {"document_id": "79C46736A0F4EF2765001CFE8C2DB0CA", "node_id": 101092001, "case_id": 36294484,
+             "doc_type_id": 1418, "is_version_id": False, "doc_type": "Public",
+             "doc_name": "2024 01 18 Certificate of Service of Consent Order (24CV001288-910).pdf",
+             "event_name": "Certificate of Service"}
+    assert _viewer_url("https://portal-nc.tylertech.cloud/Portal", "24CV001288-910", parts) == _REAL_VIEWER_URL
+    assert _viewer_url("https://portal-nc.tylertech.cloud/Portal", "24CV001288-910", None) == ""
+    assert _viewer_url("", "24CV001288-910", dict(parts, document_id="")) == ""
+
+
+def test_viewer_parts_follow_the_portal_rule_for_current_and_older_versions(portal):
+    """documentID is the fragment id for the current version, else the version id (portal rt())."""
+    from src.features._docket_documents import _DOCUMENTS_JS
+    portal._page.set_content("""<div id="case-events"><div class="roa-event-info-event">
+      <img id="a" ng-click="onLaunchDocumentViewerEvent(intent, doc, version, {contextType:'event', context:event})" title="x">
+      <img id="b" ng-click="onLaunchDocumentViewerEvent(intent, doc, version, {contextType:'event', context:event})" title="y">
+    </div></div><script>
+    const doc={DocumentID:5, DocumentName:'n.pdf', DocumentTypeID:{CodeID:1418, Description:'Public'},
+      ParentLinks:[{ParentTypeID:'2',ParentID:9,NodeID:8},{ParentTypeID:'1',ParentID:36294484,NodeID:101092001}]};
+    const cur={IsCurrentVersion:true, EncryptedDocumentVersionID:'VER1', DocumentFragments:[{EncryptedDocumentFragmentID:'FRAG1'}]};
+    const old={IsCurrentVersion:false, EncryptedDocumentVersionID:'VER2', DocumentFragments:[{EncryptedDocumentFragmentID:'FRAG2'}]};
+    const event={Event:{TypeId:{Description:'Order'}}};
+    const maps={a:{intent:1,doc,version:cur,event}, b:{intent:1,doc,version:old,event}};
+    window.angular={element:el=>({scope:()=>({event, $eval:k=>maps[el.id][k]})})};
+    </script>""")
+    docs = portal._page.evaluate(_DOCUMENTS_JS, {"section": "#case-events", "stamp": "t"})["documents"]
+    viewers = {d["filename"]: d["viewer"] for d in docs}
+    assert viewers["x"]["document_id"] == "FRAG1" and viewers["x"]["is_version_id"] is False
+    assert viewers["y"]["document_id"] == "VER2" and viewers["y"]["is_version_id"] is True
+    assert viewers["x"]["case_id"] == 36294484 and viewers["x"]["node_id"] == 101092001
+    assert viewers["x"]["event_name"] == "Order" and viewers["x"]["doc_type"] == "Public"
+
+
+class _FakeResponse:
+    def __init__(self, status, content_type, body=b"%PDF-1.4 x"):
+        self.status, self.headers, self._body = status, {"content-type": content_type}, body
+
+    def body(self):
+        return self._body
+
+    def dispose(self):
+        pass
+
+
+def _browser_with(portal, response):
+    portal._ctx = type("Ctx", (), {"request": type("Req", (), {"get": lambda self, url, **kw: response})()})()
+    return _DocumentBrowser(portal)
+
+
+def test_direct_fetch_accepts_only_a_200_that_is_not_html(portal):
+    assert _browser_with(portal, _FakeResponse(200, "application/pdf"))._fetch_direct("u", "f.pdf").data.startswith(b"%PDF")
+    for response in (_FakeResponse(202, "text/html"), _FakeResponse(200, "text/html"), _FakeResponse(403, "application/pdf")):
+        with pytest.raises(PortalError):
+            _browser_with(portal, response)._fetch_direct("u", "f.pdf")
+
+
+def test_direct_download_falls_back_to_the_click_and_stops_trying_after_three_misses(portal, monkeypatch):
+    browser = _DocumentBrowser(portal)
+    calls = []
+    monkeypatch.setattr(browser, "_fetch_direct", lambda url, name: calls.append(url) or (_ for _ in ()).throw(PortalError("direct_http_202")))
+    portal._page.set_content("<html></html>")
+    doc = _PortalDocument("d1", "f.pdf", "tok", "", viewer_url="https://example.test/viewer")
+    for _ in range(5):
+        with pytest.raises(PortalError, match="document_handle_expired_rediscover_required"):
+            browser.download(doc)  # the click path runs after each failed direct fetch
+    assert len(calls) == 3
+    assert _DocumentBrowser(portal)._direct_misses == 3  # a new browser object sees the same count
+
+
+def test_direct_viewer_fetch_end_to_end_uses_the_session_and_skips_the_click(portal, server):
+    base, data, calls = server
+    portal._ctx.add_cookies([{"name": "portal", "value": "authenticated", "url": base}])
+    browser = _DocumentBrowser(portal)
+    doc = _PortalDocument("d1", "f.pdf", "no-such-handle", "", viewer_url=base + "/Portal/DocumentViewer/DisplayDoc?documentID=ABC&caseNum=1")
+    payload = browser.download(doc)  # no page handle exists, so this can only have come from the direct fetch
+    _validate_document(payload)
+    assert payload.data == data and payload.filename == "Direct.pdf"
+    assert any(c.startswith("/Portal/DocumentViewer/DisplayDoc") for c in calls)
+
+
+def test_bot_check_202_is_not_saved_as_a_document_and_falls_back(portal, server):
+    base, data, calls = server
+    portal._ctx.add_cookies([{"name": "portal", "value": "authenticated", "url": base}])
+    browser = _DocumentBrowser(portal)
+    doc = _PortalDocument("d1", "f.pdf", "no-such-handle", "", viewer_url=base + "/Portal/DocumentViewer/DisplayDoc?documentID=CHALLENGE")
+    with pytest.raises(PortalError, match="document_handle_expired_rediscover_required"):
+        browser.download(doc)  # the 202 page never became a saved file; the click path ran next
+    assert browser._direct_misses == 1
+
+
+def test_pager_midrender_with_new_index_but_old_rows_is_not_taken_as_the_next_page(portal):
+    """Live 26CV026858-910: page 2 was marked selected while page 1's 50 rows were still on screen."""
+    pages = [["a", "b"], ["c", "d"], ["e"]]
+    move = ("{const t=current+1;setTimeout(()=>{for(const b of document.querySelectorAll('[data-n]')) b.classList.toggle('md-primary',Number(b.dataset.n)===t);"
+            "document.querySelector('.roa-event-info-event').append(' (updating)')},20);setTimeout(()=>render(t),900)}")
+    html = card(pages, 5).replace(
+        "roaSection:{eventInfo:{Count:5}}",
+        "roaSection:{get eventInfo(){return {Count:5,CurrentPage:current,Events:pages[current-1]}}}")
+    html = html.replace("onclick=()=>setTimeout(()=>render(current+1),20)", "onclick=()=>" + move)
+    portal._page.set_content(html)
+    docs = list(_DocumentBrowser(portal).iter_case("C1"))
+    assert [d.filename for d in docs][:2] == ["a.pdf", "b.pdf"] and len(docs) == 5
+
+
+def test_pager_waits_for_the_row_count_the_target_page_must_show(portal):
+    """Live 26CV026858-910: after Next the screen and the portal's data both still held 50 rows for 'page 2',
+    which must show 15 (total 65, 50 per page). The row count of the target page is the reliable test."""
+    pages = [["a", "b"], ["c", "d"], ["e"]]
+    move = ("{const t=current+1;setTimeout(()=>{current=t;for(const b of document.querySelectorAll('[data-n]')) b.classList.toggle('md-primary',Number(b.dataset.n)===t);"
+            "document.querySelector('.roa-event-info-event').append(' (updating)')},20);setTimeout(()=>render(t),900)}")
+    html = card(pages, 5).replace(
+        "roaSection:{eventInfo:{Count:5}}",
+        "roaSection:{get eventInfo(){return {Count:5,CurrentPage:current,Events:Array.from(document.querySelectorAll('.roa-event-info-event'))}}}")
+    html = html.replace("onclick=()=>setTimeout(()=>render(current+1),20)", "onclick=()=>" + move)
+    portal._page.set_content(html)
+    docs = list(_DocumentBrowser(portal).iter_case("C1"))
+    assert [d.filename for d in docs] == ["a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf"]
+
+
+def test_failed_filing_is_retried_once_in_the_same_run_and_the_case_completes(tmp_path):
+    from src.features._docket_files import _FilingBatch
+    doc = _PortalDocument("id-1", "f.pdf", "tok", title="2026-01-01 Order")
+    calls = []
+
+    class FlakyPortal:
+        def iter_documents(self, case_number, on_progress=None, stop=None):
+            yield doc
+
+        def download_document(self, document, stop=None):
+            calls.append(document.identity)
+            if len(calls) == 1:
+                raise PortalError("WAF challenge did not clear")  # the portal's bot check, once
+            return _DocumentPayload(_simple_pdf(["filing"]), "f.pdf", "application/pdf")
+
+    batch = _FilingBatch()
+    batch.process(FlakyPortal(), "C1", tmp_path / "Case No. C1")
+    report = batch.report()
+    assert calls == ["id-1", "id-1"]
+    assert (report.saved, report.failed) == (1, 0) and report.complete
+    assert len(list(tmp_path.rglob("*.pdf"))) == 1
+
+
+def test_filing_that_fails_twice_is_still_reported_failed_and_incomplete(tmp_path):
+    from src.features._docket_files import _FilingBatch
+    doc = _PortalDocument("id-1", "f.pdf", "tok", title="2026-01-01 Order")
+
+    class DeadPortal:
+        def iter_documents(self, case_number, on_progress=None, stop=None):
+            yield doc
+
+        def download_document(self, document, stop=None):
+            raise PortalError("WAF challenge did not clear")
+
+    batch = _FilingBatch()
+    batch.process(DeadPortal(), "C1", tmp_path / "Case No. C1")
+    report = batch.report()
+    assert report.failed == 1 and not report.complete

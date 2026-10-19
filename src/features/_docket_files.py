@@ -49,6 +49,7 @@ class _PortalDocument:
     created: str = ""
     filed_by: str = ""
     officer: str = ""
+    viewer_url: str = ""       # the DisplayDoc address built from page data; tried before the click
 
 
 @dataclass(frozen=True)
@@ -415,15 +416,9 @@ class _FilingBatch:
             self.issues.append(FilingDiscoveryIssue(case_number, str(exc), "documents"))
 
     def _collect_case(self, portal, store, case_number, folder, seen, on_progress, stop, case):
-        for doc in portal.iter_documents(case_number, on_progress, stop):
-            _stop(stop)
-            if not doc.identity:
-                raise PortalError("missing_stable_document_identity")
-            if doc.identity in seen:
-                continue
-            seen.add(doc.identity)
-            if on_progress:
-                on_progress(Progress(DOCKET_PHASE_DOCUMENT, len(self.results), 0, f"{case_number}: {doc.filename}"))
+        failed_once: list = []
+
+        def handle(doc, retry=False):
             _stop(stop)
             status = Status.FAILED
             entry: dict = {}
@@ -456,6 +451,24 @@ class _FilingBatch:
                 str(folder / entry["saved_filename"]) if entry.get("saved_filename") else "",
                 entry.get("size", 0), entry.get("sha256", ""), error,
             )
+            if status is Status.FAILED and not retry:
+                failed_once.append(doc)
+
+        for doc in portal.iter_documents(case_number, on_progress, stop):
+            _stop(stop)
+            if not doc.identity:
+                raise PortalError("missing_stable_document_identity")
+            if doc.identity in seen:
+                continue
+            seen.add(doc.identity)
+            if on_progress:
+                on_progress(Progress(DOCKET_PHASE_DOCUMENT, len(self.results), 0, f"{case_number}: {doc.filename}"))
+            handle(doc)
+        # A transient block (the portal's bot check) should not leave a filing
+        # behind: try each failed one once more now that the case is done.
+        for doc in failed_once:
+            _stop(stop)
+            handle(doc, retry=True)
 
     def report(self, collection_complete: bool = True) -> FilingDownloadReport:
         docs = tuple(self.results.values())
