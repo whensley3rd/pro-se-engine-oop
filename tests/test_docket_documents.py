@@ -857,3 +857,17 @@ def test_bot_check_202_is_not_saved_as_a_document_and_falls_back(portal, server)
     with pytest.raises(PortalError, match="document_handle_expired_rediscover_required"):
         browser.download(doc)  # the 202 page never became a saved file; the click path ran next
     assert browser._direct_misses == 1
+
+
+def test_pager_midrender_with_new_index_but_old_rows_is_not_taken_as_the_next_page(portal):
+    """Live 26CV026858-910: page 2 was marked selected while page 1's 50 rows were still on screen."""
+    pages = [["a", "b"], ["c", "d"], ["e"]]
+    move = ("{const t=current+1;setTimeout(()=>{for(const b of document.querySelectorAll('[data-n]')) b.classList.toggle('md-primary',Number(b.dataset.n)===t);"
+            "document.querySelector('.roa-event-info-event').append(' (updating)')},20);setTimeout(()=>render(t),900)}")
+    html = card(pages, 5).replace(
+        "roaSection:{eventInfo:{Count:5}}",
+        "roaSection:{get eventInfo(){return {Count:5,CurrentPage:current,Events:pages[current-1]}}}")
+    html = html.replace("onclick=()=>setTimeout(()=>render(current+1),20)", "onclick=()=>" + move)
+    portal._page.set_content(html)
+    docs = list(_DocumentBrowser(portal).iter_case("C1"))
+    assert [d.filename for d in docs][:2] == ["a.pdf", "b.pdf"] and len(docs) == 5

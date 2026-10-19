@@ -219,7 +219,16 @@ const active = numbered.filter(b => b.classList.contains('md-primary'));
 const next = buttons.find(b => b.getAttribute('ng-click') === 'selectPage(page + 1)');
 let hash = 5381;
 for (const ch of rows.map(r => r.innerText).join('|')) hash = ((hash * 33) ^ ch.charCodeAt(0)) >>> 0;
-const state = {navs: navs.length, rows: rows.length, numbers: numbered.map(b => Number(b.textContent.trim())),
+// The portal's own record of the page it is showing: the rows on screen must be
+// the events of that page, or the pager is mid-render (index moves first).
+let dataPage = null, dataEvents = null;
+try {
+    const content = root && root.matches('md-card') && root.querySelector('md-card-content');
+    const info = content && angular.element(content).scope().roaSection.eventInfo;
+    if (info && Array.isArray(info.Events)) { dataPage = info.CurrentPage; dataEvents = info.Events.length; }
+} catch (_) {}
+const state = {navs: navs.length, rows: rows.length, data_page: dataPage, data_events: dataEvents,
+    numbers: numbered.map(b => Number(b.textContent.trim())),
     index: active.length === 1 ? Number(active[0].textContent.trim()) : null,
     next: !!next && !next.disabled && next.getAttribute('aria-disabled') !== 'true',
     busy: !!root && (root.getAttribute('aria-busy') === 'true' || !!root.querySelector('[aria-busy="true"]')),
@@ -229,7 +238,8 @@ const state = {navs: navs.length, rows: rows.length, numbers: numbered.map(b => 
 _MATERIAL_STATE_JS = "({section}) => {" + _MATERIAL_DOM + "return state;}"
 _MATERIAL_NEXT_JS = "({section}) => {" + _MATERIAL_DOM + "if (!next || !state.next) return false; next.click(); return true;}"
 _MATERIAL_READY_JS = ("({section, target, previous}) => {" + _MATERIAL_DOM +
-                      "return !state.busy && state.index === target && state.rows > 0 && state.signature !== previous;}")
+                      "return !state.busy && state.index === target && state.rows > 0 && state.signature !== previous &&"
+                      " (state.data_page === null || (state.data_page === target && state.data_events === state.rows));}")
 
 
 class _MaterialPager(_ScopedPager):
@@ -386,7 +396,8 @@ class _DocumentBrowser:
             reason = "document_pager_ambiguous"
         elif state["busy"] or state["index"] != index:
             reason = "document_pager_page_mismatch"
-        elif state["rows"] < 1 or state["rows"] > size or state["next"] and state["rows"] != size:
+        elif (state["rows"] < 1 or state["rows"] > size or state["next"] and state["rows"] != size
+              or state.get("data_events") not in (None, state["rows"])):
             reason = "document_row_count_mismatch"
         elif not state["next"] and index != max(state["numbers"], default=0):
             reason = "document_pager_end_mismatch"
