@@ -9,3 +9,7 @@ GUARDRAILS (apply every turn):
 - Keep answers short. No option menus or unsolicited proposals. Report what changed, what was verified and any remaining blocker.
 <!-- END SHARED ANTI-DRIFT GUARDRAILS -->
 
+
+# Startup router
+
+`CLAUDE.md` holds the binding session rules (layout, import boundaries, branch retention) for every client. Read `MASTER_INSTRUCTIONS.md`, `CLAUDE.md`, `PROMPTS.md`, `README.md` and `BRANCH_RETENTION.md` before substantive work, and name your session from `PROMPTS.md` (Architect, UI, Feature or Integration) before editing. Run `python tools/validate_boundaries.py` and `python -m pytest` before completing material changes.

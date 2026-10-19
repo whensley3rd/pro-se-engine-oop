@@ -57,3 +57,9 @@ python main.py            # run with SQLite under ~/Documents/ProSe Engine (see 
 python -m pytest          # contract tests + UI tests + boundary linter
 python tools/validate_boundaries.py
 ```
+
+## Shared rules and branch retention
+
+`MASTER_INSTRUCTIONS.md` holds the shared startup, Git-authorization, review and closeout rules. Claude Code does not load it automatically; read it at session start.
+
+Never delete feature branches locally or on origin, including after merge. Keep automatic branch deletion disabled. Read BRANCH_RETENTION.md; this overrides any inherited cleanup instruction.

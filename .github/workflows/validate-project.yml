@@ -1,0 +1,23 @@
+name: Validate project
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install development dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Validate application boundaries
+        run: python -B tools/validate_boundaries.py
+      - name: Run tests
+        run: python -B -m pytest -q -rs -p no:cacheprovider
