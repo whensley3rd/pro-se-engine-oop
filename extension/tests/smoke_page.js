@@ -1,0 +1,61 @@
+// Test hooks imported by test_extension_smoke.py into the runner page (extension pages forbid eval,
+// so the test cannot ship code as a string). Each hook drives lib/portal.js with the real Chrome APIs.
+import { Portal } from "../lib/portal.js";
+
+const make = async (events) => {
+  const portal = new Portal({ delayRange: [0, 0], notify: (e) => events && events.push(e.type) });
+  await portal.connect();
+  return portal;
+};
+
+export async function readCase(host) {
+  const portal = await make();
+  await portal.goto(`${host}/Portal/case/ok`);
+  await portal.handleCaptcha();
+  return {
+    labels: await portal.call("labelValues"), captcha: (await portal.call("captchaState")).captcha,
+    events: await portal.call("eventTexts"), url: await portal.tabUrl(),
+  };
+}
+
+export async function fetchDoc(host) {
+  const portal = await make();
+  const r = await portal.fetchIn(portal.tabId, `${host}/Portal/DocumentViewer/DisplayDoc?documentID=X`);
+  return {
+    status: r.status, type: r.headers["content-type"], disposition: r.headers["content-disposition"],
+    length: r.data.length, head: Array.from(r.data.slice(0, 5)),
+  };
+}
+
+export async function printPdf(host) {
+  const portal = await make();
+  await portal.goto(`${host}/Portal/case/ok`);
+  const pdf = await portal.pdfOf(portal.tabId);
+  return { head: Array.from(pdf.slice(0, 5)), length: pdf.length };
+}
+
+export async function popupClick(host) {
+  const portal = await make();
+  await portal.goto(`${host}/Portal/case/popup`);
+  await chrome.scripting.executeScript({
+    target: { tabId: portal.tabId }, world: "MAIN",
+    func: () => document.getElementById("go").setAttribute("data-test-click", "1"),
+  });
+  const watch = portal.watchPopups(portal.tabId);
+  await portal.clickAttr(portal.tabId, "data-test-click", "1");
+  const popup = await portal.waitPopup(watch, 5000);
+  watch.stop();
+  const url = popup ? await portal.tabUrl(popup) : "";
+  if (popup) await chrome.tabs.remove(popup);
+  return { opened: popup !== null, url };
+}
+
+export function startCaptchaJob(host) {
+  window.events = [];
+  window.__captchaJob = (async () => {
+    const portal = await make(window.events);
+    await portal.goto(`${host}/Portal/case/captcha`);
+    await portal.handleCaptcha();
+    return "done";
+  })();
+}
