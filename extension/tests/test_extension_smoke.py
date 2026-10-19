@@ -150,3 +150,12 @@ def test_a_settled_case_page_is_reused_and_a_different_page_is_reloaded(ctx, run
     assert out["afterReuse"] == out["afterFirst"]  # no second navigation
     assert out["afterReload"] == out["afterReuse"] + 1
     assert out["url"].endswith("/Portal/case/settled")
+
+
+def test_three_windows_read_cases_in_parallel_and_the_spawned_ones_close(ctx, runner):
+    out = _hook(runner, "parallelRead")
+    assert sorted(r["number"] for r in out["read"]) == ["A", "B", "C", "D"]
+    assert all(r["labels"] == {"Case Type:": "Civil"} for r in out["read"])
+    assert out["tabs"] == 3  # three different tabs did the work
+    assert out["peakWindows"] >= out["before"] + 2
+    assert out["after"] == out["before"]

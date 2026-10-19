@@ -28,11 +28,13 @@ export class Portal {
    * @param {() => boolean} o.stop           true once the human pressed Stop
    * @param {(event: object) => void} o.notify  status events for the UI ({type:"captcha"|"captcha-cleared"})
    */
-  constructor({ delayRange = [5, 10], stop = () => false, notify = () => {} } = {}) {
+  constructor({ delayRange = [5, 10], stop = () => false, notify = () => {}, own = false } = {}) {
+    this.own = own; // a spawned worker owns its window and closes it
     this.delayRange = delayRange;
     this.stopRequested = stop;
     this.notify = notify;
     this.tabId = null;
+    this.windowId = null;
     this.rows = new Map();
     this.pagesOpened = 0;
     this.caseSettled = true;
@@ -50,8 +52,16 @@ export class Portal {
       throw new BrowserUnavailableError("not running as an extension");
     }
     try {
-      const existing = await chrome.tabs.query({ url: `${PORTAL_HOST}/*` });
-      const tab = existing[0] || await chrome.tabs.create({ url: SEARCH_URL, active: true });
+      let tab;
+      if (this.own) {
+        // Its own window: a background tab in a shared window is throttled by Chrome.
+        const win = await chrome.windows.create({ url: "about:blank", focused: false, state: "normal", width: 1000, height: 760 });
+        this.windowId = win.id;
+        tab = win.tabs[0];
+      } else {
+        const existing = await chrome.tabs.query({ url: `${PORTAL_HOST}/*` });
+        tab = existing[0] || await chrome.tabs.create({ url: SEARCH_URL, active: true });
+      }
       this.tabId = tab.id;
       chrome.tabs.onRemoved.addListener(this.onRemoved);
     } catch (error) {
@@ -61,6 +71,18 @@ export class Portal {
 
   close() {
     try { chrome.tabs.onRemoved.removeListener(this.onRemoved); } catch { /* already detached */ }
+    if (this.own && this.windowId != null) {
+      const id = this.windowId;
+      this.windowId = null;
+      chrome.windows.remove(id).catch(() => {}); // already closed
+    }
+  }
+
+  /** Another portal for the same session in its own window; shares this one's result rows. */
+  spawn(stop) {
+    const worker = new Portal({ delayRange: this.delayRange, stop, notify: this.notify, own: true });
+    worker.rows = this.rows;
+    return worker;
   }
 
   checkStop() {
@@ -251,7 +273,10 @@ export class Portal {
     if (!(await this.captchaState()).captcha) return;
     const started = nowMs();
     this.notify({ type: "captcha" });
-    try { await chrome.tabs.update(this.tabId, { active: true }); } catch { /* tab gone: surfaced by the next call */ }
+    try {
+      const tab = await chrome.tabs.update(this.tabId, { active: true });
+      if (tab && tab.windowId != null) await chrome.windows.update(tab.windowId, { focused: true, drawAttention: true });
+    } catch { /* tab gone: surfaced by the next call */ }
     try {
       for (;;) {
         this.checkStop();

@@ -12,6 +12,7 @@ import { sanitize } from "./names.js";
 import { normalise } from "./parse.js";
 import { ResultCollector } from "./collector.js";
 import { Portal } from "./portal.js";
+import { runParallel } from "./parallel.js";
 
 const now = () => new Date().toISOString();
 const tick = (cb, phase, done, total, current = "") => cb({ phase, done, total, current });
@@ -34,9 +35,10 @@ export class Engine {
    * @param {() => boolean} o.stop
    * @param {(event: object) => void} o.notify
    * @param {[number, number]} [o.delayRange]
+   * @param {number} [o.workers]  portal windows reading cases at the same time
    */
-  constructor({ db, root, stop, notify, delayRange = [5, 10] }) {
-    Object.assign(this, { db, root, stop, notify, delayRange });
+  constructor({ db, root, stop, notify, delayRange = [5, 10], workers = 1 }) {
+    Object.assign(this, { db, root, stop, notify, delayRange, workers });
   }
 
   portal() { return new Portal({ delayRange: this.delayRange, stop: this.stop, notify: this.notify }); }
@@ -83,18 +85,23 @@ export class Engine {
       const total = numbers.length;
       tick(onProgress, "search", total, total);
       const baseline = !(await this.db.hasCompleteRun(searchId));
-      for (const [i, number] of numbers.entries()) {
-        this.checkStop();
-        tick(onProgress, "case", i, total, number);
-        let detail;
-        try { detail = await portal.fetchCase(number); } catch (error) {
-          if (!(error instanceof PortalError)) throw error;
-          if (collection.issue) { detailFailures.push(number); continue; }
-          throw new PortalError(`${number}: ${error.message}`);
-        }
-        changes += await this.storeCase(searchId, runId, detail, baseline);
-        seen += 1;
-      }
+      let started = 0;
+      await runParallel({
+        portal, items: numbers, workers: this.workers, stop: this.stop,
+        handle: async (worker, number) => {
+          worker.checkStop();
+          tick(onProgress, "case", started, total, number);
+          started += 1;
+          let detail;
+          try { detail = await worker.fetchCase(number); } catch (error) {
+            if (!(error instanceof PortalError)) throw error;
+            if (collection.issue) { detailFailures.push(number); return; }
+            throw new PortalError(`${number}: ${error.message}`);
+          }
+          changes += await this.storeCase(searchId, runId, detail, baseline);
+          seen += 1;
+        },
+      });
       tick(onProgress, "case", total, total);
       this.checkStop();
       if (collection.issue) {
@@ -143,31 +150,36 @@ export class Engine {
       this.checkStop();
       collection = await searchPortal(portal, search.params, onProgress);
       const total = casesFound = collection.rows.length;
-      for (const [i, row] of collection.rows.entries()) {
-        const number = row.case_number;
-        this.checkStop();
-        tick(onProgress, "download", i, total, number);
-        const clean = sanitize(number);
-        const folder = [`Case No. ${clean}`]; // the original engine's case tree
-        const info = { county: row.location, caption: row.style, source_url: row.data_url };
-        if (await hasDocketPdf(tree, folder)) present += 1;
-        else {
-          try {
-            const data = await portal.printDocket(number);
-            const docket = await saveDocket(tree, folder, `${today} Case No. ${clean} Docket.pdf`, data);
-            if (docket) {
-              saved += 1;
-              await filings.indexDocket(number, info, docket.path, docket.sha256);
+      let started = 0;
+      await runParallel({
+        portal, items: collection.rows, workers: this.workers, stop: this.stop,
+        handle: async (worker, row) => {
+          const number = row.case_number;
+          worker.checkStop();
+          tick(onProgress, "download", started, total, number);
+          started += 1;
+          const clean = sanitize(number);
+          const folder = [`Case No. ${clean}`]; // the original engine's case tree
+          const info = { county: row.location, caption: row.style, source_url: row.data_url };
+          if (await hasDocketPdf(tree, folder)) present += 1;
+          else {
+            try {
+              const data = await worker.printDocket(number);
+              const docket = await saveDocket(tree, folder, `${today} Case No. ${clean} Docket.pdf`, data);
+              if (docket) {
+                saved += 1;
+                await filings.indexDocket(number, info, docket.path, docket.sha256);
+              }
+            } catch (error) {
+              if (!(error instanceof PortalError || error instanceof BrowserUnavailableError)) throw error;
+              failed += 1;
+              failures.push({ case_number: number, reason: error.message || error.name });
             }
-          } catch (error) {
-            if (!(error instanceof PortalError || error instanceof BrowserUnavailableError)) throw error;
-            failed += 1;
-            failures.push({ case_number: number, reason: error.message || error.name });
           }
-        }
-        // Independent resume: existing dockets never suppress discovery.
-        await filings.process(portal, number, folder, info, onProgress);
-      }
+          // Independent resume: existing dockets never suppress discovery.
+          await filings.process(worker, number, folder, info, onProgress);
+        },
+      });
       tick(onProgress, "download", total, total);
       this.checkStop();
     } catch (error) {

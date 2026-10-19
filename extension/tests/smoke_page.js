@@ -88,3 +88,23 @@ export async function reuseCase(host) {
   await portal.openCase("C1", { reuse: true });
   return { afterFirst, afterReuse, afterReload: portal.pagesOpened, url: await portal.tabUrl() };
 }
+
+// Three windows read four case pages at once through runParallel with the real Portal; the spawned windows close.
+export async function parallelRead(host) {
+  const { runParallel } = await import("../lib/parallel.js");
+  const portal = await make();
+  for (const n of ["A", "B", "C", "D"]) portal.rows.set(n, { case_number: n, data_url: `${host}/Portal/case/settled?case=${n}` });
+  const before = (await chrome.windows.getAll()).length;
+  const read = [];
+  let peakWindows = 0;
+  await runParallel({
+    portal, items: ["A", "B", "C", "D"], workers: 3, stop: () => false, stagger: 200,
+    handle: async (worker, number) => {
+      await worker.openCase(number);
+      read.push({ number, labels: await worker.call("labelValues"), tab: worker.tabId });
+      peakWindows = Math.max(peakWindows, (await chrome.windows.getAll()).length);
+    },
+  });
+  await new Promise((r) => setTimeout(r, 500));
+  return { read, tabs: new Set(read.map((r) => r.tab)).size, before, peakWindows, after: (await chrome.windows.getAll()).length };
+}

@@ -251,9 +251,16 @@ export async function saveDocket(tree, caseFolder, name, data) {
 // ---- Case File Index.csv ----------------------------------------------------------------
 
 export class CaseFileIndex {
-  constructor(tree) { this.tree = tree; }
+  constructor(tree) { this.tree = tree; this.queue = Promise.resolve(); }
 
-  async append(row) {
+  /** Appends are queued: several portal windows write to this one file. */
+  append(row) {
+    const run = this.queue.then(() => this.write(row));
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  async write(row) {
     try {
       const path = [CASE_FILE_INDEX];
       const handle = await this.tree.fileHandle(path, true);

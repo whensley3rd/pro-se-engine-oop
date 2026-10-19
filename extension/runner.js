@@ -30,6 +30,7 @@ let db, root = null, stopRequested = false, busy = false, editingId = null, open
 
 async function init() {
   db = await Db.open();
+  try { $("workers").value = localStorage.getItem("prose-workers") || "3"; } catch { /* storage unavailable */ }
   $("statuses").innerHTML = CASE_STATUSES.map(([label]) => `<option value="${esc(label)}">`).join("");
   root = (await db.loadRoot()) || null;
   await refreshFolder();
@@ -191,9 +192,18 @@ async function startJob(kind, search) {
   $("jobTitle").textContent = `${kind === "run" ? "Running" : "Saving dockets & filings for"} “${search.label}”`;
   $("jobLine").textContent = "Starting…"; $("jobBar").value = 0;
   await renderSearches();
+  const workers = Math.max(1, Math.min(6, Math.floor(Number($("workers").value)) || 1));
+  try { localStorage.setItem("prose-workers", String(workers)); } catch { /* storage unavailable */ }
+  log(`workers=${workers}`);
+  let captchas = 0; // several windows can be waiting on a CAPTCHA at once
   const engine = new Engine({
-    db, root: () => root, stop: () => stopRequested,
-    notify: (e) => { log(`event ${e.type}`); if (e.type === "captcha" || e.type === "captcha-cleared") $("captcha").hidden = e.type === "captcha-cleared"; },
+    db, root: () => root, stop: () => stopRequested, workers,
+    notify: (e) => {
+      log(`event ${e.type}`);
+      if (e.type === "captcha") captchas += 1;
+      if (e.type === "captcha-cleared") captchas = Math.max(0, captchas - 1);
+      $("captcha").hidden = captchas === 0;
+    },
   });
   try {
     if (kind === "run") showRun(await engine.run(search.id, onProgress));
