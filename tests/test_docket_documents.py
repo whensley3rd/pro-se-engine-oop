@@ -988,3 +988,69 @@ def test_a_binary_attachment_that_mentions_html_is_not_mistaken_for_an_error_pag
             _validate_document(_DocumentPayload(page, "x.pdf", "application/octet-stream"))
     with pytest.raises(PortalError, match="document_response_html"):
         _validate_document(_DocumentPayload(ole, "x.msg", "text/html"))  # a declared HTML type is still refused
+
+
+class _PrefetchPortal:
+    """A portal stand-in with the tab-free fetch: records how many fetches overlap."""
+
+    def __init__(self, docs, fail=()):
+        import threading
+        self.docs, self.fail = docs, set(fail)
+        self.lock, self.live, self.peak, self.fetched, self.serial = threading.Lock(), 0, 0, [], []
+
+    def refresh_http(self):
+        pass
+
+    def iter_documents(self, case_number, on_progress=None, stop=None):
+        yield from self.docs
+
+    def fetch_http(self, url, filename):
+        import time
+        with self.lock:
+            self.live += 1
+            self.peak = max(self.peak, self.live)
+        try:
+            time.sleep(0.15)
+            if url in self.fail:
+                raise PortalError("direct_http_202")
+            self.fetched.append(url)
+            return _DocumentPayload(_simple_pdf([url]), filename, "application/pdf")
+        finally:
+            with self.lock:
+                self.live -= 1
+
+    def download_document(self, document, stop=None):
+        self.serial.append(document.identity)
+        return _DocumentPayload(_simple_pdf([document.identity]), document.filename, "application/pdf")
+
+
+def _docs(n):
+    return [_PortalDocument(f"id-{i}", f"f{i}.pdf", f"t{i}", title=f"2026-01-{i + 1:02d} Order {i}",
+                            viewer_url=f"https://example.test/v{i}") for i in range(n)]
+
+
+def test_downloads_overlap_and_every_document_is_saved_once(tmp_path):
+    from src.features._docket_files import _FilingBatch
+    portal = _PrefetchPortal(_docs(9))
+    batch = _FilingBatch()
+    batch.process(portal, "C1", tmp_path / "Case No. C1")
+    report = batch.report()
+    assert report.saved == 9 and report.failed == 0 and report.complete
+    assert portal.peak >= 2 and portal.peak <= _FilingBatch.PREFETCH_WORKERS  # overlapped, and bounded
+    assert len(list(tmp_path.rglob("*.pdf"))) == 9 and portal.serial == []
+
+
+def test_a_failed_prefetch_falls_back_to_the_serial_download(tmp_path):
+    from src.features._docket_files import _FilingBatch
+    portal = _PrefetchPortal(_docs(4), fail={"https://example.test/v2"})
+    batch = _FilingBatch()
+    batch.process(portal, "C1", tmp_path / "Case No. C1")
+    report = batch.report()
+    assert report.saved == 4 and report.failed == 0 and portal.serial == ["id-2"]
+
+
+def test_documents_already_saved_are_not_fetched_again(tmp_path):
+    from src.features._docket_files import _FilingBatch
+    first = _PrefetchPortal(_docs(3)); _FilingBatch().process(first, "C1", tmp_path / "Case No. C1")
+    again = _PrefetchPortal(_docs(3)); batch = _FilingBatch(); batch.process(again, "C1", tmp_path / "Case No. C1")
+    assert again.fetched == [] and again.serial == [] and batch.report().already_present == 3

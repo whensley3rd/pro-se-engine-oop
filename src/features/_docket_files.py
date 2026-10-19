@@ -11,6 +11,8 @@ import re
 import csv
 import uuid
 import zipfile
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -425,10 +427,28 @@ class _FilingBatch:
         except (StorageError, OSError) as exc:
             self.issues.append(FilingDiscoveryIssue(case_number, str(exc), "documents"))
 
+    PREFETCH_WORKERS = 3  # simultaneous plain-HTTP downloads; the saves themselves stay one at a time
+
     def _collect_case(self, portal, store, case_number, folder, seen, on_progress, stop, case):
         failed_once: list = []
+        fetch = getattr(portal, "fetch_http", None)
+        if fetch and getattr(portal, "refresh_http", None):
+            portal.refresh_http()
+        pool = ThreadPoolExecutor(max_workers=self.PREFETCH_WORKERS) if fetch else None
+        inflight: deque = deque()
 
-        def handle(doc, retry=False):
+        def settle(limit):
+            """Handle finished prefetches, oldest first, until at most `limit` are still in flight."""
+            while inflight and (len(inflight) > limit or inflight[0][1].done()):
+                doc, future = inflight.popleft()
+                try:
+                    handle(doc, prefetched=future.result())
+                except SearchAbortedError:
+                    raise
+                except Exception:
+                    handle(doc)  # a miss here is the serial path's job: retries, the tab, the click
+
+        def handle(doc, retry=False, prefetched=None):
             _stop(stop)
             status = Status.FAILED
             entry: dict = {}
@@ -441,7 +461,7 @@ class _FilingBatch:
                 elif doc.unavailable:
                     status, error = Status.UNAVAILABLE, doc.unavailable
                 else:
-                    payload = portal.download_document(doc, stop)
+                    payload = prefetched or portal.download_document(doc, stop)
                     entry = store.save(doc, payload, stop)
                     status = Status.SAVED
             except _UnavailableDocument as exc:
@@ -464,16 +484,26 @@ class _FilingBatch:
             if status is Status.FAILED and not retry:
                 failed_once.append(doc)
 
-        for doc in portal.iter_documents(case_number, on_progress, stop):
-            _stop(stop)
-            if not doc.identity:
-                raise PortalError("missing_stable_document_identity")
-            if doc.identity in seen:
-                continue
-            seen.add(doc.identity)
-            if on_progress:
-                on_progress(Progress(DOCKET_PHASE_DOCUMENT, len(self.results), 0, f"{case_number}: {doc.filename}"))
-            handle(doc)
+        try:
+            for doc in portal.iter_documents(case_number, on_progress, stop):
+                _stop(stop)
+                if not doc.identity:
+                    raise PortalError("missing_stable_document_identity")
+                if doc.identity in seen:
+                    continue
+                seen.add(doc.identity)
+                if on_progress:
+                    on_progress(Progress(DOCKET_PHASE_DOCUMENT, len(self.results), 0, f"{case_number}: {doc.filename}"))
+                if pool and doc.viewer_url and not doc.unavailable and not store.verified(doc.identity):
+                    inflight.append((doc, pool.submit(fetch, doc.viewer_url, doc.filename)))
+                    settle(self.PREFETCH_WORKERS - 1)
+                else:
+                    settle(0)  # keep the saves in order with the documents handled directly
+                    handle(doc)
+            settle(0)
+        finally:
+            if pool:
+                pool.shutdown(wait=True)
         # A transient block (the portal's bot check) should not leave a filing
         # behind: try each failed one once more now that the case is done.
         for doc in failed_once:
