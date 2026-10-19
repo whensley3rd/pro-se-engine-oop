@@ -144,6 +144,7 @@ def test_junk_files_are_ignored(services, source):
 # --------------------------------------------------------------------------- #
 
 
+@pytest.mark.skipif(mod._find_tessdata() is None, reason="Tesseract is not installed")
 def test_zip_members_are_extracted_flat_and_nested_archives_followed(services, source, tmp_path):
     normalizer, session, case = services
     inner = tmp_path / "inner.zip"
