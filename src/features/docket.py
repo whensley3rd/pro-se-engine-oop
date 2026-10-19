@@ -1199,8 +1199,36 @@ class _PlaywrightPortal(_Portal):
     def print_docket(self, case_number: str) -> bytes:
         return self._guarded(self._do_print_docket, case_number)
 
+    def _api_documents(self, case_number):
+        """The case's documents from the portal's JSON service, or None to use the page.
+
+        None for anything unexpected: no session, an error or bot-check answer, a count that
+        does not add up, or a case with hearings (their documents are read from the page).
+        """
+        try:
+            from urllib.parse import urlparse
+            from src.features._docket_api import case_key, documents_from_events, fetch_case_events, has_hearings
+            row = self._rows.get(case_number)
+            if row is None or not row.data_url:
+                return None
+            self.refresh_http()
+            session = getattr(self, "_http", None)
+            if session is None:
+                return None
+            parsed = urlparse(row.data_url)
+            origin, key = f"{parsed.scheme}://{parsed.netloc}", case_key(row.data_url)
+            if has_hearings(session, origin, key):
+                return None
+            return documents_from_events(fetch_case_events(session, origin, key), case_number, origin + "/Portal")
+        except Exception:
+            return None
+
     def iter_documents(self, case_number, on_progress=None, stop=None):
         from src.features._docket_documents import _DocumentBrowser
+        documents = self._api_documents(case_number)
+        if documents is not None:
+            yield from documents
+            return
         try:
             yield from _DocumentBrowser(self).iter_case(case_number, on_progress, stop)
         except DocketError:
