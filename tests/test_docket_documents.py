@@ -840,7 +840,7 @@ def test_direct_download_falls_back_to_the_click_and_stops_trying_after_three_mi
     for _ in range(5):
         with pytest.raises(PortalError, match="document_handle_expired_rediscover_required"):
             browser.download(doc)  # the click path runs after each failed direct fetch
-    assert len(calls) == 3
+    assert len(calls) == 9  # three tries per document, for three documents, then no more direct fetches
     assert _DocumentBrowser(portal)._direct_misses == 3  # a new browser object sees the same count
 
 
@@ -932,3 +932,28 @@ def test_filing_that_fails_twice_is_still_reported_failed_and_incomplete(tmp_pat
     batch.process(DeadPortal(), "C1", tmp_path / "Case No. C1")
     report = batch.report()
     assert report.failed == 1 and not report.complete
+
+
+def test_every_page_is_read_before_the_first_document_is_handed_over(portal):
+    """Downloading page 1 takes minutes; the pager must already be done by then."""
+    portal._page.set_content(material([["a", "b"], ["c", "d"], ["e"]]))
+    docs = _DocumentBrowser(portal).iter_case("C1")
+    first = next(docs)
+    assert first.filename == "a.pdf"
+    assert portal._page.evaluate("current") == 3  # the pager had already reached the last page
+    assert [d.filename for d in docs] == ["b.pdf", "c.pdf", "d.pdf", "e.pdf"]
+
+
+def test_direct_fetch_is_retried_before_the_click_is_used(portal, monkeypatch):
+    browser = _DocumentBrowser(portal)
+    attempts = []
+
+    def flaky(url, name):
+        attempts.append(url)
+        if len(attempts) < 3:
+            raise PortalError("direct_http_202")
+        return _DocumentPayload(b"%PDF-1.4 x", name, "application/pdf")
+
+    monkeypatch.setattr(browser, "_fetch_direct", flaky)
+    payload = browser.download(_PortalDocument("d1", "f.pdf", "tok", "", viewer_url="https://example.test/v"))
+    assert payload.data.startswith(b"%PDF") and len(attempts) == 3 and browser._direct_misses == 0

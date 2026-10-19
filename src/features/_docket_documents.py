@@ -525,13 +525,20 @@ class _DocumentBrowser:
                 index = 1
                 material = None
                 observed = 0
+                # With a pager, read every page before downloading anything: downloading
+                # page 1 takes minutes, and the case page does not reliably survive them.
+                pending = []
                 while True:
                     _stop(stop)
                     self.portal._handle_captcha()
                     snapshot = self._expand_lazy(section, f"{stamp}-{index}", uncertain, stop)
                     if snapshot.get("unknown_pagination") or snapshot.get("busy"):
                         uncertain.append((section, index, "unverified_document_pagination"))
-                    yield from self._documents(snapshot, section, index, uncertain, self._portal_base(), self._case_number)
+                    found = self._documents(snapshot, section, index, uncertain, self._portal_base(), self._case_number)
+                    if snapshot.get("material_pager"):
+                        pending.extend(found)
+                    else:
+                        yield from found
                     observed += snapshot.get("event_rows", 0)
                     if not owner:
                         if not snapshot.get("material_pager"):
@@ -577,6 +584,7 @@ class _DocumentBrowser:
                         uncertain.append((owner, index + 1, issue.reason if issue else "document_navigation_failed"))
                         break
                     index += 1
+                yield from pending
         if missing_sections:
             # Salvage identifiable controls from the actual page when legacy
             # section IDs differ. Do not navigate a body-wide pager or claim
@@ -593,16 +601,21 @@ class _DocumentBrowser:
         if document.url:
             return self._fetch(document.url, document.filename, stop)
         if document.viewer_url and self._direct_misses < 3:
-            try:
-                payload = self._fetch_direct(document.viewer_url, document.filename)
-                self._direct_misses = 0
-                return payload
-            except (SearchAbortedError, CaptchaUnsolvedError):
-                raise
-            except Exception:
-                # The click path below is the proven one. After three misses in a
-                # row stop trying (the bot check has not cleared for plain requests).
-                self._direct_misses += 1
+            for attempt in range(3):
+                try:
+                    payload = self._fetch_direct(document.viewer_url, document.filename)
+                    self._direct_misses = 0
+                    return payload
+                except (SearchAbortedError, CaptchaUnsolvedError):
+                    raise
+                except Exception:
+                    # The portal's bot check answers a plain request with 202 until it
+                    # clears: give it a few seconds before asking again.
+                    if attempt < 2:
+                        self._wait(min(3.0, self.portal._delay_range[1]), stop)
+            # The click path below is the proven one. After three documents in a row
+            # missed all their tries, stop trying direct fetches for this case.
+            self._direct_misses += 1
         page = self.portal._page
         handle = page.query_selector(f'[data-prose-document-handle="{document.token}"]')
         if handle is None:
@@ -738,6 +751,13 @@ class _DocumentBrowser:
         expected = int(length) if length.isdigit() and not headers.get("content-encoding") else None
         return _DocumentPayload(data, _response_filename(headers) or filename,
                                 headers.get("content-type", "application/octet-stream"), expected)
+
+    @staticmethod
+    def _wait(seconds, stop):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            _stop(stop)
+            time.sleep(min(0.1, max(0, deadline - time.monotonic())))
 
     def _fetch_direct(self, url, filename):
         """Plain GET of the portal's own viewer address with the browser session.
