@@ -138,7 +138,7 @@ async function expandLazy(portal, section, stamp, uncertain) {
 export async function* iterCase(portal, caseNumber) {
   portal.checkStop();
   portal.directMisses = 0; // a new case gets a fresh chance at the direct fetch
-  await portal.openCase(caseNumber);
+  await portal.openCase(caseNumber, { reuse: true });
   const uncertain = [];
   if (!portal.caseSettled) {
     // Still loading after the settle cap: collect what is there, but never call it complete.

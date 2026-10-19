@@ -75,3 +75,16 @@ export async function clickBarePdf(host) {
     back: await portal.tabUrl(), popups: (await chrome.tabs.query({ url: `${host}/*` })).length,
   };
 }
+
+// openCase({reuse}) keeps a settled case page that is still on screen, and reloads otherwise.
+export async function reuseCase(host) {
+  const portal = await make();
+  portal.rows.set("C1", { case_number: "C1", data_url: `${host}/Portal/case/settled` });
+  await portal.openCase("C1");
+  const afterFirst = portal.pagesOpened;
+  await portal.openCase("C1", { reuse: true });
+  const afterReuse = portal.pagesOpened;
+  await portal.goto(`${host}/Portal/case/ok`); // something else on screen: the page must be loaded again
+  await portal.openCase("C1", { reuse: true });
+  return { afterFirst, afterReuse, afterReload: portal.pagesOpened, url: await portal.tabUrl() };
+}

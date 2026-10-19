@@ -31,6 +31,9 @@ PAGES = {
     "/Portal/case/bare": (
         "<html><title>Case</title><body><button id='go' style='position:absolute;left:20px;top:20px;width:80px;height:30px' "
         "onclick=\"window.open('/Portal/DocumentViewer/Inline?documentID=B')\">doc</button></body></html>"),
+    "/Portal/case/settled": (
+        "<html><title>Register of Actions</title><body><span class='roa-label'>Case Type:</span>"
+        "<span class='roa-value'>Civil</span><h3>Financial Information</h3></body></html>"),
     "/Portal/case/captcha": "<html><title>Human Verification</title><body><div id='captcha-container'>solve</div></body></html>",
 }
 
@@ -140,3 +143,10 @@ def test_click_path_takes_a_bare_pdf_popup_without_scripting_it(ctx, runner):
     assert bytes(out["head"]) == b"%PDF-" and out["length"] == len(PDF)
     assert out["back"].endswith("/Portal/case/bare")  # the case tab is back where it was
     assert out["popups"] == 1  # the popup was closed
+
+
+def test_a_settled_case_page_is_reused_and_a_different_page_is_reloaded(ctx, runner):
+    out = _hook(runner, "reuseCase")
+    assert out["afterReuse"] == out["afterFirst"]  # no second navigation
+    assert out["afterReload"] == out["afterReuse"] + 1
+    assert out["url"].endswith("/Portal/case/settled")

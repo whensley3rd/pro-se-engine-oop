@@ -36,6 +36,7 @@ export class Portal {
     this.rows = new Map();
     this.pagesOpened = 0;
     this.caseSettled = true;
+    this.openedCase = null; // the case whose settled page is on screen
     this.directMisses = 0;
     this.closed = false;
     this.captchaMs = 0; // human time, excluded from every wait budget
@@ -307,6 +308,7 @@ export class Portal {
     }
     if (mode === "party" && !(params.first_name || "").trim()) throw new PortalError("party name search needs a first name");
     this.rows = new Map();
+    this.openedCase = null;
     await this.goto(SEARCH_URL);
     await this.handleCaptcha();
     try {
@@ -382,9 +384,19 @@ export class Portal {
 
   // ---- case page --------------------------------------------------------------------
 
-  async openCase(caseNumber) {
+  /**
+   * Opens the case page and waits for it to settle. With `reuse`, a case page that this portal
+   * opened and settled a moment ago (the docket was just printed from it) and that is still on
+   * screen is kept instead of loaded again, which saves the pause, the load and the settle wait.
+   */
+  async openCase(caseNumber, { reuse = false } = {}) {
     const row = this.rows.get(caseNumber);
     if (!row || !row.data_url) throw new PortalError(`${caseNumber} is not in the last result list`);
+    if (reuse && this.openedCase === caseNumber && this.caseSettled && sameAddress(await this.tabUrl(), row.data_url)) {
+      await this.handleCaptcha();
+      return row;
+    }
+    this.openedCase = null;
     await this.pause();
     await this.goto(row.data_url);
     await this.handleCaptcha();
@@ -392,6 +404,7 @@ export class Portal {
     await this.waitSoft("labelReady", null, 15000);
     for (const sec of ["#case-events", "#hearings"]) await this.waitSoft("sectionReady", sec, 8000);
     this.caseSettled = await this.waitForCasePage();
+    this.openedCase = caseNumber;
     return row;
   }
 
@@ -526,6 +539,13 @@ export class Portal {
     if (!r || typeof r.status !== "number") throw new PortalError("fetch_failed");
     return { status: r.status, url: r.url, headers: r.headers, data: base64ToBytes(r.b64) };
   }
+}
+
+function sameAddress(a, b) {
+  try {
+    const x = new URL(a), y = new URL(b);
+    return x.origin === y.origin && x.pathname === y.pathname && x.search === y.search;
+  } catch { return false; }
 }
 
 export function base64ToBytes(b64) {
