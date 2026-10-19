@@ -28,13 +28,18 @@ PAGES = {
     "/Portal/case/popup": (
         "<html><title>Popup</title><body><button id='go' style='position:absolute;left:20px;top:20px;width:80px;height:30px' "
         "onclick=\"window.open('/Portal/case/ok')\">open</button></body></html>"),
+    "/Portal/case/bare": (
+        "<html><title>Case</title><body><button id='go' style='position:absolute;left:20px;top:20px;width:80px;height:30px' "
+        "onclick=\"window.open('/Portal/DocumentViewer/Inline?documentID=B')\">doc</button></body></html>"),
     "/Portal/case/captcha": "<html><title>Human Verification</title><body><div id='captcha-container'>solve</div></body></html>",
 }
 
 
 def _handle(route):
     path = route.request.url.removeprefix(HOST).split("?")[0]
-    if path.startswith("/Portal/DocumentViewer/DisplayDoc"):
+    if path.startswith("/Portal/DocumentViewer/Inline"):
+        route.fulfill(status=200, body=PDF, headers={"content-type": "application/pdf", "content-length": str(len(PDF))})
+    elif path.startswith("/Portal/DocumentViewer/DisplayDoc"):
         route.fulfill(status=200, body=PDF, headers={
             "content-type": "application/pdf", "content-disposition": 'attachment; filename="Direct.pdf"',
             "content-length": str(len(PDF))})
@@ -128,3 +133,10 @@ def test_a_captcha_page_pauses_and_resumes_when_it_clears(ctx, runner):
     page.evaluate("document.title = 'Register of Actions'; document.getElementById('captcha-container').remove()")
     assert runner.evaluate("window.__captchaJob") == "done"
     assert "captcha-cleared" in runner.evaluate("window.events")
+
+
+def test_click_path_takes_a_bare_pdf_popup_without_scripting_it(ctx, runner):
+    out = _hook(runner, "clickBarePdf")
+    assert bytes(out["head"]) == b"%PDF-" and out["length"] == len(PDF)
+    assert out["back"].endswith("/Portal/case/bare")  # the case tab is back where it was
+    assert out["popups"] == 1  # the popup was closed

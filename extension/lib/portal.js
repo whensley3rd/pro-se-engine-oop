@@ -77,7 +77,7 @@ export class Portal {
   // ---- running page code ------------------------------------------------------
 
   /** One call into window.__proSePortal of `tabId`, injecting it on a fresh page load. */
-  async callOn(tabId, name, arg = null) {
+  async callOn(tabId, name, arg = null, { quick = false } = {}) {
     for (let attempt = 0; ; attempt += 1) {
       try {
         const run = () => chrome.scripting.executeScript({
@@ -94,13 +94,28 @@ export class Portal {
       } catch (error) {
         const message = String(error?.message || error);
         if (TAB_GONE.test(message)) { this.closed = true; throw new BrowserUnavailableError(message); }
-        if (attempt >= 3 || !TRANSIENT.test(message)) throw new PortalError(`${name}: ${message}`);
+        if (quick || attempt >= 3 || !TRANSIENT.test(message)) throw new PortalError(`${name}: ${message}`);
         await this.waitReady(tabId, 15000); // a navigation destroyed the context: let the new page load
       }
     }
   }
 
   call(name, arg = null) { return this.callOn(this.tabId, name, arg); }
+
+  /**
+   * CAPTCHA gate for a job-owned tab (a viewer popup). The browser's own PDF viewer cannot be
+   * scripted; such a page is a document, not a CAPTCHA, so a failed injection answers "no" at once.
+   */
+  async handleCaptchaIn(tabId) {
+    let present = false;
+    try { present = (await this.callOn(tabId, "captchaState", null, { quick: true })).captcha; } catch (error) {
+      if (error instanceof BrowserUnavailableError) throw error;
+    }
+    if (!present) return;
+    const original = this.tabId;
+    this.tabId = tabId;
+    try { await this.handleCaptcha(); } finally { this.tabId = original; }
+  }
 
   /** document.readyState of `tabId` reaches interactive; never throws on timeout. */
   async waitReady(tabId, timeoutMs) {

@@ -244,12 +244,6 @@ export async function* iterCase(portal, caseNumber) {
 
 // ---- download ----------------------------------------------------------------------------
 
-async function withTab(portal, tabId, fn) {
-  const original = portal.tabId;
-  portal.tabId = tabId;
-  try { return await fn(); } finally { portal.tabId = original; }
-}
-
 async function fetchDirect(portal, url, filename) {
   const response = await portal.fetchIn(portal.tabId, url);
   if (response.status !== 200) throw new PortalError(`direct_http_${response.status}`);
@@ -276,8 +270,8 @@ async function fetchUrl(portal, url, filename, depth = 0) {
   const tab = await chrome.tabs.create({ url: "about:blank", active: false });
   try {
     await portal.gotoTab(tab.id, url);
-    await withTab(portal, tab.id, () => portal.handleCaptcha());
-    const refs = await portal.callOn(tab.id, "viewerSources");
+    await portal.handleCaptchaIn(tab.id);
+    const refs = await portal.callOn(tab.id, "viewerSources", null, { quick: true }).catch(() => []);
     if (!refs || !refs.length) throw new PortalError("document_html_login_or_unrecognized_viewer");
     return await viewerDocument(portal, tab.id, refs[0], filename, depth + 1);
   } finally {
@@ -345,9 +339,7 @@ async function fetchViaTab(portal, url, filename) {
     while (performance.now() - begun < TAB_TIMEOUT_MS) {
       portal.checkStop();
       if (started.length) break;
-      await withTab(portal, tab.id, () => portal.handleCaptcha()).catch((error) => {
-        if (error instanceof CaptchaUnsolvedError || error instanceof SearchAbortedError) throw error;
-      });
+      await portal.handleCaptchaIn(tab.id); // a tab that landed on the PDF viewer is a document, not a CAPTCHA
       if (await portal.waitComplete(tab.id, 500)) break;
     }
   } finally {
@@ -371,6 +363,23 @@ async function clickDocument(portal, doc) {
   const originalUrl = await portal.tabUrl(tab);
   const watch = portal.watchPopups(tab);
   const started = performance.now();
+  const asked = new Set();
+  // A popup that is the document itself (the browser's PDF viewer) cannot be scripted, so its own
+  // address is requested first; only an HTML viewer page is inspected for an embedded document.
+  const sources = async (id) => {
+    try { return (await portal.callOn(id, "viewerSources", null, { quick: true })) || []; } catch { return []; }
+  };
+  const direct = async (url) => {
+    if (!url.startsWith(PORTAL_HOST) || asked.has(url)) return null;
+    asked.add(url);
+    try {
+      const payload = toPayload(await portal.fetchIn(tab, url), doc.filename);
+      return payload.contentType.toLowerCase().includes("html") ? null : payload;
+    } catch (error) {
+      if (error instanceof SearchAbortedError || error instanceof CaptchaUnsolvedError) throw error;
+      return null;
+    }
+  };
   try {
     await portal.clickAttr(tab, attr, doc.token);
     while (performance.now() - started < 45000) {
@@ -378,23 +387,18 @@ async function clickDocument(portal, doc) {
       for (const popup of watch.popups) {
         const url = await portal.tabUrl(popup);
         if (!url || url === "about:blank") continue;
-        await withTab(portal, popup, () => portal.handleCaptcha());
-        const refs = (await portal.callOn(popup, "viewerSources")) || [];
+        const bare = await direct(url);
+        if (bare) return bare;
+        await portal.handleCaptchaIn(popup);
+        const refs = await sources(popup);
         if (refs.length) return await viewerDocument(portal, popup, refs[0], doc.filename);
-        if (url.startsWith(PORTAL_HOST) && performance.now() - started > 4000) {
-          // The popup is the document itself (the browser's own PDF viewer).
-          try {
-            const payload = toPayload(await portal.fetchIn(tab, url), doc.filename);
-            if (!payload.contentType.toLowerCase().includes("html")) return payload;
-          } catch (error) {
-            if (error instanceof SearchAbortedError || error instanceof CaptchaUnsolvedError) throw error;
-          }
-        }
       }
       const now = await portal.tabUrl(tab);
       if (now && now !== originalUrl) {
-        await portal.handleCaptcha();
-        const refs = (await portal.callOn(tab, "viewerSources")) || [];
+        const bare = await direct(now);
+        if (bare) return bare;
+        await portal.handleCaptchaIn(tab);
+        const refs = await sources(tab);
         if (refs.length) return await viewerDocument(portal, tab, refs[0], doc.filename);
       }
       await sleep(100);

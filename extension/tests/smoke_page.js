@@ -1,6 +1,7 @@
 // Test hooks imported by test_extension_smoke.py into the runner page (extension pages forbid eval,
 // so the test cannot ship code as a string). Each hook drives lib/portal.js with the real Chrome APIs.
 import { Portal } from "../lib/portal.js";
+import { downloadDocument } from "../lib/documents.js";
 
 const make = async (events) => {
   const portal = new Portal({ delayRange: [0, 0], notify: (e) => events && events.push(e.type) });
@@ -58,4 +59,19 @@ export function startCaptchaJob(host) {
     await portal.handleCaptcha();
     return "done";
   })();
+}
+
+// The click path for a document the portal opens in a popup as a bare PDF (no HTML viewer around it).
+export async function clickBarePdf(host) {
+  const portal = await make();
+  await portal.goto(`${host}/Portal/case/bare`);
+  await chrome.scripting.executeScript({
+    target: { tabId: portal.tabId }, world: "MAIN",
+    func: () => document.getElementById("go").setAttribute("data-prose-document-handle", "tok-1"),
+  });
+  const payload = await downloadDocument(portal, { token: "tok-1", filename: "x.pdf", url: "", viewer_url: "" });
+  return {
+    head: Array.from(payload.data.slice(0, 5)), length: payload.data.length, type: payload.contentType,
+    back: await portal.tabUrl(), popups: (await chrome.tabs.query({ url: `${host}/*` })).length,
+  };
 }

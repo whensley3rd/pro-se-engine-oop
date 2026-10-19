@@ -7,6 +7,14 @@ and the original filings. It is a Manifest V3 extension with no build step.
 **Status: not exercised against the live portal.** Everything below is split into what was run
 and what only the live portal can confirm.
 
+## Which Python code it mirrors
+
+The port follows `src/features/_docket*.py` and `docket.py` as of `feature/docket-faster-downloads`
+@ `d1de9c4` (read every pager page before downloading, direct viewer fetch with retries, viewer
+address in a tab, one more try for failed filings). The DOM harness was run against that branch's
+`src`/`tests` and against `main` @ `19684ff`; both pass. When the Python engine's portal code
+changes, re-run the harness against it: that is what shows the two have drifted.
+
 ## Load it
 
 1. `chrome://extensions` → turn on **Developer mode** → **Load unpacked** → choose this `extension/` folder.
@@ -81,24 +89,25 @@ to the tab, **it cannot run while the Python app's Playwright is attached to the
   cases, the same issue reasons, and the same document identities, titles and sections as the Python
   engine on the same markup.
 
-- `python -m pytest <this folder>/tests/test_extension_smoke.py`, from the same root: 7 tests. It
+- `python -m pytest <this folder>/tests/test_extension_smoke.py`, from the same root: 8 tests. It
   loads this folder as an unpacked extension into Playwright's bundled Chromium (branded Chrome 137+
   ignores `--load-extension`, so this was not run in your Chrome) and answers every request to the
   portal host with a stand-in page. Checked: the service worker and `runner.html` start, a saved
   search persists in IndexedDB across a reload, `portal-dom.js` injects into the page's main world,
   navigation and page reads work, an authenticated `fetch()` returns bytes and headers,
-  `chrome.debugger` prints a real PDF, a trusted click opens a popup that is tracked and closed, and a
-  CAPTCHA page pauses the job, tells the UI, and resumes once the page clears.
+  `chrome.debugger` prints a real PDF, a trusted click opens a popup that is tracked and closed, the
+  click path takes a document that opens as a bare PDF popup (which cannot be scripted) and puts the
+  case tab back, and a CAPTCHA page pauses the job, tells the UI, and resumes once the page clears.
 
 ## Not verified (needs the live portal)
 
 - The Smart Search form fill (`fill` sets the value and fires `input`/`change`/`blur`; Playwright's
   `fill` differs in detail), submit, and the `WorkspaceMode` / `.loading` wait.
-- The CAPTCHA and WAF page detection and the "solve it, then it continues" loop.
+- CAPTCHA and WAF detection on the portal's real challenge pages (the pause/resume loop itself is covered by the smoke test, against a stand-in).
 - The trusted click through `Input.dispatchMouseEvent`, the print-control popup, and the viewer
   popup/download paths.
-- `fetch()` of the DisplayDoc address from the portal tab (headers, `content-length`, the bot-check
-  202 behaviour).
+- `fetch()` of the DisplayDoc address from the portal tab on the real portal (headers, `content-length`, the bot-check
+  202 behaviour). Bytes travel from the page to the extension as base64 inside a script result; a very large filing may hit Chrome's result-size limit (unverified).
 - Folder permission prompts and `showDirectoryPicker` behaviour (the smoke test never opens the picker), and writing through a real directory handle (the file tests use an in-memory stand-in).
 - The live ROA markup. The selectors are the Python engine's, which its notes say were checked on
   2026-10-16/17; this extension has not re-checked them.
