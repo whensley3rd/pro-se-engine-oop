@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "ProSe Docket",
+  "version": "0.1.0",
+  "description": "Saved eCourts searches, change detection, docket PDFs and original filings, run in your own signed-in portal tab.",
+  "permissions": ["scripting", "debugger", "webNavigation", "downloads", "unlimitedStorage"],
+  "host_permissions": ["https://portal-nc.tylertech.cloud/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Open ProSe Docket" }
+}

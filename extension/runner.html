@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ProSe Docket</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1c2330; --muted: #5d6879; --line: #d9dee6;
+    --accent: #1f5fbf; --accent-ink: #fff; --warn: #8a5a00; --warn-bg: #fff4d6; --bad: #a3271f; --ok: #1d6b35;
+  }
+  :root:not([data-theme="light"]) { color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #12161d; --card: #1b212b; --ink: #e6eaf0; --muted: #98a3b5; --line: #2c3544;
+      --accent: #5b9bff; --accent-ink: #0b1220; --warn: #ffd37a; --warn-bg: #3a2f10; --bad: #ff8f86; --ok: #7ad69b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+  label { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
+  input, select, button { font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+  input { min-width: 150px; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  .muted { color: var(--muted); }
+  .banner { padding: 10px 12px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); }
+  .bad { color: var(--bad); } .ok { color: var(--ok); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  progress { width: 100%; height: 10px; }
+  .search { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .search:last-child { border-bottom: 0; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 12px/1.4 ui-monospace, monospace; }
+  [hidden] { display: none !important; }
+  @media (max-width: 600px) { main { padding: 12px; } input { min-width: 0; width: 100%; } label { flex: 1 1 140px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>ProSe Docket</h1>
+
+  <section id="folder">
+    <h2>Output folder</h2>
+    <div class="row">
+      <span id="folderName" class="muted">None chosen</span>
+      <button id="chooseFolder">Choose folder…</button>
+      <button id="grantFolder" hidden>Allow access again</button>
+    </div>
+    <p class="muted">Dockets and filings are saved here as <code>Case No. …/Docket</code>, <code>Case Events</code>, <code>Hearings/Notices &amp; Orders</code>, with <code>Case File Index.csv</code> — the same tree the desktop app writes. Do not run both on one folder at the same time.</p>
+  </section>
+
+  <section id="job" hidden>
+    <h2 id="jobTitle">Working…</h2>
+    <div id="captcha" class="banner" hidden>The portal is asking for a CAPTCHA. Solve it in the portal tab (it has been brought to the front). The job continues by itself afterwards.</div>
+    <p id="jobLine" class="muted"></p>
+    <progress id="jobBar" max="1" value="0"></progress>
+    <div class="row"><button id="stop" class="danger">Stop</button></div>
+    <p class="muted">Chrome shows a “started debugging this browser” bar while a docket is being printed or a document is clicked. That is the extension printing the page; do not close it.</p>
+  </section>
+
+  <section id="resultBox" hidden>
+    <h2 id="resultTitle">Result</h2>
+    <div id="result"></div>
+  </section>
+
+  <section>
+    <h2 id="formTitle">New saved search</h2>
+    <form id="form">
+      <div class="row">
+        <label>Label <input id="label" required></label>
+        <label>Search by
+          <select id="mode">
+            <option value="attorney">Attorney bar number</option>
+            <option value="case_number">Case number</option>
+            <option value="party">Party name</option>
+            <option value="date_range">Filing date range</option>
+          </select>
+        </label>
+        <label data-for="attorney">Bar number <input id="bar_number"></label>
+        <label data-for="case_number">Case number <input id="case_number"></label>
+        <label data-for="party">Last name <input id="last_name"></label>
+        <label data-for="party">First name <input id="first_name"></label>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label>Filed from <input id="start_date" type="date"></label>
+        <label>Filed to <input id="end_date" type="date"></label>
+        <label data-for="party case_number">Born from <input id="dob_from" type="date"></label>
+        <label data-for="party case_number">Born to <input id="dob_to" type="date"></label>
+        <label>Case status <input id="status" list="statuses" placeholder="any"></label>
+        <datalist id="statuses"></datalist>
+        <label>Tracked party <input id="tracked_party"></label>
+        <label>Role
+          <select id="tracked_party_role">
+            <option value="">—</option><option value="plaintiff">Plaintiff</option><option value="defendant">Defendant</option>
+            <option value="attorney">Attorney</option><option value="OC">Opposing counsel</option>
+            <option value="OP">Opposing party</option><option value="W">Witness</option>
+          </select>
+        </label>
+      </div>
+      <p id="formError" class="bad" hidden></p>
+      <div class="row" style="margin-top:8px">
+        <button class="primary" id="save">Save search</button>
+        <button type="button" id="cancelEdit" hidden>Cancel edit</button>
+      </div>
+    </form>
+  </section>
+
+  <section>
+    <h2>Saved searches</h2>
+    <div id="searches"><p class="muted">None yet.</p></div>
+  </section>
+
+  <section id="detail" hidden>
+    <h2 id="detailTitle"></h2>
+    <h2>Runs</h2>
+    <div id="runs"></div>
+    <h2 style="margin-top:12px">Changes in the selected run</h2>
+    <div id="changes"><p class="muted">Select a run.</p></div>
+    <h2 style="margin-top:12px">Cases last seen</h2>
+    <div id="cases"></div>
+  </section>
+</main>
+<script type="module" src="runner.js"></script>
+</body>
+</html>
