@@ -318,9 +318,11 @@ def test_material_pager_that_never_moves_is_incomplete_and_keeps_page_one(portal
     monkeypatch.setattr(documents_module, "_MaterialPager", lambda *a: real(*a, timeout_ms=300))
     portal._page.set_content(material([["a", "b"], ["c"]], move="0"))
     docs = []
-    with pytest.raises(IncompleteCollectionError, match="navigation_timeout"):
+    with pytest.raises(IncompleteCollectionError, match="navigation_timeout") as caught:
         docs.extend(_DocumentBrowser(portal).iter_case("C1"))
     assert [d.filename for d in docs] == ["a.pdf", "b.pdf"]
+    evidence = caught.value.diagnostics  # the page as it was when the wait gave up
+    assert evidence.actual == 2 and evidence.pager_total == 1 and evidence.listing_kind == "events"
 
 
 def test_material_pager_landing_on_the_wrong_page_is_incomplete(portal, monkeypatch):

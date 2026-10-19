@@ -271,11 +271,21 @@ class _MaterialPager(_ScopedPager):
             try:
                 self.wait(_MATERIAL_READY_JS, arg)
             except self.timeout_error as exc:
-                raise _PaginationFailure(self.owner["id"], index, "navigation_timeout") from exc
+                raise _PaginationFailure(self.owner["id"], index, "navigation_timeout", self._timeout_evidence(expected)) from exc
         except (DocketError, _PaginationFailure):
             raise
         except Exception as exc:
             raise _PaginationFailure(self.owner["id"], index, "navigation_error") from exc
+
+    def _timeout_evidence(self, expected):
+        """What the page looked like when the wait gave up: rows on screen against the rows
+        the page must show, the portal's event count, and the page the pager had reached."""
+        try:
+            state = self.state()
+            return PaginationDiagnostics("events", expected or 0, state["rows"], state.get("data_total") or 0, 0, 0,
+                                         state.get("data_events"), state.get("index"))
+        except Exception:
+            return None
 
 
 _URI_SAFE = "!'()*"  # what JavaScript's encodeURIComponent leaves alone
@@ -424,7 +434,8 @@ class _DocumentBrowser:
             if isinstance(exc, (SearchAbortedError, CaptchaUnsolvedError)):
                 raise
             issue = getattr(exc, "issue", None)
-            uncertain.append((section, index + 1, issue.reason if issue else "document_navigation_failed"))
+            uncertain.append((section, index + 1, issue.reason if issue else "document_navigation_failed",
+                              *([issue.diagnostics] if issue and issue.diagnostics else [])))
             return None
         return first or state
 
