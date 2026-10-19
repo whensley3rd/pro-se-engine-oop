@@ -1214,6 +1214,39 @@ class _PlaywrightPortal(_Portal):
         from src.features._docket_documents import _DocumentBrowser
         return self._guarded(_DocumentBrowser(self).download, document, stop)
 
+    def refresh_http(self) -> None:
+        """Copy the browser session (cookies, user agent) into a plain HTTP session.
+
+        Call from the thread that drives the browser; fetch_http may then run in worker threads
+        with no tab and no page.
+        """
+        import requests
+        try:
+            session = requests.Session()
+            for cookie in self._ctx.cookies():
+                session.cookies.set(cookie["name"], cookie["value"], domain=cookie.get("domain"), path=cookie.get("path", "/"))
+            session.headers["User-Agent"] = self._page.evaluate("navigator.userAgent")
+            self._http = session
+        except Exception:
+            self._http = None  # no usable browser session: every download takes the serial path
+
+    def fetch_http(self, url: str, filename: str):
+        """One plain GET of a viewer address; a 200 that is not HTML, or it raises. Thread-safe."""
+        from src.features._docket_documents import _response_filename
+        from src.features._docket_files import _DocumentPayload
+        session = getattr(self, "_http", None)
+        if session is None:
+            raise PortalError("http_session_not_ready")
+        response = session.get(url, timeout=45)
+        content_type = response.headers.get("content-type", "application/octet-stream")
+        if response.status_code != 200:
+            raise PortalError(f"direct_http_{response.status_code}")
+        if "html" in content_type.lower():
+            raise PortalError("direct_returned_html")
+        length = response.headers.get("content-length", "")
+        expected = int(length) if length.isdigit() and not response.headers.get("content-encoding") else None
+        return _DocumentPayload(response.content, _response_filename(response.headers) or filename, content_type, expected)
+
     def _guarded(self, fn, *args):
         """Run one portal operation, translating transport failures: contract
         errors pass through, a closed browser is ``BrowserUnavailableError``,
