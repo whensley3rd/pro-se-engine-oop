@@ -2,7 +2,7 @@
 from contextlib import nullcontext
 
 from src.features import BackgroundDocketWorker
-from src.ui.mocks import _simple_pdf
+from src.testing.mocks import _simple_pdf
 from tests.test_ui import harness, _login, _new_case
 from tests.test_ui_docket_worker import pump
 

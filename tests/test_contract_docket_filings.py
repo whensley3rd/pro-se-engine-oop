@@ -6,7 +6,7 @@ import json
 import pytest
 
 from contracts import IncompleteCollectionError, SearchAbortedError, SearchMode, SearchParams
-from src.ui.mocks import _simple_pdf
+from src.testing.mocks import _simple_pdf
 
 
 @pytest.fixture

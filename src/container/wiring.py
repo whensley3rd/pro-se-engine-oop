@@ -49,7 +49,7 @@ from src.features import (
     ProductionVocabulary,
     BackgroundDocketWorker,
 )
-from src.ui.mocks import (
+from src.testing.mocks import (
     MockAuthenticator,
     MockCaseRegistry,
     MockDocketScheduler,

@@ -146,7 +146,7 @@ def test_builder_is_lazy_and_requires_a_shared_on_disk_database(tmp_path):
 
 
 def test_named_attorney_workspace_downloads_multiple_cases_with_worker_owned_resources(world, monkeypatch):
-    from src.ui.mocks import _simple_pdf
+    from src.testing.mocks import _simple_pdf
     worker, ctl, auth, cases, docket, session, old_case, old_search, dest = world
     workspace = cases.create_workspace(session, 'Bannon')
     saved = docket.save_search(session, workspace.id, 'attorney', SearchParams(SearchMode.ATTORNEY, bar_number='12345'))

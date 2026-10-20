@@ -44,7 +44,7 @@ from contracts import (
 )
 from src.ui.errors import describe_error
 from src.ui.main_window import MainWindow
-from src.ui.mocks import (
+from src.testing.mocks import (
     DEMO_PASSWORD,
     DEMO_USERNAME,
     MockAuthenticator,

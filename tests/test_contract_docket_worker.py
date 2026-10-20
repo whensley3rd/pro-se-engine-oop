@@ -28,8 +28,8 @@ from contracts import (
     SessionExpiredError,
     StorageError,
 )
-from src.ui.mocks import MockAuthenticator, MockCaseRegistry, MockDocketSearcher, MockPortal
-from src.ui.mocks import _simple_pdf
+from src.testing.mocks import MockAuthenticator, MockCaseRegistry, MockDocketSearcher, MockPortal
+from src.testing.mocks import _simple_pdf
 
 
 class _Controller:

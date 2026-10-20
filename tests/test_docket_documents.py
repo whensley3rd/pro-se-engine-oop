@@ -12,7 +12,7 @@ from contracts import IncompleteCollectionError, PortalError, SearchAbortedError
 from src.features.docket import _PlaywrightPortal
 from src.features._docket_documents import _DocumentBrowser, _identity
 from src.features._docket_files import _CaseFileStore, _DocumentPayload, _PortalDocument, _validate_document
-from src.ui.mocks import _simple_pdf
+from src.testing.mocks import _simple_pdf
 from tests.test_docket_pagination import browser
 from tests.test_docket_pagination import load, party
 

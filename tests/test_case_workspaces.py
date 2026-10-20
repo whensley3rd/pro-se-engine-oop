@@ -8,7 +8,7 @@ from contracts import (Case, InvalidCaseNumberError, InvalidWorkspaceNameError,
                        WorkspaceAlreadyExistsError, SearchMode, SearchParams,
                        SessionExpiredError, StorageError)
 from src.features import ProductionAuthenticator, ProductionCaseRegistry, ProductionDocketSearcher
-from src.ui.mocks import MockCaseRegistry
+from src.testing.mocks import MockCaseRegistry
 from tests.docket_fake import FakePortal
 
 

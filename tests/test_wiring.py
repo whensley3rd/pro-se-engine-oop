@@ -44,7 +44,7 @@ from src.container import Services, build_mock, build_production
 from src.container.notifying import _NotifyingScheduler
 from src.features import ProductionDocketScheduler
 from src.ui.main_window import MainWindow
-from src.ui.mocks import (
+from src.testing.mocks import (
     MockAuthenticator,
     MockCaseRegistry,
     MockClock,

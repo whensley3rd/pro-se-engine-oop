@@ -25,7 +25,7 @@ from src.features import (
     ProductionDocketScheduler,
     ProductionDocketSearcher,
 )
-from src.ui.mocks import MockClock
+from src.testing.mocks import MockClock
 from tests.docket_fake import FakePortal
 
 START = datetime(2026, 3, 1, 9, 30, tzinfo=timezone.utc)

@@ -7,7 +7,7 @@ import pytest
 
 from contracts import IncompleteCollectionError
 from src.features.docket_worker import BackgroundDocketWorker
-from src.ui.mocks import _simple_pdf
+from src.testing.mocks import _simple_pdf
 from tests.test_ui import harness, _login, _new_case
 
 

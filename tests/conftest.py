@@ -113,7 +113,7 @@ from src.features import (
     ProductionVocabulary,
 )
 from src.features.registry import load_registry
-from src.ui.mocks import (
+from src.testing.mocks import (
     HARNESS_DOC_TYPE,
     MockAuthenticator,
     MockCaseRegistry,

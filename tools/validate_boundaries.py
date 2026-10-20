@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # has leaked into the shell.
 IO_MODULES = (
     "sqlite3", "requests", "httpx", "aiohttp", "urllib", "http", "socket",
-    "subprocess", "shutil", "smtplib", "ftplib", "pickle", "shelve",
+    "subprocess", "shutil", "pathlib", "os", "io", "hashlib", "json", "csv", "zipfile", "mimetypes", "uuid", "secrets", "smtplib", "ftplib", "pickle", "shelve",
 )
 UI_MODULES = ("tkinter", "PyQt5", "PyQt6", "PySide2", "PySide6", "wx", "kivy")
 
