@@ -162,7 +162,7 @@ _SEARCH_BY = {
 
 _STATUS_DATE_PREFIX = re.compile(r"^\d{2}/\d{2}/\d{4}\s*[·\xa0\s]+")  # "03/31/2026 · Pending" (scraper)
 _PORTAL_DATE = re.compile(r"^\s*(\d{1,2})/(\d{1,2})/(\d{4})")
-_WIN_ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+from core.fsname import ILLEGAL as _WIN_ILLEGAL
 _MULTI_SPACE = re.compile(r"\s+")
 
 _SCHEMA = """

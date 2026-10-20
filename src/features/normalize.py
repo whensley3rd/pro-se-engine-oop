@@ -81,7 +81,7 @@ _MAX_ARCHIVE_DEPTH = 3          # zip inside zip inside zip is enough; deeper sm
 _HASH_CHUNK = 1 << 16
 _OCR_DPI = 300
 _IMAGE_PDF_DPI = 150
-_UNSAFE_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+from core.fsname import ILLEGAL as _UNSAFE_NAME_CHARS
 
 _INTAKE_DIR = "_Intake"
 _ORIGINALS_DIR = "01_Originals"

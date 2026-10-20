@@ -3,6 +3,7 @@
 Six modules were doing this four different ways and had already drifted:
 forms.py sanitised "&", the others did not, so the same title produced
 different filenames depending on which module wrote the file.
+The stricter set won, so "&" is stripped everywhere.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from __future__ import annotations
 import re
 
 # Characters Windows forbids in a path component, plus C0 controls.
-ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f&]')
 _WHITESPACE = re.compile(r"\s+")
 
 

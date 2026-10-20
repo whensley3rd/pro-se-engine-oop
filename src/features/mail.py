@@ -70,7 +70,7 @@ _SUBJECT_STEM_CHARS = 60
 _UNIQUE_SUFFIX_LIMIT = 9999
 _AUTH_HTTP_STATUSES = (401, 403)
 
-_UNSAFE_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+from core.fsname import ILLEGAL as _UNSAFE_NAME_CHARS
 _HTML_TAG = re.compile(r"<[^>]+>")
 _ADDRESS_SPLIT = re.compile(r"[,\s]+")
 _LOOSE_DATE = re.compile(r"(\d{1,2})\s+(\w{3})\s+(\d{4})")

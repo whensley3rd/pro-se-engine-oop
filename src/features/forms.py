@@ -126,7 +126,7 @@ _FILE_CLASS_HREF_RE = re.compile(r'class="[^"]*file[^"]*"[^>]*href="([^"]+)"', r
 _S3_LINK_RE = re.compile(r"(https?://[^\"']+s3fs-public[^\"']+)")
 _TAG_RE = re.compile(r"<[^>]+>")
 _WHITESPACE_RE = re.compile(r"\s+")
-_UNSAFE_NAME_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f&]')
+from core.fsname import ILLEGAL as _UNSAFE_NAME_CHARS_RE
 
 
 def _now() -> datetime:
