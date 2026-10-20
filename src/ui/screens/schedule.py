@@ -173,28 +173,26 @@ class ScheduleScreen(Screen):
         self.refresh()
 
     def _poll(self) -> None:
-        """Run any case that has come due, then re-arm. The unattended path."""
+        """Run every case that has come due, then re-arm. The unattended path."""
         self._poll_after = self.after(_POLL_MS, self._poll)
         if self._polling or getattr(self._shell, "docket_busy", lambda: False)():
             return
-        context = self._context()
-        if context is None:
+        session = self._shell.session
+        if session is None:
             return
-        session, case_id = context
         self._polling = True
         try:
-            run = self._scheduler.run_due(
-                session, case_id, on_progress=self._progress(_PHASES), on_captcha=self._on_captcha
-            )
+            for case_id in self._shell.case_ids:
+                run = self._scheduler.run_due(
+                    session, case_id, on_progress=self._progress(_PHASES), on_captcha=self._on_captcha
+                )
+                if run is not None:
+                    self._status(self._describe(run))
         except AppError as exc:
             self._fail(exc)
-            self.refresh()
-            return
         finally:
             self._polling = False
-        if run is not None:
-            self._status(self._describe(run))
-            self.refresh()
+        self.refresh()
 
     def destroy(self) -> None:
         if self._poll_after is not None:

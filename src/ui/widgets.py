@@ -141,14 +141,40 @@ def split_list(text: str) -> tuple[str, ...]:
 
 
 def captcha_prompt(root, status=None) -> None:
-    """Block until the human confirms the CAPTCHA in Chrome is solved."""
-    from tkinter import messagebox
+    """Block until the human confirms the CAPTCHA in Chrome is solved.
 
+    A non-modal Toplevel rather than messagebox: no modal grab, so the rest of
+    the window stays usable while a run waits, and the prompt stays on screen
+    until it is answered. wait_variable runs a nested event loop, so the run
+    resumes the instant the button is pressed.
+    """
     if status is not None:
-        status("Waiting for you: solve the CAPTCHA in Chrome, then click OK in the prompt.")
+        status("Waiting for you: solve the CAPTCHA in Chrome, then click Continue.")
     bring_to_front(root)
-    messagebox.showinfo(
-        "CAPTCHA required",
-        "The portal is showing a CAPTCHA. Solve it in the browser window, then click OK to continue.",
-        parent=root,
+
+    win = tk.Toplevel(root)
+    win.title("CAPTCHA required")
+    win.transient(root)
+    win.resizable(False, False)
+    win.columnconfigure(0, weight=1)
+    ttk.Label(
+        win,
+        justify="left",
+        text=(
+            "The portal is showing a CAPTCHA. "
+            "Solve it in the browser window, then click Continue."
+        ),
+    ).grid(row=0, column=0, sticky="w", padx=14, pady=(14, 10))
+    done = tk.BooleanVar(master=win, value=False)
+    ttk.Button(win, text="Continue", command=lambda: done.set(True)).grid(
+        row=1, column=0, sticky="e", padx=14, pady=(0, 12)
     )
+    win.protocol("WM_DELETE_WINDOW", lambda: done.set(True))
+    win.update_idletasks()
+    win.geometry(f"+{max(root.winfo_rootx() + 60, 0)}+{max(root.winfo_rooty() + 60, 0)}")
+    win.lift()
+    try:
+        win.wait_variable(done)
+    finally:
+        if win.winfo_exists():
+            win.destroy()

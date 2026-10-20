@@ -156,6 +156,10 @@ class MainWindow:
     def case_id(self) -> int | None:
         return self._case_id
 
+    @property
+    def case_ids(self) -> list[int]:
+        return list(self._case_ids)
+
     def set_status(self, text: str) -> None:
         self._status.set(text)
 
