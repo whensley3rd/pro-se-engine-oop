@@ -261,7 +261,7 @@ class MockAuthenticator(UserAuthenticator):
 # --------------------------------------------------------------------------- #
 
 # year, type letters, sequence, optional 3-digit county code; space/hyphen between parts
-_CASE_NO_RE = re.compile(r"^\s*(\d{2})[\s-]*([A-Za-z]{1,4})[\s-]*(\d{1,6})(?:[\s-]*(\d{3}))?\s*$")
+from core.case_no import CASE_NO_RE as _CASE_NO_RE
 
 
 class MockCaseRegistry(CaseRegistry):

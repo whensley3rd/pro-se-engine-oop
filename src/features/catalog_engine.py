@@ -59,7 +59,7 @@ HIGH_RISK_DOC_TYPES = frozenset({
 
 _SOFT_HYPHEN = "\u00ad"
 _TEMPLATE_RE = re.compile(r"\{([a-z_]+)\}")  # {case_no}; regex quantifiers like {0,40} contain no letters
-_CASE_NO_RE = re.compile(r"^\s*(\d{2})[\s-]*([A-Za-z]{1,4})[\s-]*(\d{1,6})(?:[\s-]*(\d{3}))?\s*$")
+from core.case_no import CASE_NO_RE as _CASE_NO_RE
 _CASE_LIKE_RE = re.compile(
     r"(?<![0-9A-Za-z])\d{2}[\s-]?CV[A-Z]?[\s-]?\d{5,6}(?:[\s-]\d{3})?(?![0-9A-Za-z])", re.IGNORECASE
 )

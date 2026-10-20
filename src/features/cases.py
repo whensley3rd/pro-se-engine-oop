@@ -32,7 +32,7 @@ from contracts import (
 )
 
 # year, type letters, sequence, optional 3-digit county code; any space/hyphen between parts
-_CASE_NO_RE = re.compile(r"^\s*(\d{2})[\s-]*([A-Za-z]{1,4})[\s-]*(\d{1,6})(?:[\s-]*(\d{3}))?\s*$")
+from core.case_no import CASE_NO_RE as _CASE_NO_RE
 
 _COUNT_SETTINGS = ("ocr_empty_text_threshold", "ocr_low_text_threshold", "ocr_low_text_per_page_threshold")
 
