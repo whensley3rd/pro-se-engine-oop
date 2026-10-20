@@ -1678,28 +1678,26 @@ class _PlaywrightPortal(_Portal):
             time.sleep(0.5)
         raise PortalError("WAF challenge did not clear")
 
-    def _try_solve_captcha(self, page: Any, wait_s: float = 6.0) -> bool:
-        """Click the reCAPTCHA checkbox. True when the challenge clears.
+    def _try_solve_captcha(self, page: Any, wait_s: float = 10.0) -> bool:
+        """Advance the WAF challenge and click the reCAPTCHA checkbox.
 
-        A warm Chrome profile usually passes on the checkbox alone, so the
-        human is only needed for the image challenge. Best effort: anything
-        unexpected here falls through to the prompt.
+        The portal's challenge is two-stage: an AWS WAF page with a Begin
+        button, then a Google reCAPTCHA. A warm profile usually passes the
+        checkbox alone, so the human is only needed for the image grid.
+        Best effort: anything unexpected falls through to the prompt.
         """
         try:
-            frame = next(
-                (f for f in page.frames if "recaptcha/api2/anchor" in (f.url or "")),
-                None,
-            )
-            if frame is None:
-                return False
-            box = frame.query_selector("#recaptcha-anchor")
-            if box is None:
-                return False
-            box.click()
+            self._click_waf_begin(page)
+            frame = self._recaptcha_anchor(page, wait_s=5.0)
+            if frame is not None:
+                box = frame.query_selector("#recaptcha-anchor")
+                if box is not None:
+                    box.click()
         except Exception as exc:
             if _is_browser_closed(exc):
                 raise
             return False
+
         deadline = time.monotonic() + wait_s
         while time.monotonic() < deadline:
             try:
@@ -1710,6 +1708,40 @@ class _PlaywrightPortal(_Portal):
                     raise
             time.sleep(0.5)
         return False
+
+    @staticmethod
+    def _click_waf_begin(page: Any) -> bool:
+        """Press the WAF page Begin button. False when it is not that page."""
+        selectors = (
+            "#amzn-captcha-verify-button",
+            "#captcha-container button[type='submit']",
+            "button:has-text('Begin')",
+        )
+        for selector in selectors:
+            try:
+                el = page.query_selector(selector)
+            except Exception:
+                continue
+            if el is not None and el.is_visible():
+                el.click()
+                return True
+        return False
+
+    @staticmethod
+    def _recaptcha_anchor(page: Any, wait_s: float = 5.0) -> Any:
+        """The reCAPTCHA anchor frame once it renders, or None."""
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:
+            try:
+                frames = page.frames
+            except Exception:
+                frames = []
+            for frame in frames:
+                if "recaptcha/api2/anchor" in (frame.url or ""):
+                    return frame
+            time.sleep(0.3)
+        return None
+
 
     @staticmethod
     def _captcha_present(page: Any) -> bool:
