@@ -138,3 +138,17 @@ def parse_int(text: str, default: int = 0) -> int:
 
 def split_list(text: str) -> tuple[str, ...]:
     return tuple(part.strip() for part in text.split(",") if part.strip())
+
+
+def captcha_prompt(root, status=None) -> None:
+    """Block until the human confirms the CAPTCHA in Chrome is solved."""
+    from tkinter import messagebox
+
+    if status is not None:
+        status("Waiting for you: solve the CAPTCHA in Chrome, then click OK in the prompt.")
+    bring_to_front(root)
+    messagebox.showinfo(
+        "CAPTCHA required",
+        "The portal is showing a CAPTCHA. Solve it in the browser window, then click OK to continue.",
+        parent=root,
+    )

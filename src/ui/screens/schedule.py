@@ -165,13 +165,8 @@ class ScheduleScreen(Screen):
 
     def _on_captcha(self) -> None:
         """Blocks until the human says the CAPTCHA in the browser is solved."""
-        self._status("Waiting for you: solve the CAPTCHA in Chrome, then click OK in the prompt.")
-        bring_to_front(self.root)
-        messagebox.showinfo(
-            "CAPTCHA required",
-            "The portal is showing a CAPTCHA. Solve it in the browser window, then click OK to continue.",
-            parent=self.root,
-        )
+        from src.ui.widgets import captcha_prompt
+        captcha_prompt(self.root, self._status)
 
     # --- rendering ---------------------------------------------------------- #
 
