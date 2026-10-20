@@ -1681,23 +1681,34 @@ class _PlaywrightPortal(_Portal):
     def _try_solve_captcha(self, page: Any, wait_s: float = 10.0) -> bool:
         """Advance the WAF challenge and click the reCAPTCHA checkbox.
 
-        Two-stage: an AWS WAF page with a Begin button, then a Google
-        reCAPTCHA. Returns False immediately when the page is not a WAF
-        challenge at all, so a false positive costs nothing. The waits below
-        are load-bearing: the reCAPTCHA loads asynchronously after Begin.
+        Traced with [captcha] lines while we confirm the selectors.
         """
+        def say(msg: str) -> None:
+            print(f"[captcha] {msg}", flush=True)
+
         if not self._waf_challenge_present(page):
+            say("no waf container - skipping")
             return False
+        say("waf container present")
         try:
-            self._click_waf_begin(page)
-            frame = self._recaptcha_anchor(page, wait_s=5.0)
+            clicked = self._click_waf_begin(page)
+            say(f"begin clicked={clicked}")
+            try:
+                page.wait_for_load_state("domcontentloaded", timeout=5000)
+            except Exception:
+                pass
+            frame = self._recaptcha_anchor(page, wait_s=8.0)
+            say(f"anchor frame={'yes' if frame else 'no'}")
             if frame is None:
                 return False
             box = frame.query_selector("#recaptcha-anchor")
+            say(f"checkbox={'yes' if box else 'no'}")
             if box is None:
                 return False
             box.click()
+            say("checkbox clicked")
         except Exception as exc:
+            say(f"error {type(exc).__name__}: {exc}")
             if _is_browser_closed(exc):
                 raise
             return False
@@ -1706,11 +1717,13 @@ class _PlaywrightPortal(_Portal):
         while time.monotonic() < deadline:
             try:
                 if not self._captcha_present(page):
+                    say("cleared")
                     return True
             except Exception as exc:
                 if _is_browser_closed(exc):
                     raise
             time.sleep(0.5)
+        say("still a captcha after the wait - prompting")
         return False
 
     @staticmethod
