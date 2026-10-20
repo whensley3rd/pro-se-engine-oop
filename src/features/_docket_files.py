@@ -7,8 +7,10 @@ import io
 import json
 import mimetypes
 import os
+import random
 import re
 import csv
+import time
 import uuid
 import zipfile
 from collections import deque
@@ -427,7 +429,21 @@ class _FilingBatch:
         except (StorageError, OSError) as exc:
             self.issues.append(FilingDiscoveryIssue(case_number, str(exc), "documents"))
 
-    PREFETCH_WORKERS = 3  # simultaneous plain-HTTP downloads; the saves themselves stay one at a time
+    # A whole case in flight at once; the saves themselves stay one at a time. Verified live
+    # 2026-10-20 on 20CVD006144-590: 47 documents at once, 46 PDFs, 1 server timeout, no WAF block.
+    PREFETCH_WORKERS = 50
+    # Random gap between plain-HTTP request starts, so a case is not one burst (same live run).
+    PREFETCH_STAGGER_S = (0.3, 1.5)
+
+    def _stagger(self, stop):
+        """Wait a random PREFETCH_STAGGER_S before the next request starts; cancellable."""
+        deadline = time.monotonic() + random.uniform(*self.PREFETCH_STAGGER_S)
+        while True:
+            _stop(stop)
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(left, 0.1))
 
     def _collect_case(self, portal, store, case_number, folder, seen, on_progress, stop, case):
         failed_once: list = []
@@ -437,6 +453,7 @@ class _FilingBatch:
             resync()
         pool = ThreadPoolExecutor(max_workers=self.PREFETCH_WORKERS) if fetch else None
         inflight: deque = deque()
+        submitted = 0
 
         def settle(limit):
             """Handle finished prefetches, oldest first, until at most `limit` are still in flight."""
@@ -500,6 +517,9 @@ class _FilingBatch:
                 if on_progress:
                     on_progress(Progress(DOCKET_PHASE_DOCUMENT, len(self.results), 0, f"{case_number}: {doc.filename}"))
                 if pool and doc.viewer_url and not doc.unavailable and not store.verified(doc.identity):
+                    if submitted:
+                        self._stagger(stop)
+                    submitted += 1
                     inflight.append((doc, pool.submit(fetch, doc.viewer_url, doc.filename)))
                     settle(self.PREFETCH_WORKERS - 1)
                 else:

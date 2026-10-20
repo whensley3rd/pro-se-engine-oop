@@ -1029,6 +1029,48 @@ def _docs(n):
                             viewer_url=f"https://example.test/v{i}") for i in range(n)]
 
 
+@pytest.fixture(autouse=True)
+def _no_prefetch_stagger(monkeypatch):
+    """The live gap between request starts would only slow these tests down."""
+    from src.features._docket_files import _FilingBatch
+    monkeypatch.setattr(_FilingBatch, "PREFETCH_STAGGER_S", (0.0, 0.0))
+
+
+def test_a_whole_case_is_in_flight_at_once(tmp_path):
+    from src.features._docket_files import _FilingBatch
+    portal = _PrefetchPortal(_docs(20))
+    batch = _FilingBatch()
+    batch.process(portal, "C1", tmp_path / "Case No. C1")
+    assert batch.report().saved == 20 and portal.serial == []
+    assert portal.peak > 3  # beyond the old three-at-a-time cap
+
+
+def test_request_starts_are_spaced_by_the_stagger(tmp_path, monkeypatch):
+    import time
+    from src.features._docket_files import _FilingBatch
+    monkeypatch.setattr(_FilingBatch, "PREFETCH_STAGGER_S", (0.05, 0.05))
+    portal = _PrefetchPortal(_docs(4))
+    starts = []
+    fetch = portal.fetch_http
+    portal.fetch_http = lambda url, filename: (starts.append(time.monotonic()), fetch(url, filename))[1]
+    _FilingBatch().process(portal, "C1", tmp_path / "Case No. C1")
+    starts.sort()
+    assert len(starts) == 4 and all(b - a >= 0.04 for a, b in zip(starts, starts[1:]))
+
+
+def test_cancel_during_the_stagger_stops_the_case(tmp_path, monkeypatch):
+    from contracts import SearchAbortedError
+    from src.features._docket_files import _FilingBatch
+    monkeypatch.setattr(_FilingBatch, "PREFETCH_STAGGER_S", (5.0, 5.0))
+    portal = _PrefetchPortal(_docs(3))
+    calls = {"n": 0}
+    def stop():
+        calls["n"] += 1
+        return calls["n"] > 3
+    with pytest.raises(SearchAbortedError):
+        _FilingBatch().process(portal, "C1", tmp_path / "Case No. C1", stop=stop)
+
+
 def test_downloads_overlap_and_every_document_is_saved_once(tmp_path):
     from src.features._docket_files import _FilingBatch
     portal = _PrefetchPortal(_docs(9))
