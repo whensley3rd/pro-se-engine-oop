@@ -41,7 +41,7 @@ class ScheduleScreen(Screen):
 
     def __init__(self, parent: tk.Misc, shell: Shell, scheduler: DocketScheduler) -> None:
         self._scheduler = scheduler
-        self._polling = False
+        self._running = False
         self._poll_after: str | None = None
         super().__init__(parent, shell)
         self._poll_after = self.after(_POLL_MS, self._poll)
@@ -139,6 +139,9 @@ class ScheduleScreen(Screen):
             self._status(f"Schedule saved. Next run {fmt_dt(state.next_run_at)}.")
 
     def _on_run_now(self) -> None:
+        if self._running:
+            self._status("A run is already in progress.")
+            return
         if getattr(self._shell, "docket_busy", lambda: False)():
             self._status("Wait for docket work to finish, or cancel it on the Docket tab.")
             return
@@ -146,16 +149,22 @@ class ScheduleScreen(Screen):
         if context is None:
             return
         session, case_id = context
+        self._running = True
         try:
             run = self._scheduler.run_now(session, case_id, on_progress=self._progress(_PHASES), on_captcha=self._on_captcha)
         except AppError as exc:
             self._fail(exc)
             self.refresh()
             return
+        finally:
+            self._running = False
         self._status(self._describe(run))
         self.refresh()
 
     def _on_run_due(self) -> None:
+        if self._running:
+            self._status("A run is already in progress.")
+            return
         if getattr(self._shell, "docket_busy", lambda: False)():
             self._status("Wait for docket work to finish, or cancel it on the Docket tab.")
             return
@@ -163,24 +172,27 @@ class ScheduleScreen(Screen):
         if context is None:
             return
         session, case_id = context
+        self._running = True
         try:
             run = self._scheduler.run_due(session, case_id, on_progress=self._progress(_PHASES), on_captcha=self._on_captcha)
         except AppError as exc:
             self._fail(exc)
             self.refresh()
             return
+        finally:
+            self._running = False
         self._status("Nothing is due." if run is None else self._describe(run))
         self.refresh()
 
     def _poll(self) -> None:
         """Run every case that has come due, then re-arm. The unattended path."""
         self._poll_after = self.after(_POLL_MS, self._poll)
-        if self._polling or getattr(self._shell, "docket_busy", lambda: False)():
+        if self._running or getattr(self._shell, "docket_busy", lambda: False)():
             return
         session = self._shell.session
         if session is None:
             return
-        self._polling = True
+        self._running = True
         try:
             for case_id in self._shell.case_ids:
                 run = self._scheduler.run_due(
@@ -191,17 +203,9 @@ class ScheduleScreen(Screen):
         except AppError as exc:
             self._fail(exc)
         finally:
-            self._polling = False
+            self._running = False
         self.refresh()
 
-    def destroy(self) -> None:
-        if self._poll_after is not None:
-            try:
-                self.after_cancel(self._poll_after)
-            except tk.TclError:
-                pass
-            self._poll_after = None
-        super().destroy()
 
     def _on_captcha(self) -> None:
         """Blocks until the human says the CAPTCHA in the browser is solved."""
