@@ -1681,18 +1681,22 @@ class _PlaywrightPortal(_Portal):
     def _try_solve_captcha(self, page: Any, wait_s: float = 10.0) -> bool:
         """Advance the WAF challenge and click the reCAPTCHA checkbox.
 
-        The portal's challenge is two-stage: an AWS WAF page with a Begin
-        button, then a Google reCAPTCHA. A warm profile usually passes the
-        checkbox alone, so the human is only needed for the image grid.
-        Best effort: anything unexpected falls through to the prompt.
+        Two-stage: an AWS WAF page with a Begin button, then a Google
+        reCAPTCHA. Returns False immediately when the page is not a WAF
+        challenge at all, so a false positive costs nothing. The waits below
+        are load-bearing: the reCAPTCHA loads asynchronously after Begin.
         """
+        if not self._waf_challenge_present(page):
+            return False
         try:
             self._click_waf_begin(page)
             frame = self._recaptcha_anchor(page, wait_s=5.0)
-            if frame is not None:
-                box = frame.query_selector("#recaptcha-anchor")
-                if box is not None:
-                    box.click()
+            if frame is None:
+                return False
+            box = frame.query_selector("#recaptcha-anchor")
+            if box is None:
+                return False
+            box.click()
         except Exception as exc:
             if _is_browser_closed(exc):
                 raise
@@ -1708,6 +1712,16 @@ class _PlaywrightPortal(_Portal):
                     raise
             time.sleep(0.5)
         return False
+
+    @staticmethod
+    def _waf_challenge_present(page: Any) -> bool:
+        """True only on the WAF challenge page, not a loose title match."""
+        try:
+            if page.query_selector("#captcha-container") is not None:
+                return True
+            return page.query_selector("#amzn-captcha-verify-button") is not None
+        except Exception:
+            return False
 
     @staticmethod
     def _click_waf_begin(page: Any) -> bool:
