@@ -2,7 +2,10 @@
 
 The scheduler decides what is due; this tab only asks. "Run if due" is the
 same call a container poll would make, exposed so the human can see what
-the scheduler would do right now. Nothing here starts a thread or a timer.
+the scheduler would do right now.
+
+A one-minute poll is the unattended path: a case can come due while
+nobody is watching, and the run starts itself.
 """
 
 from __future__ import annotations
@@ -30,12 +33,18 @@ _PHASES = {
 }
 
 
+_POLL_MS = 60_000  # how often the unattended poll checks for due runs
+
+
 class ScheduleScreen(Screen):
     title = "Schedule"
 
     def __init__(self, parent: tk.Misc, shell: Shell, scheduler: DocketScheduler) -> None:
         self._scheduler = scheduler
+        self._polling = False
+        self._poll_after: str | None = None
         super().__init__(parent, shell)
+        self._poll_after = self.after(_POLL_MS, self._poll)
 
     def _build(self) -> None:
         self.columnconfigure(0, weight=1)
@@ -162,6 +171,39 @@ class ScheduleScreen(Screen):
             return
         self._status("Nothing is due." if run is None else self._describe(run))
         self.refresh()
+
+    def _poll(self) -> None:
+        """Run any case that has come due, then re-arm. The unattended path."""
+        self._poll_after = self.after(_POLL_MS, self._poll)
+        if self._polling or getattr(self._shell, "docket_busy", lambda: False)():
+            return
+        context = self._context()
+        if context is None:
+            return
+        session, case_id = context
+        self._polling = True
+        try:
+            run = self._scheduler.run_due(
+                session, case_id, on_progress=self._progress(_PHASES), on_captcha=self._on_captcha
+            )
+        except AppError as exc:
+            self._fail(exc)
+            self.refresh()
+            return
+        finally:
+            self._polling = False
+        if run is not None:
+            self._status(self._describe(run))
+            self.refresh()
+
+    def destroy(self) -> None:
+        if self._poll_after is not None:
+            try:
+                self.after_cancel(self._poll_after)
+            except tk.TclError:
+                pass
+            self._poll_after = None
+        super().destroy()
 
     def _on_captcha(self) -> None:
         """Blocks until the human says the CAPTCHA in the browser is solved."""
