@@ -1647,11 +1647,13 @@ class _PlaywrightPortal(_Portal):
     # ------------------------------------------------------------------ #
 
     def _handle_captcha(self) -> None:
-        """Block on the human while the page is a CAPTCHA. The silent WAF
-        challenge reloads on its own and is simply waited out."""
+        """Try the reCAPTCHA checkbox, then block on the human if needed. The
+        silent WAF challenge reloads on its own and is simply waited out."""
         page = self._page
         self._wait_out_silent_challenge(page)
         if not self._captcha_present(page):
+            return
+        if self._try_solve_captcha(page):
             return
         if self._on_captcha is None:
             raise CaptchaUnsolvedError()
@@ -1675,6 +1677,39 @@ class _PlaywrightPortal(_Portal):
                     raise
             time.sleep(0.5)
         raise PortalError("WAF challenge did not clear")
+
+    def _try_solve_captcha(self, page: Any, wait_s: float = 6.0) -> bool:
+        """Click the reCAPTCHA checkbox. True when the challenge clears.
+
+        A warm Chrome profile usually passes on the checkbox alone, so the
+        human is only needed for the image challenge. Best effort: anything
+        unexpected here falls through to the prompt.
+        """
+        try:
+            frame = next(
+                (f for f in page.frames if "recaptcha/api2/anchor" in (f.url or "")),
+                None,
+            )
+            if frame is None:
+                return False
+            box = frame.query_selector("#recaptcha-anchor")
+            if box is None:
+                return False
+            box.click()
+        except Exception as exc:
+            if _is_browser_closed(exc):
+                raise
+            return False
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:
+            try:
+                if not self._captcha_present(page):
+                    return True
+            except Exception as exc:
+                if _is_browser_closed(exc):
+                    raise
+            time.sleep(0.5)
+        return False
 
     @staticmethod
     def _captcha_present(page: Any) -> bool:
