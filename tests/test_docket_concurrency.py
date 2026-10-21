@@ -13,6 +13,7 @@ from contracts import (
 )
 from src.features._docket_files import CASE_FILE_INDEX, _DocumentPayload, _FilingBatch
 from src.features.docket import _PlaywrightPortal, _ResultRow
+from src.features import docket as docket_module
 from src.testing.mocks import _simple_pdf
 from tests.docket_fake import FakePortal
 from tests.test_docket_production import world
@@ -190,6 +191,32 @@ def test_cancel_from_progress_drains_and_reports_inflight_cases(concurrent_world
     assert result.saved == 3 and len(workers) == 3
     assert all(worker.closed for worker in workers)
     assert result.saved + result.filings.saved == len(list(tmp_path.rglob("*.pdf")))
+
+
+def test_batch_and_document_progress_use_the_same_callback_lock(concurrent_world, tmp_path, monkeypatch):
+    locks = []
+
+    class TrackedLock:
+        def __init__(self):
+            self.lock = Lock()
+            self.owner = None
+            locks.append(self)
+
+        def __enter__(self):
+            self.lock.acquire()
+            self.owner = get_ident()
+
+        def __exit__(self, *args):
+            self.owner = None
+            self.lock.release()
+
+    monkeypatch.setattr(docket_module, "Lock", TrackedLock)
+
+    def progress(tick):
+        if tick.phase != DOCKET_PHASE_DOWNLOAD or tick.done < tick.total:
+            assert locks[1].owner == get_ident()
+
+    assert _download(concurrent_world, tmp_path, on_progress=progress).filings.complete
 
 
 def test_unsolved_captcha_closes_all_workers(concurrent_world, tmp_path):

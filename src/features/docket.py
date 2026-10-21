@@ -688,8 +688,10 @@ class ProductionDocketSearcher(DocketSearcher):
             pending = set()
 
             def submit():
+                if stopped():
+                    return
                 row = next(remaining, None)
-                if row is None or stopped():
+                if row is None:
                     return
                 pending.add(pool.submit(self._print_case, factory(row), row, dest, today, index,
                                         progress, stopped, captcha if on_captcha else None, True))
@@ -707,7 +709,7 @@ class ProductionDocketSearcher(DocketSearcher):
                     completed += 1
                 if not cancelled.is_set():
                     try:
-                        _tick(on_progress, DOCKET_PHASE_DOWNLOAD, completed, len(rows))
+                        _tick(progress, DOCKET_PHASE_DOWNLOAD, completed, len(rows))
                     except BaseException as exc:
                         cancelled.set()
                         yield 0, 0, [], _FilingBatch(index), exc
