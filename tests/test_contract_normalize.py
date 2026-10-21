@@ -35,7 +35,7 @@ OFFICE: dict[str, bytes] = {
 
 #: Implementations that predate a contract addition; their tests for it are
 #: expected to fail until the named feature session implements it.
-PENDING = {"production": "#51: pass-through and byte progress not implemented yet"}
+PENDING: dict[str, str] = {}
 
 
 def _pending(request: pytest.FixtureRequest) -> None:
