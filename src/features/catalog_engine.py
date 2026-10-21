@@ -16,10 +16,13 @@ from __future__ import annotations
 
 import bisect
 import csv
+import email
+import email.policy
 import json
 import re
 import sqlite3
 import zipfile
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -67,6 +70,11 @@ _FLAG_NAMES = {"IGNORECASE": "i", "DOTALL": "s", "MULTILINE": "m"}
 _DATE_FORMATS = ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%B %d, %Y")
 _TEXT_EXTENSIONS = (".txt", ".md")
 _DOCX_TEXT_RE = re.compile(r"<w:tab/>|<w:br/>|</w:p>|<[^>]+>")  # paragraph ends become newlines
+_TAG_RE = re.compile(r"<[^>]+>")
+_SHEET_NO_RE = re.compile(r"(\d+)\.xml$")
+_SHEET_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_DRAWING_NS = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_MAIL_HEADERS = ("From", "To", "Cc", "Date", "Subject")
 _RTF_CONTROL_RE = re.compile(r"\\[a-zA-Z]+-?\d* ?|[{}]|\\'[0-9a-f]{2}")
 
 AllowedCheck = Callable[[str, str], bool]
@@ -205,7 +213,69 @@ def _read_text_document(path: Path) -> str | None:
         return _DOCX_TEXT_RE.sub(_docx_replacement, xml)
     if ext == ".rtf":
         return _RTF_CONTROL_RE.sub(" ", path.read_bytes().decode("latin-1"))
+    if ext == ".xlsx":
+        return _xlsx_text(path)
+    if ext == ".pptx":
+        return _pptx_text(path)
+    if ext == ".eml":
+        return _eml_text(path)
     return None
+
+
+def _numbered_parts(zf: zipfile.ZipFile, prefix: str) -> list[str]:
+    """``prefix``N.xml members in numeric order (sheet2 before sheet10)."""
+    names = [n for n in zf.namelist() if n.startswith(prefix) and _SHEET_NO_RE.search(n) and "/" not in n[len(prefix):]]
+    return sorted(names, key=lambda n: int(_SHEET_NO_RE.search(n).group(1)))  # type: ignore[union-attr]
+
+
+def _xlsx_text(path: Path) -> str:
+    """One page per worksheet: cells tab-separated, rows on their own lines."""
+    with zipfile.ZipFile(path) as zf:
+        shared: list[str] = []
+        if "xl/sharedStrings.xml" in zf.namelist():
+            root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            shared = ["".join(t.text or "" for t in si.iter(f"{_SHEET_NS}t")) for si in root.iter(f"{_SHEET_NS}si")]
+        sheets = []
+        for name in _numbered_parts(zf, "xl/worksheets/sheet"):
+            rows = []
+            for row in ET.fromstring(zf.read(name)).iter(f"{_SHEET_NS}row"):
+                cells = []
+                for c in row.iter(f"{_SHEET_NS}c"):
+                    kind = c.get("t", "")
+                    if kind == "inlineStr":
+                        cells.append("".join(t.text or "" for t in c.iter(f"{_SHEET_NS}t")))
+                        continue
+                    v = c.find(f"{_SHEET_NS}v")
+                    value = (v.text or "") if v is not None else ""
+                    if kind == "s" and value.isdigit() and int(value) < len(shared):
+                        value = shared[int(value)]
+                    cells.append(value)
+                rows.append("\t".join(cells))
+            sheets.append("\n".join(rows))
+    return "\f".join(sheets)
+
+
+def _pptx_text(path: Path) -> str:
+    """One page per slide, one line per paragraph."""
+    with zipfile.ZipFile(path) as zf:
+        slides = []
+        for name in _numbered_parts(zf, "ppt/slides/slide"):
+            root = ET.fromstring(zf.read(name))
+            paras = ["".join(t.text or "" for t in p.iter(f"{_DRAWING_NS}t")) for p in root.iter(f"{_DRAWING_NS}p")]
+            slides.append("\n".join(paras))
+    return "\f".join(slides)
+
+
+def _eml_text(path: Path) -> str:
+    """The main headers, then the plain-text body (tags stripped if the
+    message only has HTML)."""
+    msg = email.message_from_bytes(path.read_bytes(), policy=email.policy.default)
+    lines = [f"{h}: {msg[h]}" for h in _MAIL_HEADERS if msg[h] is not None]
+    body = msg.get_body(preferencelist=("plain", "html"))  # type: ignore[attr-defined]
+    text = body.get_content() if body is not None else ""
+    if body is not None and body.get_content_type() == "text/html":
+        text = _TAG_RE.sub(" ", text)
+    return "\n".join(lines) + "\n\n" + text
 
 
 def _docx_replacement(m: re.Match[str]) -> str:

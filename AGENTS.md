@@ -1,6 +1,7 @@
 <!-- BEGIN SHARED ANTI-DRIFT GUARDRAILS -->
 GUARDRAILS (apply every turn):
 - Build exactly the requested scope; follow the repo's design, contracts and path ownership. No unsolicited features, refactors or redesigns.
+- One task at a time: do or answer exactly what was asked, nothing adjacent. No bloat (extra surveys, tables, side findings, option menus) and no drift into other work.
 - Complete the authorized task; follow-ups steer it unless explicitly replaced. Preserve accepted decisions; re-read current files after compaction.
 - Support project/state claims with files, data or commands checked this session; cite the source. Otherwise say "unverified".
 - Calculate only from inputs you actually read; identify sources and label estimates. Never invent counts, totals, results or completion.
