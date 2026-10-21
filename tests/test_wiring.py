@@ -209,6 +209,45 @@ def test_production_catalog_shares_intake_proposals_and_persistent_inventory(tmp
     assert reopened.review.inventory(again, case.id) == [doc]
 
 
+@pytest.mark.parametrize("resolution", list(Resolution))
+def test_production_paused_run_can_be_resolved_after_restart(tmp_path: Path, resolution: Resolution):
+    services = _production(tmp_path)
+    services.authenticator.register("alice", "correct horse")
+    session = services.authenticator.login("alice", "correct horse")
+    case = services.cases.create_case(session, CASE_NUMBER)
+    services.cases.update_settings(session, case.id, FILLED)
+    source = tmp_path / "originals"
+    source.mkdir()
+    for name in ("first.txt", "second.txt"):
+        (source / name).write_text("Unfamiliar text for human review.\n", encoding="utf-8")
+    services.intake.intake(session, case.id, str(source), SourceContext.LOCAL_DISK)
+    run = services.classifier.start(session, case.id)
+    services.classifier.step(session, run.run_id)
+    before = services.classifier.resolve(session, run.run_id, Resolution.SKIP)
+    proposals = services.review.proposals(session, case.id, status=None)
+
+    reopened = _production(tmp_path)
+    again = reopened.authenticator.login("alice", "correct horse")
+    for _ in range(2):
+        assert reopened.classifier.pending_pause(again, run.run_id) == before.pause
+    assert reopened.classifier.runs(again, case.id) == [before.run]
+    assert reopened.review.proposals(again, case.id, status=None) == proposals
+
+    result = reopened.classifier.resolve(again, run.run_id, resolution)
+    if resolution is Resolution.SKIP:
+        assert result.run.status is RunStatus.COMPLETE
+        assert result.run.processed == 2
+    elif resolution is Resolution.RELOAD:
+        assert result.run.status is RunStatus.PAUSED
+        assert result.pause == before.pause
+    else:
+        assert result.run.status is RunStatus.ABORTED
+        resumed = reopened.classifier.resume(again, run.run_id)
+        assert resumed.run.status is RunStatus.PAUSED
+        assert resumed.pause == before.pause
+    assert reopened.review.proposals(again, case.id, status=None)[:len(proposals)] == proposals
+
+
 @pytest.mark.parametrize("custom_log", [False, True])
 def test_production_setup_reads_the_application_log(tmp_path: Path, custom_log: bool):
     log_path = tmp_path / ("custom.log" if custom_log else "debug.log")

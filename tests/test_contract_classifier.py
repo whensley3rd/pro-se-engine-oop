@@ -66,7 +66,7 @@ def test_exceptions_are_app_errors():
 
 def test_classifier_has_no_path_to_the_inventory():
     names = {n for n in dir(Classifier) if not n.startswith("_")}
-    assert names == {"start", "step", "resolve", "resume", "runs"}
+    assert names == {"start", "step", "pending_pause", "resolve", "resume", "runs"}
     assert not any("promot" in n or "inventory" in n for n in names)
 
 
@@ -148,6 +148,34 @@ def test_skip_every_unknown_records_unknown_pending_review_only(logged_in):
         catalog.classifier.resolve(session, run.run_id, Resolution.SKIP)
 
 
+def test_pending_pause_is_read_only_and_tracks_the_current_file(logged_in):
+    catalog, session, case, files = logged_in
+    run = catalog.classifier.start(session, case.id)
+    first = catalog.classifier.step(session, run.run_id)
+    proposals = catalog.review.proposals(session, case.id, status=None)
+    for _ in range(2):
+        assert catalog.classifier.pending_pause(session, run.run_id) == first.pause
+    assert catalog.classifier.runs(session, case.id) == [first.run]
+    assert catalog.review.proposals(session, case.id, status=None) == proposals
+    following = catalog.classifier.resolve(session, run.run_id, Resolution.SKIP)
+    assert catalog.classifier.pending_pause(session, run.run_id) == following.pause
+    assert following.pause.file_id == files["f2.txt"].file_id
+
+
+@pytest.mark.parametrize("status", [RunStatus.RUNNING, RunStatus.COMPLETE, RunStatus.ABORTED])
+def test_pending_pause_rejects_non_paused_runs(logged_in, status):
+    catalog, session, case, _ = logged_in
+    run = catalog.classifier.start(session, case.id)
+    if status is not RunStatus.RUNNING:
+        result = catalog.classifier.step(session, run.run_id)
+        resolution = Resolution.ABORT if status is RunStatus.ABORTED else Resolution.SKIP
+        while result.run.status is RunStatus.PAUSED:
+            result = catalog.classifier.resolve(session, run.run_id, resolution)
+        assert result.run.status is status
+    with pytest.raises(RunStateError):
+        catalog.classifier.pending_pause(session, run.run_id)
+
+
 def test_matched_files_do_not_pause(logged_in):
     catalog, session, case, files = logged_in
     _activate(catalog, session, case.id)
@@ -221,6 +249,7 @@ def test_unknown_run_rejected(logged_in):
     catalog, session, case, _ = logged_in
     for call in (
         lambda: catalog.classifier.step(session, "nope"),
+        lambda: catalog.classifier.pending_pause(session, "nope"),
         lambda: catalog.classifier.resolve(session, "nope", Resolution.SKIP),
         lambda: catalog.classifier.resume(session, "nope"),
     ):
@@ -232,6 +261,10 @@ def test_logged_out_session_rejected(logged_in):
     catalog, session, case, _ = logged_in
     run = catalog.classifier.start(session, case.id)
     catalog.auth.logout(session)
+    with pytest.raises(SessionExpiredError):
+        catalog.classifier.pending_pause(session, run.run_id)
+    with pytest.raises(SessionExpiredError):
+        catalog.classifier.pending_pause(session, "nope")
     with pytest.raises(SessionExpiredError):
         catalog.classifier.step(session, run.run_id)
     with pytest.raises(SessionExpiredError):
