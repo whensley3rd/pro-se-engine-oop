@@ -15,7 +15,7 @@ from contracts import (
     MailSummary,
 )
 
-from src.ui.screens.base import Field, Screen, Shell, Table, fmt_dt, parse_date, parse_int, split_list
+from src.ui.screens.base import Field, Screen, Shell, Table, fmt_date, fmt_dt, parse_date, parse_int, split_list
 
 _PHASES = {MAIL_PHASE_FETCH: "Fetching message", MAIL_PHASE_WRITE: "Writing message"}
 
@@ -116,13 +116,17 @@ class MailScreen(Screen):
             stretch=("subject",),
         )
         self._imported.grid(row=0, column=0, sticky="nsew")
-        ttk.Button(done, text="Refresh", command=self._refresh_imported).grid(row=1, column=0, sticky="e", pady=(8, 0))
+        actions = ttk.Frame(done)
+        actions.grid(row=1, column=0, sticky="e", pady=(8, 0))
+        ttk.Button(actions, text="Forget missing files", command=self._on_prune).pack(side="left", padx=(0, 8))
+        ttk.Button(actions, text="Refresh", command=self._refresh_imported).pack(side="left")
 
     def refresh(self) -> None:
         self._messages.fill((), lambda r: r)
         self._found.configure(text="No search run yet.")
         self._report.configure(text="")
         self._refresh_imported()
+        self._restore_last_search()
 
     # --- handlers: one interface call each --------------------------------- #
 
@@ -227,6 +231,41 @@ class MailScreen(Screen):
         for row, summary in zip(self._messages.tree.get_children(), self._messages.items()):
             if summary.message_id in chosen and summary.message_id not in report.failed:
                 self._messages.tree.set(row, "imported", "yes")
+
+    def _on_prune(self) -> None:
+        context = self._context()
+        if context is None:
+            return
+        session, case_id = context
+        try:
+            forgotten = self._mail.prune_missing(session, case_id)
+        except AppError as exc:
+            self._fail(exc)
+            return
+        self._refresh_imported()
+        if forgotten:
+            self._status(f"Forgot {forgotten} import(s) whose files are gone. Search again and import the new messages.")
+        else:
+            self._status("Every imported message still has its files.")
+
+    def _restore_last_search(self) -> None:
+        session, case_id = self._shell.session, self._shell.case_id
+        if session is None or case_id is None:
+            return
+        try:
+            last = self._mail.last_search(session, case_id)
+        except AppError as exc:
+            self._fail(exc)
+            return
+        if last is None:
+            return
+        q = last.query
+        self._case_number.set(q.case_number)
+        self._keywords.set(", ".join(q.keywords))
+        self._correspondent.set(q.correspondent)
+        self._after.set(fmt_date(last.searched_at.date()))
+        self._before.set(fmt_date(q.before))
+        self._max_results.set(str(q.max_results) if q.max_results else "")
 
     def _refresh_imported(self) -> None:
         self._imported.fill((), lambda r: r)
