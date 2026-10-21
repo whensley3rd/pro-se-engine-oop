@@ -327,7 +327,7 @@ class _ResultCollector:
             expected = min(size, max(0, total - (index - 1) * size))
             if count != expected:
                 diagnostics = PaginationDiagnostics(pager.owner["kind"], expected, count, total, size,
-                    len(self.rows), state.get("widget_total"), state.get("pager_total"))
+                    len(self.rows), state.get("widget_total"), state.get("pager_total"), index)
                 raise _PaginationFailure(pager.owner["id"], index, "row_count_mismatch", diagnostics)
             if index * size >= total:
                 if state.get("next"):

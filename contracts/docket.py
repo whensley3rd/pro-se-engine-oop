@@ -248,6 +248,7 @@ class PaginationDiagnostics:
     unique_cases: int
     widget_total: int | None = None
     pager_total: int | None = None
+    page_index: int | None = None
 
 
 @dataclass(frozen=True)
