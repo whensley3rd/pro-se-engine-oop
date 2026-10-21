@@ -280,3 +280,13 @@ def test_dead_token_is_dropped_and_signin_runs_again(tmp_path: Path, monkeypatch
 
     assert _GmailTransport(token).connect(client) == "me@example.com"
     assert token.read_text(encoding="utf-8") == '{"fresh": true}', "stale token replaced by the new one"
+
+
+def test_last_search_survives_a_restart(importer, tmp_path: Path):
+    imp, mailbox, session, case = importer
+    query = MailQuery(case_number="20-CVD-6144", keywords=("fine", "broken"), after=date(2024, 1, 1), max_results=7)
+    imp.search(session, case.id, query)
+    reopened = ProductionMailImporter(tmp_path / "cases.db", imp._auth, imp._cases, transport=mailbox)
+    last = reopened.last_search(session, case.id)
+    assert last is not None and last.query == query
+    assert last.searched_at.tzinfo is not None

@@ -24,12 +24,20 @@ class Progress:
     text. It is never display text itself. ``total`` is ``0`` when unknown.
     ``current`` identifies the item being worked on (a path, a file id, a
     message id) and may be empty.
+
+    ``done`` and ``total`` always count items (files, messages, pages...).
+    A method whose work is measured in bytes also fills ``done_bytes`` and
+    ``total_bytes``; both are ``0`` when the method does not report bytes, and
+    ``total_bytes`` is ``0`` when the total is unknown. Any time-left estimate
+    is the caller's computation, never the feature's.
     """
 
     phase: str
     done: int
     total: int = 0
     current: str = ""
+    done_bytes: int = 0
+    total_bytes: int = 0
 
 
 ProgressCallback = Callable[[Progress], None]
