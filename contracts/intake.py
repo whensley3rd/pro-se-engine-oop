@@ -19,6 +19,9 @@ Binding behaviour every implementation must honour:
   ``OCR_ERROR`` (then ``OCR_PROBLEM``); every other medium is ``DEFERRED``.
 * **Nothing is derived from the filename** except the medium, which the spec
   allows to use the extension together with magic bytes.
+* **Office and e-mail files are text documents.** A file whose extension is in
+  ``contracts.normalize.PASS_THROUGH_EXTENSIONS`` (``.docx``, ``.xlsx``,
+  ``.pptx``, ``.eml``) is ``text_doc``; the classifier reads its text natively.
 
 Every method takes the caller's ``Session`` and raises ``SessionExpiredError``
 if the authenticator no longer recognises it, before any other check.
