@@ -20,6 +20,10 @@ encoded structurally:
   ``contracts.proposals.ProposalReview``.
 * Nothing is derived from a filename or folder path. The pause payload shows
   the original filename for the human's reference only.
+* Text comes from the PDF text layer for ``pdf_text`` / ``pdf_scanned`` and is
+  read natively from the file for ``text_doc`` (including the office and
+  e-mail files in ``contracts.normalize.PASS_THROUGH_EXTENSIONS``). Office
+  text extraction lives here, not in the normalizer.
 
 Every method takes the caller's ``Session`` and raises ``SessionExpiredError``
 if the authenticator no longer recognises it, before any other check.
