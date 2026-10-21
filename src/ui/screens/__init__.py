@@ -12,6 +12,7 @@ from src.ui.screens.normalize import NormalizeScreen
 from src.ui.screens.notify import NotifyScreen
 from src.ui.screens.review import ReviewScreen
 from src.ui.screens.schedule import ScheduleScreen
+from src.ui.screens.settings import SettingsScreen
 from src.ui.screens.setup import SetupScreen
 
 __all__ = [
@@ -25,6 +26,7 @@ __all__ = [
     "DocketScreen",
     "MailScreen",
     "ScheduleScreen",
+    "SettingsScreen",
     "FormsScreen",
     "SetupScreen",
 ]

@@ -1444,6 +1444,12 @@ class MockClassifier(Classifier):
 
     # --- interface ---------------------------------------------------------- #
 
+    def pending_pause(self, session: Session, run_id: str) -> PausePayload:
+        state = self._state(session, run_id)
+        if state.run.status is not RunStatus.PAUSED or state.pause is None:
+            raise RunStateError(run_id)
+        return state.pause
+
     def start(self, session: Session, case_id: int, file_ids: Sequence[str] | None = None) -> ClassifierRun:
         self._cases.get_case(session, case_id)
         self._checklist(session, case_id)
