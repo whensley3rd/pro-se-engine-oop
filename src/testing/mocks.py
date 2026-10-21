@@ -468,11 +468,11 @@ class MockFileIntake(FileIntake):
 # --- the only disk reads in src/ui/ ------------------------------------------ #
 
 _EXTENSION_MEDIA: dict[str, Medium] = {
-    **dict.fromkeys((".txt", ".md", ".rtf", ".doc", ".docx"), Medium.TEXT_DOC),
+    **dict.fromkeys((".txt", ".md", ".rtf", ".doc", *PASS_THROUGH_EXTENSIONS), Medium.TEXT_DOC),
     **dict.fromkeys((".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic"), Medium.IMAGE),
     **dict.fromkeys((".mp4", ".mov", ".avi", ".mkv", ".m4v", ".wmv"), Medium.VIDEO),
     **dict.fromkeys((".mp3", ".m4a", ".wav", ".aac", ".ogg", ".amr", ".flac"), Medium.AUDIO),
-    **dict.fromkeys((".csv", ".vcf", ".ics", ".eml", ".msg", ".json"), Medium.NATIVE_EXPORT),
+    **dict.fromkeys((".csv", ".vcf", ".ics", ".msg", ".json"), Medium.NATIVE_EXPORT),
 }
 _PDF_MAGIC = b"%PDF"
 _PDF_TEXT_MARKER = b"/Font"
