@@ -23,7 +23,11 @@ Behaviour kept from the original: junk files (``Thumbs.db``, ``.tmp``...) are
 ignored, archives are extracted flat with basename-only member names, images
 become PDFs and are OCRed, PDFs without a text layer are OCRed with ocrmypdf
 and fall back to PyMuPDF's Tesseract binding, and the pre-conversion
-originals are moved into the ``01_Originals`` sub-folders. Dropped: the
+originals are moved into the ``01_Originals`` sub-folders. Images convert
+in parallel, one worker process per CPU, and on Windows the usual Ghostscript
+and Tesseract install folders are added to ``PATH`` when they are missing from
+it. The manifest connection waits up to 5 s on a locked database and syncs at
+``NORMAL``. Dropped: the
 ``_OCR`` filename skip and the stem-already-normalized shortcut (idempotence
 is by sha256 only). Changed: office, audio and other non-convertible files
 are recorded with an empty ``output_path`` and counted as unsupported
@@ -33,6 +37,7 @@ instead of being passed through, as the contract specifies.
 from __future__ import annotations
 
 import csv
+import glob
 import hashlib
 import os
 import re
@@ -40,6 +45,7 @@ import shutil
 import sqlite3
 import threading
 import zipfile
+from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -76,6 +82,15 @@ _TOOL_PYMUPDF = "pymupdf"
 _TOOL_TESSERACT = "tesseract"
 _TOOL_PY7ZR = "py7zr"
 _TOOL_PILLOW_HEIF = "pillow-heif"
+
+# Windows install folders the installers often leave off PATH (reference f02d223).
+_TOOL_DIR_PATTERNS = (
+    r"C:\Program Files\gs\gs*\bin",
+    r"C:\Program Files (x86)\gs\gs*\bin",
+    r"C:\Program Files\Tesseract-OCR",
+    r"C:\Program Files (x86)\Tesseract-OCR",
+)
+_BUSY_TIMEOUT_MS = 5000
 
 _MAX_ARCHIVE_DEPTH = 3          # zip inside zip inside zip is enough; deeper smells like a bomb
 _HASH_CHUNK = 1 << 16
@@ -245,6 +260,8 @@ class ProductionNormalizer(Normalizer):
         self._workspace_root = Path(workspace_root).absolute()
         try:
             self._db = sqlite3.connect(str(db_path))
+            self._db.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
+            self._db.execute("PRAGMA synchronous=NORMAL")
             self._db.executescript(_SCHEMA)
         except sqlite3.Error as exc:
             raise StorageError(str(exc)) from exc
@@ -333,41 +350,103 @@ class ProductionNormalizer(Normalizer):
         on_progress: ProgressCallback | None,
         stop: StopCheck | None,
     ) -> None:
+        """Files are handled one at a time on this thread, except that image to
+        PDF conversion runs in a process pool (PyMuPDF is not thread-safe)
+        while the loop carries on. A converted image is finished here, OCR and
+        manifest row, in submission order once its conversion is done. OCR
+        stays on this thread: ocrmypdf allows one run per process and already
+        spreads each file's pages over every core."""
         pending = list(plan.new_files)      # loose source files, not yet copied
         queue: list[_Item] = []             # archive members waiting their turn
+        converting: list[tuple[_Item, Path, Future[None]]] = []     # images in the pool
+        pool: ProcessPoolExecutor | None = None
         finished = 0
         in_flight = 0
 
         def tick(step: NormalizeStep, current: str) -> None:
             if on_progress:
-                total = finished + in_flight + len(pending) + len(queue)
+                total = finished + in_flight + len(converting) + len(pending) + len(queue)
                 on_progress(Progress(step.value, finished, total, current))
 
-        while pending or queue:
-            _check_stop(stop)
-            in_flight = 1
-            if queue:
-                item = queue.pop(0)
-            else:
-                path, sha = pending.pop(0)
-                tick(NormalizeStep.FLATTEN, str(path))
-                try:
-                    item = _Item(str(path), sha, _copy_unique(path, ws.originals))
-                except StorageError as exc:
-                    self._record(case_id, ws, str(path), sha, None, NormalizeStep.FLATTEN, f"copy failed: {exc}", True)
-                    counts.failed.append(str(path))
-                    finished, in_flight = finished + 1, 0
-                    continue
+        def fail(item: _Item, exc: Exception) -> None:
+            note = f"{type(exc).__name__}: {exc}"
+            self._record(case_id, ws, item.source_path, item.sha256, None, item.step, note, True)
+            counts.failed.append(item.source_path)
+
+        def settle(item: _Item, work: Callable[[], None]) -> None:
+            nonlocal finished, in_flight
             try:
-                self._process(case_id, ws, item, plan, engine, done, counts, queue, tick)
+                work()
             except NormalizeAbortedError:
                 raise
             except Exception as exc:  # noqa: BLE001 - a per-file failure never aborts the run
-                note = f"{type(exc).__name__}: {exc}"
-                self._record(case_id, ws, item.source_path, item.sha256, None, item.step, note, True)
-                counts.failed.append(item.source_path)
+                fail(item, exc)
             finished, in_flight = finished + 1, 0
             tick(NormalizeStep.MANIFEST, item.source_path)
+
+        def finish_image() -> None:
+            nonlocal in_flight
+            _check_stop(stop)
+            in_flight = 1
+            item, pdf, future = converting.pop(0)
+
+            def work() -> None:
+                try:
+                    future.result()
+                except BaseException:
+                    pdf.unlink(missing_ok=True)
+                    raise
+                _move(item.work, ws.converted)
+                item.converted = item.image_derived = True
+                item.work = pdf
+                self._process(case_id, ws, item, plan, engine, done, counts, queue, tick)
+
+            settle(item, work)
+
+        try:
+            while pending or queue:
+                while converting and converting[0][2].done():
+                    finish_image()
+                _check_stop(stop)
+                in_flight = 1
+                if queue:
+                    item = queue.pop(0)
+                else:
+                    path, sha = pending.pop(0)
+                    tick(NormalizeStep.FLATTEN, str(path))
+                    try:
+                        item = _Item(str(path), sha, _copy_unique(path, ws.originals))
+                    except StorageError as exc:
+                        self._record(case_id, ws, str(path), sha, None, NormalizeStep.FLATTEN, f"copy failed: {exc}", True)
+                        counts.failed.append(str(path))
+                        finished, in_flight = finished + 1, 0
+                        continue
+                if item.work.suffix.lower() not in _IMAGE_EXTS:
+                    settle(item, lambda: self._process(case_id, ws, item, plan, engine, done, counts, queue, tick))
+                    continue
+                item.step = NormalizeStep.CONVERT
+                tick(item.step, item.source_path)
+                pdf: Path | None = None
+                try:
+                    pdf = _claim(ws.originals, _UNSAFE_NAME_CHARS.sub("_", item.work.stem) + _PDF_EXT)
+                    if pool is None:
+                        pool = ProcessPoolExecutor(max_workers=os.cpu_count() or 1)
+                    converting.append((item, pdf, pool.submit(_to_pdf, item.work, pdf)))
+                except Exception as exc:  # noqa: BLE001 - a broken pool fails this file, not the run
+                    if pdf is not None:
+                        pdf.unlink(missing_ok=True)
+                    fail(item, exc)
+                    finished += 1
+                    tick(NormalizeStep.MANIFEST, item.source_path)
+                in_flight = 0
+            while converting:
+                finish_image()
+        finally:
+            # On abort, conversions not yet started are cancelled and running
+            # ones waited for. Their files stay in 01_Originals with no
+            # manifest row, so a re-run processes them again by sha256.
+            if pool is not None:
+                pool.shutdown(wait=True, cancel_futures=True)
 
     def _process(
         self,
@@ -389,14 +468,13 @@ class ProductionNormalizer(Normalizer):
             self._unzip(case_id, ws, item, done, counts, queue)
             return
 
-        if ext in _IMAGE_EXTS or ext in _TEXT_EXTS:
+        if ext in _TEXT_EXTS:     # images arrive here already converted by ``_run``'s pool
             item.step = NormalizeStep.CONVERT
             tick(item.step, item.source_path)
             pdf = ws.originals / _unique_name(ws.originals, _UNSAFE_NAME_CHARS.sub("_", item.work.stem) + _PDF_EXT)
             _to_pdf(item.work, pdf)
             _move(item.work, ws.converted)
             item.converted = True
-            item.image_derived = ext in _IMAGE_EXTS
             item.work = pdf
             ext = _PDF_EXT
 
@@ -633,10 +711,27 @@ def _check_tools(plan: _Plan) -> _OcrEngine | None:
             raise ToolUnavailableError(_TOOL_PILLOW_HEIF) from exc
     if not plan.needs_ocr_tool:
         return None
+    _add_tool_dirs_to_path()
     tessdata = _find_tessdata()
     if tessdata is None:
         raise ToolUnavailableError(_TOOL_TESSERACT)
     return _OcrEngine(tessdata)
+
+
+def _add_tool_dirs_to_path() -> None:
+    """Append existing Ghostscript and Tesseract install folders that are not
+    already on this process's ``PATH``, so ocrmypdf and the Tesseract lookup
+    below find tools whose installer did not register them."""
+    current = os.environ.get("PATH", "")
+    on_path = {os.path.normcase(p.rstrip("\\/")) for p in current.split(os.pathsep) if p}
+    additions = []
+    for pattern in _TOOL_DIR_PATTERNS:
+        for folder in sorted(glob.glob(pattern)):
+            if os.path.isdir(folder) and os.path.normcase(folder) not in on_path:
+                on_path.add(os.path.normcase(folder))
+                additions.append(folder)
+    if additions:
+        os.environ["PATH"] = os.pathsep.join([current, *additions]) if current else os.pathsep.join(additions)
 
 
 def _find_tessdata() -> str | None:
@@ -689,6 +784,17 @@ def _unique_name(folder: Path, name: str) -> str:
     while (folder / f"{stem}_{n:04d}{ext}").exists():
         n += 1
     return f"{stem}_{n:04d}{ext}"
+
+
+def _claim(folder: Path, name: str) -> Path:
+    """Reserve a unique name in ``folder`` with an empty placeholder, for an
+    output a pool worker writes later."""
+    dest = folder / _unique_name(folder, name)
+    try:
+        dest.touch(exist_ok=False)
+    except OSError as exc:
+        raise StorageError(str(exc)) from exc
+    return dest
 
 
 def _copy_unique(src: Path, folder: Path) -> Path:
