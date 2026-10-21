@@ -17,6 +17,41 @@ forms and setup diagnostics. Scheduled docket changes use the notifier.
 The production catalog loads its starter registry and vocabulary from
 `data/`; setup diagnostics read the application log selected by `--log`.
 
+## Catalog spec-gate confirmation (#47)
+
+The catalog port in `2876671` preserves the following owner decisions.
+Reference provenance is recorded in `REQUIREMENTS.md` (L07, L08, L15, L17);
+the reference commits were not independently accessible during this check.
+`tests/test_catalog_spec_gate.py` checks the shipped OOP data and behavior:
+
+- Reference `9ca5d3f` / `840b1ca`, owner decisions 2026-10-04:
+  `text_doc` is active (`text_export` is deprecated);
+  `scheduled_for` and `proceeding_date` are event-date bases; party values
+  are lower_snake_case and `party_ref` comparisons are case-insensitive.
+  `.msg` routes to `native_export`; its seed definition now says so too.
+- `direction` belongs in each applicable type's `fields` as `kind: enum`
+  with that type's `enum_values`, not in a global vocabulary dimension.
+  The loader supports this; none of the four approved starter types needs
+  direction. No correspondence registry types are invented by this check.
+- `motion_filed` requires `filed_stamp_anchor`; `motion_draft.author` is
+  optional and `motion_draft.motion_type` uses
+  `enum_ref: motion_filed.motion_type`. The draft requires `draft_marker`.
+- `Doc_Inventory` (`catalog_inventory` in SQLite) and `DocRecord` carry
+  `parent_doc_id`. The default confidence threshold is **0.85**.
+- Blank forms are excluded from the catalog (reference-only downloads);
+  `public_record` and `discovery_production` are folded into content-based
+  types, `case_event` is dropped, and W-2 type authoring is deferred to the
+  human pause. These are not additional seed types.
+- Reference `c30bafc` drafted **15 `issue_tag`** and **10 `custodian`**
+  values from the ledger's event sheets. Those counts are present in the
+  OOP seed. It has **142 data rows**, plus the header, matching the
+  reference baseline reported at `840b1ca`; this is not 142 registry types.
+
+Owner decision 2026-08-15 (`f3096e4`): the first run uses the **730-file
+all-PDF tree (728 PDF, 2 CSV)**. The **4,284-file organized tree** is a
+second batch with its own `batch_id`. These are recorded corpus counts,
+not a measurement or a claim that either tree has been processed here.
+
 ## Layout
 
 ```
@@ -136,7 +171,9 @@ Searches and downloads run through the background DocketWorker. Tk handles
 progress, CAPTCHA prompts and completion; **Cancel**, logout and window closing
 request cooperative cancellation and preserve completed files. An in-flight
 browser operation must return before its next stop check. Scheduled portal
-actions are blocked while the Docket job owns the browser.
+actions are blocked while the Docket job owns the browser. While a scheduled
+run is active, Docket search/download, browser-open and search-deletion actions
+are blocked too, including while the CAPTCHA prompt is open.
 
 Results show separate docket and filing counts, including verified files,
 unavailable/restricted files and failures. Incomplete discovery/pagination
