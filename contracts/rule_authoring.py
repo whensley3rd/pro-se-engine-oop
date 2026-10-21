@@ -99,6 +99,7 @@ class RuleAuthoring(ABC):
     def confirm(self, session: Session, draft_id: str, actor: str) -> Rule:
         """Validate/self-test and save DRAFT; log RULE_AUTHORED_CLICK.
 
+        Save the version, its activation prerequisite and click audit atomically.
         Raises InvalidRuleError on invalid definitions. No activation or reload.
         """
 

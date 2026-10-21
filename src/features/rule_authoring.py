@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field, replace
-from typing import Callable
 from uuid import uuid4
 
 import fitz
@@ -56,7 +55,7 @@ from src.features.catalog_engine import (
 @dataclass
 class _Draft:
     value: ClickRuleDraft
-    owner: str
+    owner: Session
     case_id: int
     run_id: str
     expected: dict[str, str] = field(default_factory=dict)
@@ -70,16 +69,16 @@ def _literal(text: str) -> str:
 
 def _selected_term(text: str, anchor_class: str = "") -> RuleTerm:
     if re.search(r"\{\w+\}", text):
-        return RuleTerm(_literal(text), anchor_class, MatchMode.REGEX)
+        pattern = r"(?<![0-9A-Za-z])" + _literal(text) + r"(?![0-9A-Za-z])"
+        return RuleTerm(pattern, anchor_class, MatchMode.REGEX)
     return RuleTerm(text, anchor_class)
 
 
 class ProductionRuleAuthoring(RuleAuthoring):
     """Transient editor state; the injected library owns persisted versions.
 
-    ``on_authored(session, case_id, file_id, rule, actor)`` may supply the shared
-    decision-log callback. The production and mock libraries supply it privately
-    when no callback is passed.
+    The library's private click-authoring hook atomically saves the version,
+    click-origin prerequisite and shared decision-log entries.
     """
 
     def __init__(
@@ -91,7 +90,6 @@ class ProductionRuleAuthoring(RuleAuthoring):
         vocabulary: Vocabulary,
         rules: RuleLibrary,
         classifier: Classifier,
-        on_authored: Callable[[Session, int, str, Rule, str], None] | None = None,
     ) -> None:
         self._auth = authenticator
         self._cases = cases
@@ -100,7 +98,6 @@ class ProductionRuleAuthoring(RuleAuthoring):
         self._vocabulary = vocabulary
         self._rules = rules
         self._classifier = classifier
-        self._on_authored = on_authored
         self._drafts: dict[str, _Draft] = {}
 
     def doc_types(self, session: Session) -> list[DocType]:
@@ -119,7 +116,7 @@ class ProductionRuleAuthoring(RuleAuthoring):
         value = ClickRuleDraft(
             uuid4().hex, file_id, declared, RuleDefinition(rule_id, doc_type, ())
         )
-        draft = _Draft(value, session.token, case_id, run_id)
+        draft = _Draft(value, session, case_id, run_id)
         with self._pdf(session, draft):
             pass
         self._drafts[value.draft_id] = draft
@@ -146,7 +143,7 @@ class ProductionRuleAuthoring(RuleAuthoring):
         expected = dict(draft.expected)
         with self._pdf(session, draft) as document:
             pdf_page = self._page(document, page)
-            text, start, end, normalized = self._selection(pdf_page, box)
+            text, start, end, normalized = self._selection(pdf_page, box, target is ClickTarget.FIELD)
             if target is ClickTarget.REQUIRED:
                 if not self._vocabulary.is_allowed(session, draft.case_id, "anchor_class", name):
                     raise RuleAuthoringError("anchor_class")
@@ -184,21 +181,19 @@ class ProductionRuleAuthoring(RuleAuthoring):
             or definition.doc_type != draft.value.doc_type.name
         ):
             raise RuleAuthoringError("draft_identity")
-        tests = self._self_tests(session, draft, definition, draft.expected)
-        return self._update(draft, definition, dict(draft.expected), tests)
+        retained = {name for name, _ in definition.extractors + definition.fields}
+        expected = {name: value for name, value in draft.expected.items() if name in retained}
+        tests = self._self_tests(session, draft, definition, expected)
+        return self._update(draft, definition, expected, tests)
 
     def confirm(self, session: Session, draft_id: str, actor: str) -> Rule:
         draft = self._draft(session, draft_id)
         self._validate(session, draft)
-        callback = self._on_authored or getattr(self._rules, "_record_click_authored", None)
-        if callback is None:
-            raise RuleAuthoringError("audit_unavailable")
+        author_click = getattr(self._rules, "_author_click", None)
+        if author_click is None:
+            raise RuleAuthoringError("atomic_authoring_unavailable")
         self._invalidate(draft)
-        rule = self._rules.author(session, draft.case_id, draft.value.definition, actor)
-        register = getattr(self._rules, "_register_click_version", None)
-        if register is not None:
-            register(draft.case_id, rule.rule_id, rule.version)
-        callback(session, draft.case_id, draft.value.file_id, rule, actor)
+        rule = author_click(session, draft.case_id, draft.value.definition, actor, draft.value.file_id)
         draft.value = replace(draft.value, confirmed_version=rule.version)
         return rule
 
@@ -211,16 +206,6 @@ class ProductionRuleAuthoring(RuleAuthoring):
         if report.rule_id != current.rule_id or report.version != current.version:
             raise RuleAuthoringError("stale_dry_run")
         self._confirmed(session, draft)
-        fixed = dict(current.definition.fields)
-        needed = {name for name, _ in current.definition.extractors if name not in fixed}
-        needed.update(spec.name for spec in draft.value.doc_type.fields if spec.required and spec.name not in fixed)
-        if (
-            report.new_conflicts
-            or any(match.false_positive_risk for match in report.matches)
-            or any(not dict(match.extractor_success).get(name, False) for match in report.matches for name in needed)
-            or not any(match.file_id == draft.value.file_id for match in report.matches)
-        ):
-            raise RuleAuthoringError("dry_run_failed")
         draft.dry_version = current.version
         return report
 
@@ -261,7 +246,7 @@ class ProductionRuleAuthoring(RuleAuthoring):
     def _draft(self, session: Session, draft_id: str) -> _Draft:
         self._auth.current_user(session)
         draft = self._drafts.get(draft_id)
-        if draft is None or draft.owner != session.token:
+        if draft is None or draft.owner != session:
             raise RuleAuthoringError("draft_owner")
         self._cases.get_case(session, draft.case_id)
         if self._paused_file(session, draft.case_id, draft.run_id) != draft.value.file_id:
@@ -288,7 +273,7 @@ class ProductionRuleAuthoring(RuleAuthoring):
         return document[page - 1]
 
     @staticmethod
-    def _selection(pdf_page, box) -> tuple[str, int, int, str]:
+    def _selection(pdf_page, box, contextual: bool = False) -> tuple[str, int, int, str]:
         try:
             if len(box) != 4 or any(not math.isfinite(value) for value in box):
                 raise ValueError
@@ -303,7 +288,6 @@ class ProductionRuleAuthoring(RuleAuthoring):
         location = fitz.Point(x0, y0) * pdf_page.derotation_matrix
         try:
             words = sorted(pdf_page.get_text("words"), key=lambda word: word[5:8])
-            raw = pdf_page.get_text("text")
         except Exception as exc:
             raise StorageError(str(exc)) from exc
         point = x0 == x1 and y0 == y1
@@ -313,6 +297,15 @@ class ProductionRuleAuthoring(RuleAuthoring):
         ]
         if not indices or (point and len(indices) != 1) or indices != list(range(indices[0], indices[-1] + 1)):
             raise RuleAuthoringError("text_selection")
+        if not contextual:
+            selected = " ".join(words[index][4] for index in indices)
+            if not selected.strip():
+                raise RuleAuthoringError("text_selection")
+            return selected, 0, len(selected), ""
+        try:
+            raw = pdf_page.get_text("text")
+        except Exception as exc:
+            raise StorageError(str(exc)) from exc
         normalized = normalize_pages((raw,))[0].text
         # Locate the selected occurrence by reading-order word offset, not a
         # search for the first equal value (which may occur repeatedly).

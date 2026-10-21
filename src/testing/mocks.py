@@ -1042,6 +1042,35 @@ class MockRuleLibrary(RuleLibrary):
 
     # --- helpers shared with the classifier -------------------------------- #
 
+    def _author_click(
+        self, session: Session, case_id: int, definition: RuleDefinition, actor: str, file_id: str
+    ) -> Rule:
+        library = self._library(session, case_id)
+        problems = self._problems(session, case_id, definition)
+        if problems:
+            raise InvalidRuleError(problems)
+        versions = library.get(definition.rule_id, [])
+        rule = Rule(definition, len(versions) + 1, RuleStatus.DRAFT, _now(), actor)
+        previous_markers = dict(self._click_versions)
+        had_log = case_id in self._store.log
+        previous_log = list(self._store.log.get(case_id, []))
+        try:
+            self._register_click_version(case_id, rule.rule_id, rule.version)
+            action = LogAction.RULE_AUTHORED if rule.version == 1 else LogAction.RULE_MODIFIED
+            self._store.record(
+                case_id, rule.rule_id, action, "", RuleStatus.DRAFT.value, "", actor, rule.rule_id, rule.version,
+            )
+            self._record_click_authored(session, case_id, file_id, rule, actor)
+        except BaseException:
+            self._click_versions = previous_markers
+            if had_log:
+                self._store.log[case_id] = previous_log
+            else:
+                self._store.log.pop(case_id, None)
+            raise
+        library[rule.rule_id] = [*versions, rule]
+        return rule
+
     def _register_click_version(self, case_id: int, rule_id: str, version: int) -> None:
         self._click_versions[case_id, rule_id, version] = False
 

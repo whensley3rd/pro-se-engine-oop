@@ -66,7 +66,7 @@ def test_exceptions_are_app_errors():
 
 def test_classifier_has_no_path_to_the_inventory():
     names = {n for n in dir(Classifier) if not n.startswith("_")}
-    assert names == {"start", "step", "resolve", "resume", "runs"}
+    assert names == {"start", "step", "resolve", "resume", "runs", "pause"}
     assert not any("promot" in n or "inventory" in n for n in names)
 
 

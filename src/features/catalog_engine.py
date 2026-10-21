@@ -20,6 +20,7 @@ import json
 import re
 import sqlite3
 import zipfile
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -955,11 +956,16 @@ def insert_decision(
     actor: str,
     rule_id: str = "",
     rule_version: int | None = None,
+    *,
+    commit: bool = True,
 ) -> None:
     """Append one ``Decision_Log`` row. Privileged content is never logged,
-    only ids and classes; callers pass values, never document text."""
+    only ids and classes; callers pass values, never document text.
+
+    With ``commit=False``, the caller owns the surrounding transaction.
+    """
     try:
-        with db:
+        with db if commit else nullcontext():
             db.execute(
                 "INSERT INTO catalog_decision_log"
                 " (case_id, logged_at, subject_id, action, from_value, to_value, reason, actor, rule_id, rule_version)"
