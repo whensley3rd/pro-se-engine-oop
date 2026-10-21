@@ -124,6 +124,55 @@ def test_production_services_log_in_and_share_one_database(tmp_path: Path):
     assert services.classifier.step(session, run.run_id).run.status is RunStatus.COMPLETE
 
 
+def test_case_settings_ui_persists_and_unblocks_production_classifier(tmp_path: Path):
+    services = _production(tmp_path)
+    services.authenticator.register("alice", "correct horse")
+    session = services.authenticator.login("alice", "correct horse")
+    case = services.cases.create_case(session, CASE_NUMBER)
+    workspace = str(tmp_path / "custom workspace")
+    services.cases.update_settings(
+        session, case.id, dataclasses.replace(services.cases.settings(session, case.id), workspace_path=workspace),
+    )
+    expected = dataclasses.replace(
+        FILLED, confidence_threshold=0.92, ocr_empty_text_threshold=20, ocr_low_text_threshold=400,
+        ocr_low_text_per_page_threshold=90, first_pages_ocr_window=4,
+        original_ledger_path=str(tmp_path / "original ledger.xlsx"),
+        working_ledger_path=str(tmp_path / "working ledger.xlsx"), workspace_path=workspace,
+    )
+    try:
+        win = MainWindow(
+            services.authenticator, services.cases, services.intake, classifier=services.classifier, session=session,
+        )
+    except tk.TclError as exc:
+        pytest.skip(f"Tk unavailable: {exc}")
+    try:
+        win._root.withdraw()
+        win._classify_screen._on_start()
+        assert "plaintiff_name" in win._status.get()
+        assert services.classifier.runs(session, case.id) == []
+        for name, field in win._settings_screen._fields.items():
+            field.set(str(getattr(expected, name)))
+        win._settings_screen._on_save()
+        assert win._status.get() == "Case settings saved."
+        assert services.cases.settings(session, case.id) == expected
+        win._classify_screen._on_start()
+        assert len(services.classifier.runs(session, case.id)) == 1
+    finally:
+        win.destroy()
+
+    reopened = _production(tmp_path)
+    session = reopened.authenticator.login("alice", "correct horse")
+    win = MainWindow(reopened.authenticator, reopened.cases, reopened.intake, session=session)
+    try:
+        win._root.withdraw()
+        assert win.case_id == case.id
+        assert reopened.cases.settings(session, case.id) == expected
+        for name, field in win._settings_screen._fields.items():
+            assert field.get() == str(getattr(expected, name))
+    finally:
+        win.destroy()
+
+
 def test_production_catalog_shares_intake_proposals_and_persistent_inventory(tmp_path: Path, monkeypatch):
     # Launching outside the repo must still find the starter registry and vocabulary.
     monkeypatch.chdir(tmp_path)
@@ -234,7 +283,7 @@ def test_production_window_shows_all_tabs(tmp_path: Path):
     try:
         win._root.withdraw()
         assert [win._tabs.tab(t, "text") for t in win._tabs.tabs()] == [
-            "Intake", "Normalize", "Classify", "Review", "Docket", "Mail", "Schedule", "Forms", "Setup",
+            "Intake", "Normalize", "Classify", "Review", "Docket", "Mail", "Schedule", "Forms", "Setup", "Case settings",
         ]
     finally:
         win.destroy()

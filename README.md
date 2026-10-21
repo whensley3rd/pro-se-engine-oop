@@ -9,12 +9,48 @@ The app is a Tk window with login, a shared case picker and one tab per
 subsystem: intake (Phase 1), normalize (Phase 0), classify (Phase 3, with
 the pause dialog), review (promotion, inventory, decision log), docket
 searches, mail import, the docket schedule, court-form downloads and the
-setup checks. Every tab runs against contract-complete mocks
+setup checks, plus a shared case-settings editor. Every tab runs against
+contract-complete mocks
 (`python main.py --mock`). All tabs also have production implementations
 wired in `python main.py`, including classification and review, scheduling,
 forms and setup diagnostics. Scheduled docket changes use the notifier.
 The production catalog loads its starter registry and vocabulary from
 `data/`; setup diagnostics read the application log selected by `--log`.
+
+## Catalog spec-gate confirmation (#47)
+
+The catalog port in `2876671` preserves the following owner decisions.
+Reference provenance is recorded in `REQUIREMENTS.md` (L07, L08, L15, L17);
+the reference commits were not independently accessible during this check.
+`tests/test_catalog_spec_gate.py` checks the shipped OOP data and behavior:
+
+- Reference `9ca5d3f` / `840b1ca`, owner decisions 2026-10-04:
+  `text_doc` is active (`text_export` is deprecated);
+  `scheduled_for` and `proceeding_date` are event-date bases; party values
+  are lower_snake_case and `party_ref` comparisons are case-insensitive.
+  `.msg` routes to `native_export`; its seed definition now says so too.
+- `direction` belongs in each applicable type's `fields` as `kind: enum`
+  with that type's `enum_values`, not in a global vocabulary dimension.
+  The loader supports this; none of the four approved starter types needs
+  direction. No correspondence registry types are invented by this check.
+- `motion_filed` requires `filed_stamp_anchor`; `motion_draft.author` is
+  optional and `motion_draft.motion_type` uses
+  `enum_ref: motion_filed.motion_type`. The draft requires `draft_marker`.
+- `Doc_Inventory` (`catalog_inventory` in SQLite) and `DocRecord` carry
+  `parent_doc_id`. The default confidence threshold is **0.85**.
+- Blank forms are excluded from the catalog (reference-only downloads);
+  `public_record` and `discovery_production` are folded into content-based
+  types, `case_event` is dropped, and W-2 type authoring is deferred to the
+  human pause. These are not additional seed types.
+- Reference `c30bafc` drafted **15 `issue_tag`** and **10 `custodian`**
+  values from the ledger's event sheets. Those counts are present in the
+  OOP seed. It has **142 data rows**, plus the header, matching the
+  reference baseline reported at `840b1ca`; this is not 142 registry types.
+
+Owner decision 2026-08-15 (`f3096e4`): the first run uses the **730-file
+all-PDF tree (728 PDF, 2 CSV)**. The **4,284-file organized tree** is a
+second batch with its own `batch_id`. These are recorded corpus counts,
+not a measurement or a claim that either tree has been processed here.
 
 ## Layout
 
@@ -37,7 +73,7 @@ contracts/            The Contract. ABCs, frozen dataclasses, exceptions. One mo
 src/
   ui/                 The Shell. Layout, events, state. No business logic.
     main_window.py    MainWindow(authenticator, cases, intake, normalizer=, classifier=, ..., setup=).start()
-    screens/          One module per tab (intake, normalize, classify, review, docket, mail, schedule, forms, setup) + shared base
+    screens/          One module per tab (intake, normalize, classify, review, docket, mail, schedule, forms, setup, settings) + shared base
     pause_dialog.py   The classifier pause: payload in SCANNER section 3 order; Skip / Reload / Abort only
     widgets.py        Table, Field and the display formatters shared by screens and dialogs
     errors.py         The only exception -> human text table
@@ -83,6 +119,20 @@ Requires Python 3.11+ with `tkinter` (included in the standard installers)
 and `pymupdf` (`pip install -e .`), which file intake uses for the OCR
 quality gate. `pytest` is the only dev dependency.
 
+## Case settings
+
+Select or create a case, then open **Case settings**. Enter all eight template
+variables using display-order names (first name, then last name). Blank fields
+show examples only; placeholders are never saved as case data. Classification
+cannot start while any required variable is empty or whitespace.
+
+The same tab edits the confidence threshold (0–1), three non-negative OCR text
+thresholds, the first-pages OCR window (at least 1), and the original and working
+ledger paths. **Save settings** persists through the case registry; **Reload
+settings** discards unsaved edits. Changing cases loads that case's saved values.
+Saving leaves the configured workspace path unchanged. Ledger paths are stored
+as settings only; this editor does not open, copy or modify either workbook.
+
 ## Docket searches and downloads
 
 1. Log in and open **Docket**. At the top, select an existing **Workspace**, or
@@ -121,7 +171,9 @@ Searches and downloads run through the background DocketWorker. Tk handles
 progress, CAPTCHA prompts and completion; **Cancel**, logout and window closing
 request cooperative cancellation and preserve completed files. An in-flight
 browser operation must return before its next stop check. Scheduled portal
-actions are blocked while the Docket job owns the browser.
+actions are blocked while the Docket job owns the browser. While a scheduled
+run is active, Docket search/download, browser-open and search-deletion actions
+are blocked too, including while the CAPTCHA prompt is open.
 
 Results show separate docket and filing counts, including verified files,
 unavailable/restricted files and failures. Incomplete discovery/pagination
