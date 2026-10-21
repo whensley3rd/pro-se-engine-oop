@@ -178,14 +178,14 @@ def test_zip_members_are_extracted_flat_and_nested_archives_followed(services, s
 
 def test_unsupported_type_has_no_output(services, source, tmp_path):
     normalizer, session, case = services
-    (source / "notes.docx").write_bytes(b"PK\x03\x04 not really")
+    (source / "voicemail.mp3").write_bytes(b"ID3 not really")
     report = normalizer.normalize(session, case.id, str(source))
     assert report.files_unsupported == 1 and report.files_skipped == 0 and report.failed_sources == ()
     (row,) = normalizer.manifest(session, case.id)
     assert row.output_path == "" and row.output_sha256 == ""
     assert row.last_step is NormalizeStep.FLATTEN
-    assert "unsupported type .docx" in row.notes
-    assert (tmp_path / "workspace" / case.case_number / "_Intake" / "01_Originals" / "notes.docx").is_file()
+    assert "unsupported type .mp3" in row.notes
+    assert (tmp_path / "workspace" / case.case_number / "_Intake" / "01_Originals" / "voicemail.mp3").is_file()
     assert list(Path(report.normalized_root).iterdir()) == []
 
 
