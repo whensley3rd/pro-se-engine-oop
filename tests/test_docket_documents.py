@@ -405,7 +405,7 @@ def test_pager_walk_that_reads_fewer_events_than_the_portal_total_is_incomplete(
         list(_DocumentBrowser(portal).iter_case("C1"))
 
 
-def test_stalled_event_pagination_retains_originals_and_reports_incomplete(portal, tmp_path, monkeypatch):
+def test_stalled_event_pagination_retains_originals_and_resumes(portal, tmp_path, monkeypatch):
     from src.features import _docket_documents as documents_module
     from src.features._docket_files import _FilingBatch
     from src.features._docket_pagination import _ScopedPager
@@ -420,6 +420,26 @@ def test_stalled_event_pagination_retains_originals_and_reports_incomplete(porta
     assert report.saved == 2 and not report.complete
     assert report.issues[0].reason == "navigation_timeout"
     assert len(list(tmp_path.rglob("*.pdf"))) == 2
+    ledger = tmp_path / "CaseFiles/.prose-case-files.json"
+    discovery = json.loads(ledger.read_text())["discovery"]
+    assert discovery["status"] == "incomplete"
+    assert discovery["documents_observed"] == 2
+    assert discovery["issues"][0]["reason"] == report.issues[0].reason
+    originals = {Path(doc.saved_path): Path(doc.saved_path).read_bytes() for doc in report.documents}
+
+    portal._page.set_content(_PAGED)
+    resumed = _FilingBatch()
+    resumed.process(portal, "C1", tmp_path / "CaseFiles")
+    result = resumed.report()
+    assert (result.saved, result.already_present, result.failed) == (1, 2, 0)
+    assert result.complete and not result.issues
+    assert len(list(tmp_path.rglob("*.pdf"))) == 3
+    assert all(path.read_bytes() == data for path, data in originals.items())
+    manifest = json.loads(ledger.read_text())
+    assert manifest["discovery"]["status"] == "complete"
+    assert manifest["discovery"]["documents_observed"] == 3
+    assert manifest["discovery"]["issues"] == []
+    assert set(manifest["documents"]) == {doc.document_id for doc in result.documents}
 
 
 def test_cancel_during_event_pagination_retains_completed_files(portal, tmp_path):
