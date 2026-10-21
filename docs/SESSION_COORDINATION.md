@@ -10,7 +10,7 @@ hook configuration or paid-workflow activation changes.
 
 Before coding, inspect status/worktrees, fetch without pruning, and compare
 `origin/main` with `git ls-remote origin refs/heads/main`. Start an isolated
-retained `feature/*` checkout at that verified main, or deliberately integrate
+`feature/*` checkout at that verified main, or deliberately integrate
 main into your owned branch after preserving existing edits.
 
 From each checkout use its Python environment:
@@ -74,7 +74,7 @@ with an exact-head guard. A changed base requires sync, validation and resubmiss
 It records durable intent before the call; crashes/timeouts retain an uncertain
 intent rather than retry. Confirmed merges generate idempotent notices with
 target SHA, paths, diff link and contract impact. Offline workers catch up later.
-Feature branches and all registry history remain retained.
+Registry history is kept; branches follow the cleanup rules in `MASTER_INSTRUCTIONS.md`.
 
 ## Recovery
 
