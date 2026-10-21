@@ -6,6 +6,11 @@ convert non-PDFs to PDF, OCR scanned PDFs. The source tree is never
 modified; archives and pre-conversion originals are *copied* into the
 workspace's originals area before anything is derived from them.
 
+Office and e-mail files (``PASS_THROUGH_EXTENSIONS``) are not converted:
+they are copied unchanged into the normalized tree. The normalizer never
+extracts their text; intake routes them as ``Medium.TEXT_DOC`` and the
+classifier reads their text natively when it classifies them.
+
 The case workspace is the case's ``CaseSettings.workspace_path``; when that
 is empty the implementation uses its own default location. Either way
 ``NormalizeReport.normalized_root`` says where the output went.
@@ -27,6 +32,11 @@ from enum import Enum
 from contracts.auth import Session
 from contracts.errors import AppError
 from contracts.progress import ProgressCallback, StopCheck
+
+
+#: Extensions (lower case) that ``normalize`` copies through unchanged instead
+#: of converting. Their text is read on the classifier side, not here.
+PASS_THROUGH_EXTENSIONS: frozenset[str] = frozenset({".docx", ".xlsx", ".pptx", ".eml"})
 
 
 class NormalizeStep(str, Enum):
@@ -54,7 +64,8 @@ class ManifestEntry:
     from. ``output_path`` is empty when the file produced no normalized
     output (unsupported type, an archive, or a failure recorded in
     ``notes``). ``last_step`` is the final step that touched it: ``FLATTEN``
-    means copied unchanged.
+    means copied unchanged, which is how a pass-through file (see
+    ``PASS_THROUGH_EXTENSIONS``) is recorded, with its copy as ``output_path``.
     """
 
     source_path: str
@@ -74,6 +85,8 @@ class NormalizeReport:
     sources already in the manifest (or duplicating one seen earlier in the
     run); ``files_unsupported`` counts types the pipeline cannot turn into a
     PDF, which get a manifest row with an empty ``output_path``.
+    ``files_passed_through`` counts ``PASS_THROUGH_EXTENSIONS`` files copied
+    unchanged; ``files_copied`` counts PDFs copied unchanged.
     """
 
     case_id: int
@@ -88,6 +101,7 @@ class NormalizeReport:
     files_skipped: int
     files_unsupported: int
     failed_sources: tuple[str, ...]
+    files_passed_through: int = 0
 
 
 # --------------------------------------------------------------------------- #
@@ -137,7 +151,8 @@ class Normalizer(ABC):
         (``CaseSettings.workspace_path``, or the implementation's default
         when empty). Per-file failures are recorded in the manifest and
         ``failed_sources``; they do not abort the run. Progress ``phase``
-        values are ``NormalizeStep`` values.
+        values are ``NormalizeStep`` values; ``done_bytes``/``total_bytes``
+        report source bytes processed against the run's source bytes.
 
         Raises:
             SourceNotFoundError: ``source_root`` is not an existing directory.
