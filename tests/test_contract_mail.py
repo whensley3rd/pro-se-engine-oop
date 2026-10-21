@@ -13,11 +13,13 @@ import pytest
 
 from contracts import (
     AppError,
+    CaseNotFoundError,
     CredentialsNotFoundError,
     Direction,
     ImportAbortedError,
     ImportedMessage,
     ImportReport,
+    LastMailSearch,
     MailAccount,
     MailError,
     MailQuery,
@@ -180,3 +182,80 @@ def test_unknown_session_rejected(connected):
         importer.search(forged, case.id, MailQuery())
     with pytest.raises(SessionExpiredError):
         importer.imported(forged, case.id)
+
+
+# --------------------------------------------------------------------------- #
+# #50: re-import missing files, remember the last search. An implementation
+# listed in PENDING has not added these yet: the ABC's default raises
+# NotImplementedError, which is its expected failure. Any other failure is real.
+# --------------------------------------------------------------------------- #
+
+PENDING = {"production": "#50: prune_missing and last_search not implemented yet"}
+
+
+@pytest.fixture
+def pending_50(request: pytest.FixtureRequest) -> None:
+    impl = request.node.callspec.params["mail_services"]
+    if impl in PENDING:
+        request.applymarker(pytest.mark.xfail(raises=NotImplementedError, reason=PENDING[impl], strict=False))
+
+
+@pytest.mark.usefixtures("pending_50")
+def test_prune_missing_lets_deleted_imports_come_back(connected, tmp_path: Path):
+    _, importer, _, session, case = connected
+    assert importer.prune_missing(session, case.id) == 0
+    dest = tmp_path / "normalized"
+    dest.mkdir()
+    importer.import_messages(session, case.id, ["m1", "m2"], str(dest))
+    m1 = next(m for m in importer.imported(session, case.id) if m.message_id == "m1")
+    for f in m1.files:
+        Path(f).unlink()
+
+    assert importer.prune_missing(session, case.id) == 1
+    assert [m.message_id for m in importer.imported(session, case.id)] == ["m2"]
+    flags = {r.message_id: r.imported for r in importer.search(session, case.id, MailQuery(case_number="20-CVD-6144"))}
+    assert flags == {"m1": False, "m2": True}
+    again = importer.import_messages(session, case.id, ["m1", "m2"], str(dest))
+    assert (again.imported, again.skipped) == (1, 1)
+    assert importer.prune_missing(session, case.id) == 0
+
+
+@pytest.mark.usefixtures("pending_50")
+def test_prune_missing_keeps_records_with_any_file_left(connected, tmp_path: Path):
+    _, importer, _, session, case = connected
+    dest = tmp_path / "normalized"
+    dest.mkdir()
+    importer.import_messages(session, case.id, ["m1"], str(dest))
+    (m1,) = importer.imported(session, case.id)
+    assert len(m1.files) == 2
+    Path(m1.files[1]).unlink()
+    assert importer.prune_missing(session, case.id) == 0
+    assert importer.imported(session, case.id) == [m1]
+
+
+@pytest.mark.usefixtures("pending_50")
+def test_last_search_remembers_the_query(connected):
+    _, importer, _, session, case = connected
+    assert importer.last_search(session, case.id) is None
+    query = MailQuery(keywords=("hearing",), correspondent="white@example.com", max_results=5)
+    importer.search(session, case.id, query)
+    last = importer.last_search(session, case.id)
+    assert isinstance(last, LastMailSearch)
+    assert last.query == query
+    assert last.searched_at.tzinfo is not None
+    importer.disconnect(session)
+    assert importer.last_search(session, case.id) == last
+
+
+@pytest.mark.usefixtures("pending_50")
+def test_prune_and_last_search_check_session_and_case(connected):
+    _, importer, _, session, case = connected
+    with pytest.raises(CaseNotFoundError):
+        importer.prune_missing(session, case.id + 999)
+    with pytest.raises(CaseNotFoundError):
+        importer.last_search(session, case.id + 999)
+    forged = Session(token="not-a-real-token", user=session.user, expires_at=session.expires_at)
+    with pytest.raises(SessionExpiredError):
+        importer.prune_missing(forged, case.id)
+    with pytest.raises(SessionExpiredError):
+        importer.last_search(forged, case.id)

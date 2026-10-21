@@ -17,6 +17,7 @@ from contracts import (
     NormalizeError,
     NormalizeReport,
     NormalizeStep,
+    PASS_THROUGH_EXTENSIONS,
     Progress,
     SessionExpiredError,
     SourceNotFoundError,
@@ -25,6 +26,22 @@ from contracts import (
 
 PDF_BYTES = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n2 0 obj << /Type /Font >> endobj\n%%EOF\n"
 TREE: dict[str, bytes] = {"notes/a.txt": b"hello world\n", "b.pdf": PDF_BYTES}
+OFFICE: dict[str, bytes] = {
+    "letter.docx": b"PK\x03\x04 docx stand-in",
+    "ledger.xlsx": b"PK\x03\x04 xlsx stand-in",
+    "deck.pptx": b"PK\x03\x04 pptx stand-in",
+    "message.eml": b"From: a@example.com\r\nSubject: hi\r\n\r\nbody\r\n",
+}
+
+#: Implementations that predate a contract addition; their tests for it are
+#: expected to fail until the named feature session implements it.
+PENDING = {"production": "#51: pass-through and byte progress not implemented yet"}
+
+
+def _pending(request: pytest.FixtureRequest) -> None:
+    impl = request.node.callspec.params["normalize_services"]
+    if impl in PENDING:
+        request.applymarker(pytest.mark.xfail(reason=PENDING[impl], strict=False))
 
 
 @pytest.fixture
@@ -73,9 +90,21 @@ def test_dataclasses_are_frozen():
     fields = {f.name for f in dataclasses.fields(NormalizeReport)}
     assert {
         "files_copied", "archives_extracted", "files_converted", "files_ocred",
-        "files_skipped", "files_unsupported", "failed_sources",
+        "files_skipped", "files_unsupported", "failed_sources", "files_passed_through",
     } <= fields
     assert {"source_sha256", "output_sha256", "last_step"} <= {f.name for f in dataclasses.fields(ManifestEntry)}
+
+
+def test_pass_through_extensions_are_office_and_mail_files():
+    assert PASS_THROUGH_EXTENSIONS == frozenset({".docx", ".xlsx", ".pptx", ".eml"})
+
+
+def test_progress_bytes_default_to_unreported():
+    tick = Progress("flatten", 1, 2)
+    assert (tick.done_bytes, tick.total_bytes) == (0, 0)
+    assert Progress("flatten", 1, 2, "a.pdf", 10, 20).total_bytes == 20
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        tick.done_bytes = 5  # type: ignore[misc]
 
 
 # --------------------------------------------------------------------------- #
@@ -172,3 +201,35 @@ def test_logged_out_session_rejected(logged_in, source):
         normalizer.normalize(session, case.id, str(source))
     with pytest.raises(SessionExpiredError):
         normalizer.manifest(session, case.id)
+
+
+def test_office_files_pass_through_unchanged(logged_in, tmp_path, request):
+    _pending(request)
+    _, _, normalizer, session, case = logged_in
+    root = tmp_path / "office"
+    root.mkdir()
+    for name, data in OFFICE.items():
+        (root / name).write_bytes(data)
+    report = normalizer.normalize(session, case.id, str(root))
+    assert report.files_passed_through == len(OFFICE)
+    assert report.files_unsupported == 0 and report.files_converted == 0 and report.failed_sources == ()
+    rows = {Path(r.source_path).name: r for r in normalizer.manifest(session, case.id)}
+    for name, data in OFFICE.items():
+        r = rows[name]
+        assert r.last_step is NormalizeStep.FLATTEN
+        out = Path(r.output_path)
+        assert out.is_file() and Path(report.normalized_root) in out.parents
+        assert out.suffix.lower() == Path(name).suffix
+        assert out.read_bytes() == data
+        assert r.output_sha256 == r.source_sha256
+
+
+def test_progress_reports_source_bytes(logged_in, source, request):
+    _pending(request)
+    _, _, normalizer, session, case = logged_in
+    ticks: list[Progress] = []
+    normalizer.normalize(session, case.id, str(source), on_progress=ticks.append)
+    total = sum(len(data) for data in TREE.values())
+    assert ticks and all(t.total_bytes == total for t in ticks)
+    assert all(0 <= t.done_bytes <= t.total_bytes for t in ticks)
+    assert ticks[-1].done_bytes == total

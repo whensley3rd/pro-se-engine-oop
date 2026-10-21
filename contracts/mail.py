@@ -56,6 +56,17 @@ class MailQuery:
 
 
 @dataclass(frozen=True)
+class LastMailSearch:
+    """The most recent successful ``search`` for a case, remembered so the
+    caller can restore its fields. ``searched_at`` is when that search
+    completed (timezone-aware UTC); a caller pre-fills the next
+    ``MailQuery.after`` from its date."""
+
+    query: MailQuery
+    searched_at: datetime
+
+
+@dataclass(frozen=True)
 class MailSummary:
     """A message as listed by ``search``. ``imported`` is ``True`` when this
     case already holds it."""
@@ -168,7 +179,8 @@ class MailImporter(ABC):
     @abstractmethod
     def search(self, session: Session, case_id: int, query: MailQuery) -> list[MailSummary]:
         """Messages matching ``query``, newest first, flagged with whether
-        ``case_id`` already imported them.
+        ``case_id`` already imported them. On success the query is remembered
+        as the case's ``last_search``.
 
         Raises:
             NotConnectedError: Not connected.
@@ -211,3 +223,35 @@ class MailImporter(ABC):
             SessionExpiredError: ``session`` is not valid.
             StorageError: The ledger could not be read.
         """
+
+    # New in #50. Not abstract yet so existing implementations keep
+    # constructing; each becomes ``@abstractmethod`` once every implementation
+    # provides it. The default raises ``NotImplementedError``.
+
+    def prune_missing(self, session: Session, case_id: int) -> int:
+        """Forget imports whose files are gone, so they can be imported again.
+
+        Deletes this case's import records whose ``files`` no longer exist on
+        disk (every file missing; a record with any file left is kept) and
+        returns how many were deleted. Afterwards ``search`` reports those
+        messages as not imported and ``import_messages`` imports them again.
+        Does not need a connection.
+
+        Raises:
+            CaseNotFoundError: No such case.
+            SessionExpiredError: ``session`` is not valid.
+            StorageError: The ledger could not be read or written.
+        """
+        raise NotImplementedError
+
+    def last_search(self, session: Session, case_id: int) -> LastMailSearch | None:
+        """The case's most recent successful ``search``, or ``None`` if the
+        case has never been searched. Survives a restart. Does not need a
+        connection.
+
+        Raises:
+            CaseNotFoundError: No such case.
+            SessionExpiredError: ``session`` is not valid.
+            StorageError: The store could not be read.
+        """
+        raise NotImplementedError
