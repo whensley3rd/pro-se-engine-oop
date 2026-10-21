@@ -222,3 +222,61 @@ def test_body_pdf_holds_headers_and_whole_body(importer, tmp_path: Path):
     for expected in ("INBOUND EMAIL RECORD", "From: a@x.com", f"To: {mailbox.user_email}", "Date: Fri, 01 Mar 2024", "Subject: Long one", "para 79"):
         assert expected in text
     assert text.count("x") >= 400, "every wrapped body line is on the page"
+
+
+# --------------------------------------------------------------------------- #
+# Gmail transport: a dead cached token does not block sign-in
+# --------------------------------------------------------------------------- #
+
+
+def test_dead_token_is_dropped_and_signin_runs_again(tmp_path: Path, monkeypatch):
+    """A token issued by a deleted OAuth client fails to refresh with
+    ``RefreshError`` ('deleted_client'); connect discards it and signs in
+    again with the current client file."""
+    pytest.importorskip("google_auth_oauthlib")
+    pytest.importorskip("googleapiclient")
+    from google.auth.exceptions import RefreshError
+    from google.oauth2.credentials import Credentials
+    from google_auth_oauthlib.flow import InstalledAppFlow
+    import googleapiclient.discovery as discovery
+
+    from src.features.mail import _GmailTransport
+
+    class DeadCreds:
+        valid = False
+        expired = True
+        refresh_token = "stale"
+
+        def refresh(self, _request):
+            raise RefreshError("deleted_client: The OAuth client was deleted.")
+
+    class FreshCreds:
+        valid = True
+
+        def to_json(self):
+            return '{"fresh": true}'
+
+    class Flow:
+        def run_local_server(self, **_kw):
+            return FreshCreds()
+
+    class Service:
+        def users(self):
+            return self
+
+        def getProfile(self, userId):
+            return self
+
+        def execute(self):
+            return {"emailAddress": "me@example.com"}
+
+    token = tmp_path / "gmail_token.json"
+    token.write_text('{"old": true}', encoding="utf-8")
+    client = tmp_path / "credentials.json"
+    client.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(Credentials, "from_authorized_user_file", classmethod(lambda cls, *a, **k: DeadCreds()))
+    monkeypatch.setattr(InstalledAppFlow, "from_client_secrets_file", classmethod(lambda cls, *a, **k: Flow()))
+    monkeypatch.setattr(discovery, "build", lambda *a, **k: Service())
+
+    assert _GmailTransport(token).connect(client) == "me@example.com"
+    assert token.read_text(encoding="utf-8") == '{"fresh": true}', "stale token replaced by the new one"
