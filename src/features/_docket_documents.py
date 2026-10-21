@@ -54,8 +54,10 @@ _DOCUMENTS_JS = r"""({section, stamp}) => {
         }
         return out;
     };
-    const add=(el, href, scope, expression, notPublic) => {
-        if(seen.has(el) || Array.from(seen).some(other=>el.contains(other) || other.contains(el))) return;
+    // `picked` is one document of a control that opens several ({doc, version}):
+    // each is its own record, read from the scope, never from the click.
+    const add=(el, href, scope, expression, notPublic, picked) => {
+        if(!picked && (seen.has(el) || Array.from(seen).some(other=>el.contains(other) || other.contains(el)))) return;
         seen.add(el);
         let box=el.closest('.roa-event-info-event') || el.closest('.roa-event-info');
         // When Angular debug scopes are disabled, the visible portal Index #
@@ -64,11 +66,12 @@ _DOCUMENTS_JS = r"""({section, stamp}) => {
             const indexes=(parent.innerText || '').match(/Index\s*#\s*\d+/gi) || [];
             if(indexes.length===1) {box=parent;break;}
         }
-        const values={};
-        if (scope && scope.event) values.event=scope.event;
+        // A picked document's identity is its own ids: the event holds its siblings too.
+        const values=picked ? {doc:picked.doc, version:picked.version} : {};
+        if (!picked && scope && scope.event) values.event=scope.event;
         // Read the actual simple argument bindings; never invoke the click handler.
         const args=(expression.match(/onLaunchDocumentViewerEvent\((.*)\)/)||[])[1] || '';
-        if (scope && scope.$eval) for (const arg of args.split(',')) {
+        if (!picked && scope && scope.$eval) for (const arg of args.split(',')) {
             const key=arg.trim();
             if (/^[a-zA-Z_][\w]*(?:\.[\w]+)*$/.test(key)) {
                 try { values[key]=scope.$eval(key); } catch (_) {}
@@ -78,7 +81,7 @@ _DOCUMENTS_JS = r"""({section, stamp}) => {
         // address (rt, ft, et in its controller): read, never invoked.
         let viewer=null;
         try {
-            const doc=values.doc, version=values.version, ev=values.event;
+            const doc=values.doc, version=values.version, ev=values.event || (scope && scope.event);
             const link=(doc.ParentLinks || []).filter(l=>String(l.ParentTypeID)==='1').pop();
             const current=!!version.IsCurrentVersion;
             const documentId=current ? version.DocumentFragments[0].EncryptedDocumentFragmentID : version.EncryptedDocumentVersionID;
@@ -90,10 +93,11 @@ _DOCUMENTS_JS = r"""({section, stamp}) => {
         const identity=ids(values);
         for (const attr of Array.from(el.attributes))
             if (/doc.*(?:id|key)|attach.*(?:id|key)|file.*(?:id|key)/i.test(attr.name)) identity[attr.name]=attr.value;
-        const filename=el.getAttribute('download') || el.getAttribute('title') ||
+        const filename=picked ? (picked.doc.DocumentName || 'Document') : el.getAttribute('download') || el.getAttribute('title') ||
             (el.tagName==='A' ? el.textContent.trim() : '') || 'Document';
         const token=stamp+'-'+documents.length;
-        el.setAttribute('data-prose-document-handle',token);
+        // Clicking a multi-document control opens a list, not a file: no click handle.
+        if (!picked) el.setAttribute('data-prose-document-handle',token);
         const eventText=box ? box.innerText : '';
         const indexes=Array.from(eventText.matchAll(/Index\s*#\s*(\d+)/gi));
         // Row layout: date, availability text, event type, optional
@@ -129,6 +133,21 @@ _DOCUMENTS_JS = r"""({section, stamp}) => {
         add(img,'',scope,img.getAttribute('ng-click') || '',
             img.className.includes('not-allowed') || !!(ev && ev.DocumentNotForPublicViewFlag));
     }
+    // A hearing's documents sit behind one icon that opens the portal's document
+    // selector (live 2026-10-20 on 20CVD006144-590: event.Event.Documents, with
+    // event.DocumentCount). Each is added from the scope, at its current version.
+    let selectorAdvertised=0;
+    for (const img of root.querySelectorAll('img[ng-click*="onLaunchDocumentSelectorEvent"]')) {
+        const scope=scopeOf(img), ev=scope && scope.event;
+        const count=Number(ev && ev.DocumentCount);
+        selectorAdvertised+=Number.isInteger(count) && count>0 ? count : 1;
+        for (const doc of (ev && ev.Event && ev.Event.Documents) || []) {
+            const version=(doc.DocumentVersions || []).find(v=>v.IsCurrentVersion) || doc.DocumentVersion || {};
+            add(img,'',scope,img.getAttribute('ng-click') || '',img.className.includes('not-allowed') ||
+                !!ev.DocumentNotForPublicViewFlag || !['0',0,null,undefined,false].includes(doc.NotForPublicViewFlag),
+                {doc, version});
+        }
+    }
     for (const box of root.querySelectorAll('.roa-event-info-event')) for (const a of box.querySelectorAll('a[href]')) {
         const text=(a.textContent || '').trim().toLowerCase(), href=a.href || '';
         if (text.includes('click here') || text.includes('view the document') || /documentid/i.test(href) || /\/document\//i.test(href))
@@ -153,7 +172,7 @@ _DOCUMENTS_JS = r"""({section, stamp}) => {
     const textCount=Array.from((root.innerText || '').matchAll(/a document is available\.?\s*click here to view the document\.?/gi)).length;
     const advertisedTargets=new Set(candidates.filter(el=>available.test(label(el)))
         .map(el=>el.closest('a,button,[role="button"],[ng-click],[onclick]') || el));
-    const advertised=Math.max(textCount,advertisedTargets.size);
+    const advertised=Math.max(textCount,advertisedTargets.size)+selectorAdvertised;
     const widgets=[];
     if (window.jQuery) for (const el of [root,...root.querySelectorAll('[id]')]) {
         const data=jQuery(el).data() || {};
