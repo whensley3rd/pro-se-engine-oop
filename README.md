@@ -137,16 +137,19 @@ quality gate. `pytest` is the only dev dependency.
    search**. Solve any CAPTCHA in Chrome when prompted. The completed run
    opens under **Runs**; cases and detected changes have their own panes.
 5. Choose a **Downloads folder** with **Browse...**, then click **Download
-   dockets + case files**. Docket PDFs keep their location under
-   `Cases/CaseNo<case number>/`. Original filings and attachments go in its
-   `CaseFiles/` directory, retaining their original formats. Attorney searches
-   collect case numbers automatically from the saved bar number.
+   dockets + case files**. Each case is saved under
+   `<destination>/Case No. <case number>/`: docket PDFs in `Docket/`, original
+   filings and attachments in `Case Events/` or `Hearings/Notices & Orders/`,
+   retaining their original formats. `Case File Index.csv` is at the destination
+   root. Attorney searches collect case numbers automatically from the saved bar
+   number.
 
 Existing docket PDFs skip printing while filings are always checked. The
 per-case `.prose-case-files.json` manifest records document identity, original
 and saved names, size and SHA-256. Reruns verify existing downloads, discover
 new links and retry missing/failed/corrupt files without overwriting user files.
-Names include an identity hash to distinguish identical displayed filenames.
+Names use event dates and descriptions when available; collisions get a ` vNN`
+suffix without overwriting existing files.
 Deleting a docket PDF permits a reprint independently of filing downloads.
 
 Searches and downloads run through the background DocketWorker. Tk handles
@@ -158,10 +161,12 @@ actions are blocked while the Docket job owns the browser.
 Results show separate docket and filing counts, including verified files,
 unavailable/restricted files and failures. Incomplete discovery/pagination
 retains partial files and cannot report an unqualified successful collection.
-Current live portal verification is pending: Computer Use could not reliably
-identify the open Chrome URL. The adapter uses document controls documented in
-the legacy scraper; unsupported paging or missing stable identity is reported
-as incomplete. See [the implementation handoff](docs/docket-case-files.md).
+The owner has reported successful original downloads in
+[issue #12](https://github.com/henslewm/pro-se-engine-oop/issues/12#issuecomment-6298072596);
+full live acceptance remains pending. Automated browser tests use synthetic
+markup, not live-verified selectors. Unsupported paging or missing stable
+identity is reported as incomplete. See
+[the implementation handoff](docs/docket-case-files.md).
 
 Filing dates are optional for attorney, case-number and party-name searches.
 Either bound can be supplied alone; the **Filing date range** mode needs at
