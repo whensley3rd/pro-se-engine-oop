@@ -39,6 +39,7 @@ from contracts import (
     RootNotFoundError,
     RuleDiagnostic,
     RunStartError,
+    RunStatus,
     SessionExpiredError,
     ToolUnavailableError,
 )
@@ -64,6 +65,7 @@ from src.testing.mocks import (
     build_mock_catalog,
 )
 from src.ui.pause_dialog import PauseDialog
+from src.ui.screens.classify import ClassifyScreen
 from src.ui.screens.docket import _parse_search_date
 from tests.catalog_helpers import FILLED
 
@@ -404,6 +406,39 @@ def test_classify_abort_and_resume(harness: Harness):
     assert "aborted at F000001" in window._status.get()
     screen._on_resume()
     assert "paused at F000001" in window._status.get()
+
+
+@pytest.mark.parametrize("resolution", list(Resolution))
+def test_reopened_classify_screen_fetches_pause_before_resolving(harness: Harness, resolution: Resolution):
+    window = harness.window
+    _ready_to_classify(harness, **{"f1.txt": "unfamiliar text\n"})
+    original = window._classify_screen
+    original._present_pause = lambda: None
+    original._on_start()
+    original._on_step()
+    payload = original._pending
+
+    screen = ClassifyScreen(window._tabs, window, original._classifier)
+    presented = []
+    screen._present_pause = lambda: presented.append(screen._pending)
+    screen.refresh()
+    screen._runs.select_where(lambda r: r.run_id == original._run_id)
+    screen._on_run_selected()
+    assert screen._pending is None
+    assert presented == [], "reopening never continues or presents a pause automatically"
+    screen._on_resolve_pause()
+    assert presented == [payload]
+    assert screen._pending == payload
+
+    following = screen._resolve(resolution)
+    (run,) = screen._classifier.runs(window.session, window.case_id)
+    expected = {
+        Resolution.SKIP: RunStatus.COMPLETE,
+        Resolution.RELOAD: RunStatus.PAUSED,
+        Resolution.ABORT: RunStatus.ABORTED,
+    }
+    assert run.status is expected[resolution]
+    assert following == (payload if resolution is Resolution.RELOAD else None)
 
 
 def _payload(file_id: str = "F000001", reason: PauseReason = PauseReason.NO_RULE_MATCHED) -> PausePayload:

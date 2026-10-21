@@ -169,8 +169,8 @@ class UnknownRunError(ClassifierError):
 
 class RunStateError(ClassifierError):
     """The call does not fit the run's status: ``resolve`` on a run that is
-    not paused, ``step`` on a finished run, ``resume`` on a run that was not
-    aborted."""
+    not paused, ``pending_pause`` on a run that is not paused, ``step`` on a
+    finished run, ``resume`` on a run that was not aborted."""
 
 
 # --------------------------------------------------------------------------- #
@@ -206,6 +206,22 @@ class Classifier(ABC):
             UnknownRunError: No such run.
             SessionExpiredError: ``session`` is not valid.
             StorageError: A file or the proposals store could not be accessed.
+        """
+
+    @abstractmethod
+    def pending_pause(self, session: Session, run_id: str) -> PausePayload:
+        """Return a paused run's payload without advancing or resolving it.
+
+        Available after restarting the application. Implementations may
+        reconstruct the payload from the stored run and current file/rules.
+
+        Raises:
+            RunStateError: The run is not paused.
+            RunStartError: Reconstructing the pause failed the start checklist.
+            UnknownRunError: No such run.
+            UnknownFileError: The paused file is no longer in the case.
+            SessionExpiredError: ``session`` is not valid.
+            StorageError: The run, file or catalog could not be read.
         """
 
     @abstractmethod
