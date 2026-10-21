@@ -275,8 +275,9 @@ class ProductionMailImporter(MailImporter):
         self._auth.current_user(session)
         account = self._require_connected()
         self._cases.get_case(session, case_id)
-        already = self._imported_ids(case_id)
         ids = self._transport.search(_terms(query))
+        self._prune_missing_imports(case_id)
+        already = self._imported_ids(case_id)
         rows = [_summary(self._transport.head(mid), account.email, mid in already) for mid in ids]
         rows.sort(key=_newest_first)
         return rows
@@ -331,6 +332,7 @@ class ProductionMailImporter(MailImporter):
 
     def imported(self, session: Session, case_id: int) -> list[ImportedMessage]:
         self._cases.get_case(session, case_id)
+        self._prune_missing_imports(case_id)
         rows = self._query(f"SELECT {_IMPORT_COLUMNS} FROM mail_imports WHERE case_id = ? ORDER BY id", (case_id,))
         return [_imported_from_row(row) for row in rows]
 
@@ -358,6 +360,13 @@ class ProductionMailImporter(MailImporter):
 
     def _imported_ids(self, case_id: int) -> set[str]:
         return {row[0] for row in self._query("SELECT message_id FROM mail_imports WHERE case_id = ?", (case_id,))}
+
+    def _prune_missing_imports(self, case_id: int) -> None:
+        rows = self._query("SELECT id, files_json FROM mail_imports WHERE case_id = ?", (case_id,))
+        for record_id, files_json in rows:
+            files = json.loads(files_json)
+            if not files or any(not Path(path).is_file() for path in files):
+                self._write("DELETE FROM mail_imports WHERE case_id = ? AND id = ?", (case_id, record_id))
 
     def _is_imported(self, case_id: int, message_id: str) -> bool:
         return bool(self._query("SELECT 1 FROM mail_imports WHERE case_id = ? AND message_id = ?", (case_id, message_id)))

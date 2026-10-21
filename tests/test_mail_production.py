@@ -65,6 +65,8 @@ def test_render_query_gmail_syntax():
     assert '(motion OR "notice of hearing")' in q
     assert "(from:white@example.com OR to:white@example.com)" in q
     assert q.endswith("after:2024/03/01 before:2024/04/01")
+    multiple_addresses = _render_query(_terms(MailQuery(correspondent="a@example.com b@example.com")))
+    assert multiple_addresses == "(from:a@example.com OR to:a@example.com OR from:b@example.com OR to:b@example.com)"
     assert _render_query(_terms(MailQuery(case_number="free text"))) == "free text"
     assert _render_query(_terms(MailQuery())) == ""
 
@@ -177,6 +179,20 @@ def test_failed_message_gets_no_row_and_no_files(importer, tmp_path: Path):
     assert (again.imported, again.failed) == (1, ())
     names = sorted(p.name for p in dest.iterdir())
     assert names == ["2024-03-01 Attachment x.bin", "2024-03-01 Email Inbound broken.pdf", "2024-03-01 Email Inbound fine.pdf"]
+
+
+def test_search_prunes_import_records_when_files_are_missing(importer, tmp_path: Path):
+    imp, _, session, case = importer
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    imp.import_messages(session, case.id, ["ok"], str(dest))
+    record = imp.imported(session, case.id)[0]
+    Path(record.files[0]).unlink()
+
+    results = imp.search(session, case.id, MailQuery(keywords=("fine",)))
+
+    assert len(results) == 1 and not results[0].imported
+    assert imp.imported(session, case.id) == []
 
 
 def test_attachment_failure_removes_partial_files(importer, tmp_path: Path, monkeypatch):
