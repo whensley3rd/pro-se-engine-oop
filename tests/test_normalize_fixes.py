@@ -185,3 +185,85 @@ def test_record_waits_for_another_writer(services, tmp_path, source):
     report = normalizer.normalize(session, case.id, str(source))
     other.close()
     assert report.failed_sources == () and len(normalizer.manifest(session, case.id)) == 1
+
+
+def test_ocr_named_copies_are_ignored(services, source):
+    normalizer, session, case = services
+    (source / "scan_OCR.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+    (source / "scan_ocr.txt").write_text("already extracted")
+    (source / "keep.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+
+    report = normalizer.normalize(session, case.id, str(source))
+
+    assert report.files_copied == 1
+    assert [Path(row.source_path).name for row in normalizer.manifest(session, case.id)] == ["keep.pdf"]
+
+
+def test_manifest_reuses_hash_computed_during_dedup_pass(services, source, monkeypatch):
+    normalizer, session, case = services
+    source_file = source / "source.pdf"
+    source_file.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    original_sha256 = mod._sha256
+    source_hashes = []
+
+    def record_source_hash(path):
+        if path.is_relative_to(source):
+            source_hashes.append(path)
+        return original_sha256(path)
+
+    monkeypatch.setattr(mod, "_sha256", record_source_hash)
+
+    normalizer.normalize(session, case.id, str(source))
+
+    assert source_hashes == [source_file]
+
+
+def test_native_office_email_and_text_files_extract_to_searchable_pdfs(services, source, tmp_path):
+    from docx import Document
+    from openpyxl import Workbook
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    document = Document()
+    document.add_paragraph("DOCX evidence phrase")
+    document.save(source / "evidence.docx")
+
+    workbook = Workbook()
+    workbook.active.title = "Evidence"
+    workbook.active.append(["XLSX evidence phrase"])
+    workbook.save(source / "evidence.xlsx")
+
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+    textbox = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(5), Inches(1))
+    textbox.text = "PPTX evidence phrase"
+    presentation.save(source / "evidence.pptx")
+
+    (source / "evidence.eml").write_text(
+        "From: sender@example.com\n"
+        "To: recipient@example.com\n"
+        "Subject: EML evidence subject\n"
+        "Content-Type: text/plain; charset=utf-8\n\n"
+        "EML evidence phrase",
+        encoding="utf-8",
+    )
+    (source / "evidence.txt").write_text("TXT evidence phrase", encoding="utf-8")
+
+    normalizer, session, case = services
+    report = normalizer.normalize(session, case.id, str(source))
+    rows = _rows_by_name(normalizer, session, case)
+
+    assert report.files_converted == 5 and report.files_unsupported == 0
+    assert report.failed_sources == ()
+    for name, phrase in (
+        ("evidence.docx", "DOCX evidence phrase"),
+        ("evidence.xlsx", "XLSX evidence phrase"),
+        ("evidence.pptx", "PPTX evidence phrase"),
+        ("evidence.eml", "EML evidence phrase"),
+        ("evidence.txt", "TXT evidence phrase"),
+    ):
+        row = rows[name]
+        assert row.last_step is NormalizeStep.CONVERT
+        assert phrase in _pdf_text(Path(row.output_path))
+        assert (tmp_path / "workspace" / case.case_number / "_Intake" / "01_Originals" / "Converted" / name).is_file()
+        assert (source / name).is_file()

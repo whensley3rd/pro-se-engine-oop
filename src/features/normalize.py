@@ -27,11 +27,11 @@ originals are moved into the ``01_Originals`` sub-folders. Images convert
 in parallel, one worker process per CPU, and on Windows the usual Ghostscript
 and Tesseract install folders are added to ``PATH`` when they are missing from
 it. The manifest connection waits up to 5 s on a locked database and syncs at
-``NORMAL``. Dropped: the
-``_OCR`` filename skip and the stem-already-normalized shortcut (idempotence
-is by sha256 only). Changed: office, audio and other non-convertible files
-are recorded with an empty ``output_path`` and counted as unsupported
-instead of being passed through, as the contract specifies.
+``NORMAL``. Office/email/text files are extracted to searchable PDFs without
+an office-suite conversion. OCR-named copies are ignored; idempotence for
+other files is by sha256. Audio and other non-convertible files are recorded
+with an empty ``output_path`` and counted as unsupported instead of being
+passed through, as the contract specifies.
 """
 
 from __future__ import annotations
@@ -39,15 +39,19 @@ from __future__ import annotations
 import csv
 import glob
 import hashlib
+import html.parser
 import os
 import re
 import shutil
 import sqlite3
 import threading
+import time
 import zipfile
 from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 from typing import Callable
 
@@ -76,6 +80,7 @@ _ARCHIVE_EXTS = _ZIP_EXTS | _SEVENZIP_EXTS
 _HEIC_EXTS = frozenset({".heic", ".heif"})
 _IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif", ".gif", ".webp"}) | _HEIC_EXTS
 _TEXT_EXTS = frozenset({".txt", ".md", ".log"})
+_OFFICE_TEXT_EXTS = frozenset({".docx", ".xlsx", ".pptx", ".eml"})
 _PDF_EXT = ".pdf"
 
 _TOOL_PYMUPDF = "pymupdf"
@@ -157,6 +162,7 @@ class _Item:
     step: NormalizeStep = NormalizeStep.FLATTEN     # the step currently working on it
     converted: bool = False
     image_derived: bool = False
+    byte_size: int = 0
 
 
 @dataclass
@@ -166,7 +172,10 @@ class _Plan:
     threshold: int
     new_files: list[tuple[Path, str]] = field(default_factory=list)      # (path, sha256)
     unreadable: list[tuple[Path, str]] = field(default_factory=list)     # (path, error)
+    file_sizes: dict[Path, int] = field(default_factory=dict)
     skipped: int = 0
+    total_bytes: int = 0
+    completed_bytes: int = 0
     pdf_needs_ocr: dict[str, bool] = field(default_factory=dict)         # sha256 -> needs OCR
     needs_ocr_tool: bool = False
     needs_7z: bool = False
@@ -360,13 +369,25 @@ class ProductionNormalizer(Normalizer):
         queue: list[_Item] = []             # archive members waiting their turn
         converting: list[tuple[_Item, Path, Future[None]]] = []     # images in the pool
         pool: ProcessPoolExecutor | None = None
-        finished = 0
-        in_flight = 0
+        finished_bytes = plan.completed_bytes
+        completed_work_bytes = 0
+        started = time.monotonic()
 
         def tick(step: NormalizeStep, current: str) -> None:
             if on_progress:
-                total = finished + in_flight + len(converting) + len(pending) + len(queue)
-                on_progress(Progress(step.value, finished, total, current))
+                remaining_bytes = max(0, plan.total_bytes - finished_bytes)
+                eta = ""
+                if remaining_bytes == 0:
+                    seconds_left = 0
+                elif completed_work_bytes:
+                    seconds_left = round(
+                        (time.monotonic() - started) * remaining_bytes / completed_work_bytes
+                    )
+                else:
+                    seconds_left = None
+                if seconds_left is not None:
+                    eta = f" (~{seconds_left // 60}m {seconds_left % 60}s remaining)"
+                on_progress(Progress(step.value, finished_bytes, plan.total_bytes, f"{current}{eta}".strip()))
 
         def fail(item: _Item, exc: Exception) -> None:
             note = f"{type(exc).__name__}: {exc}"
@@ -374,20 +395,19 @@ class ProductionNormalizer(Normalizer):
             counts.failed.append(item.source_path)
 
         def settle(item: _Item, work: Callable[[], None]) -> None:
-            nonlocal finished, in_flight
+            nonlocal finished_bytes, completed_work_bytes
             try:
                 work()
             except NormalizeAbortedError:
                 raise
             except Exception as exc:  # noqa: BLE001 - a per-file failure never aborts the run
                 fail(item, exc)
-            finished, in_flight = finished + 1, 0
+            finished_bytes += item.byte_size
+            completed_work_bytes += item.byte_size
             tick(NormalizeStep.MANIFEST, item.source_path)
 
         def finish_image() -> None:
-            nonlocal in_flight
             _check_stop(stop)
-            in_flight = 1
             item, pdf, future = converting.pop(0)
 
             def work() -> None:
@@ -408,18 +428,22 @@ class ProductionNormalizer(Normalizer):
                 while converting and converting[0][2].done():
                     finish_image()
                 _check_stop(stop)
-                in_flight = 1
                 if queue:
                     item = queue.pop(0)
                 else:
                     path, sha = pending.pop(0)
                     tick(NormalizeStep.FLATTEN, str(path))
                     try:
-                        item = _Item(str(path), sha, _copy_unique(path, ws.originals))
+                        item = _Item(
+                            str(path), sha, _copy_unique(path, ws.originals),
+                            byte_size=plan.file_sizes[path],
+                        )
                     except StorageError as exc:
                         self._record(case_id, ws, str(path), sha, None, NormalizeStep.FLATTEN, f"copy failed: {exc}", True)
                         counts.failed.append(str(path))
-                        finished, in_flight = finished + 1, 0
+                        finished_bytes += plan.file_sizes[path]
+                        completed_work_bytes += plan.file_sizes[path]
+                        tick(NormalizeStep.MANIFEST, str(path))
                         continue
                 if item.work.suffix.lower() not in _IMAGE_EXTS:
                     settle(item, lambda: self._process(case_id, ws, item, plan, engine, done, counts, queue, tick))
@@ -436,9 +460,9 @@ class ProductionNormalizer(Normalizer):
                     if pdf is not None:
                         pdf.unlink(missing_ok=True)
                     fail(item, exc)
-                    finished += 1
+                    finished_bytes += item.byte_size
+                    completed_work_bytes += item.byte_size
                     tick(NormalizeStep.MANIFEST, item.source_path)
-                in_flight = 0
             while converting:
                 finish_image()
         finally:
@@ -472,7 +496,7 @@ class ProductionNormalizer(Normalizer):
             self._unzip(case_id, ws, item, done, counts, queue)
             return
 
-        if ext in _TEXT_EXTS:     # images arrive here already converted by ``_run``'s pool
+        if ext in _TEXT_EXTS | _OFFICE_TEXT_EXTS:     # images arrive here already converted by ``_run``'s pool
             item.step = NormalizeStep.CONVERT
             tick(item.step, item.source_path)
             pdf = ws.originals / _unique_name(ws.originals, _UNSAFE_NAME_CHARS.sub("_", item.work.stem) + _PDF_EXT)
@@ -617,15 +641,24 @@ def _plan(source: Path, ws: _Workspace, done: set[str], threshold: int, stop: St
     for path in _walk(source, ws.root):
         _check_stop(stop)
         try:
+            size = path.stat().st_size
+        except OSError as exc:
+            plan.unreadable.append((path, str(exc)))
+            continue
+        plan.total_bytes += size
+        try:
             sha = _sha256(path)
         except StorageError as exc:
             plan.unreadable.append((path, str(exc)))
+            plan.completed_bytes += size
             continue
         if sha in seen:
             plan.skipped += 1
+            plan.completed_bytes += size
             continue
         seen.add(sha)
         plan.new_files.append((path, sha))
+        plan.file_sizes[path] = size
         ext = path.suffix.lower()
         if ext in _SEVENZIP_EXTS:
             plan.needs_7z = True
@@ -649,6 +682,8 @@ def _walk(source: Path, workspace: Path) -> list[Path]:
             if not p.is_file() or p.is_symlink():
                 continue
             if p.name.lower() in _SKIP_NAMES or p.suffix.lower() in _SKIP_EXTS:
+                continue
+            if p.stem.lower().endswith("_ocr"):
                 continue
             if workspace in p.parents:
                 continue
@@ -702,6 +737,21 @@ def _check_tools(plan: _Plan) -> _OcrEngine | None:
         import fitz  # noqa: F401
     except ImportError as exc:
         raise ToolUnavailableError(_TOOL_PYMUPDF) from exc
+    native_tools = {
+        ".docx": ("docx", "python-docx"),
+        ".xlsx": ("openpyxl", "openpyxl"),
+        ".pptx": ("pptx", "python-pptx"),
+    }
+    required_native_tools = {
+        native_tools[Path(path).suffix.lower()]
+        for path, _ in plan.new_files
+        if Path(path).suffix.lower() in native_tools
+    }
+    for module, tool in required_native_tools:
+        try:
+            __import__(module)
+        except ImportError as exc:
+            raise ToolUnavailableError(tool) from exc
     if plan.needs_7z:
         try:
             import py7zr  # noqa: F401
@@ -853,7 +903,7 @@ def _extract_archive(archive: Path, dest_dir: Path) -> list[Path]:
 
 
 def _to_pdf(src: Path, dest: Path) -> None:
-    """Image or plain text to PDF. HEIC goes through Pillow; the rest PyMuPDF."""
+    """Convert an image, plain text, or native office document to a PDF."""
     ext = src.suffix.lower()
     if ext in _HEIC_EXTS:
         from PIL import Image
@@ -865,8 +915,90 @@ def _to_pdf(src: Path, dest: Path) -> None:
         return
     import fitz
 
+    if ext in _OFFICE_TEXT_EXTS:
+        text = _extract_native_text(src)
+        with fitz.open(stream=text.encode("utf-8"), filetype="txt") as doc:
+            dest.write_bytes(doc.convert_to_pdf())
+        return
     with fitz.open(src, filetype="txt" if ext in _TEXT_EXTS else None) as doc:
         dest.write_bytes(doc.convert_to_pdf())
+
+
+def _extract_native_text(src: Path) -> str:
+    """Read text from supported office files without first converting them."""
+    ext = src.suffix.lower()
+    if ext == ".docx":
+        from docx import Document
+
+        document = Document(src)
+        parts = [paragraph.text for paragraph in document.paragraphs if paragraph.text]
+        for table in document.tables:
+            parts.extend("\t".join(cell.text for cell in row.cells) for row in table.rows)
+        return "\n".join(parts)
+    if ext == ".xlsx":
+        from openpyxl import load_workbook
+
+        workbook = load_workbook(src, read_only=True, data_only=True)
+        try:
+            parts = []
+            for sheet in workbook.worksheets:
+                parts.append(sheet.title)
+                parts.extend(
+                    "\t".join(str(value) for value in row if value is not None)
+                    for row in sheet.iter_rows(values_only=True)
+                )
+            return "\n".join(parts)
+        finally:
+            workbook.close()
+    if ext == ".pptx":
+        from pptx import Presentation
+
+        presentation = Presentation(src)
+        parts = []
+        for slide in presentation.slides:
+            for shape in slide.shapes:
+                if shape.has_text_frame and shape.text:
+                    parts.append(shape.text)
+                if shape.has_table:
+                    parts.extend(
+                        "\t".join(cell.text for cell in row.cells)
+                        for row in shape.table.rows
+                    )
+        return "\n".join(parts)
+    if ext == ".eml":
+        with src.open("rb") as message_file:
+            message = BytesParser(policy=policy.default).parse(message_file)
+        headers = [
+            f"{name}: {message.get(name, '')}"
+            for name in ("From", "To", "Date", "Subject")
+            if message.get(name)
+        ]
+        body = message.get_body(preferencelist=("plain", "html"))
+        if body is not None:
+            content = body.get_content()
+            if body.get_content_subtype() == "html":
+                parser = _HTMLTextParser()
+                parser.feed(content)
+                content = parser.text()
+            if content:
+                headers.append(content)
+        return "\n".join(headers)
+    raise ValueError(f"unsupported native text format: {ext}")
+
+
+class _HTMLTextParser(html.parser.HTMLParser):
+    """Collect readable text from an HTML-only email body."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        if data.strip():
+            self._parts.append(data.strip())
+
+    def text(self) -> str:
+        return "\n".join(self._parts)
 
 
 def _append_csv(path: Path, row: dict[str, str]) -> None:

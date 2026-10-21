@@ -178,14 +178,14 @@ def test_zip_members_are_extracted_flat_and_nested_archives_followed(services, s
 
 def test_unsupported_type_has_no_output(services, source, tmp_path):
     normalizer, session, case = services
-    (source / "notes.docx").write_bytes(b"PK\x03\x04 not really")
+    (source / "notes.rtf").write_bytes(b"{\\rtf1 not supported}")
     report = normalizer.normalize(session, case.id, str(source))
     assert report.files_unsupported == 1 and report.files_skipped == 0 and report.failed_sources == ()
     (row,) = normalizer.manifest(session, case.id)
     assert row.output_path == "" and row.output_sha256 == ""
     assert row.last_step is NormalizeStep.FLATTEN
-    assert "unsupported type .docx" in row.notes
-    assert (tmp_path / "workspace" / case.case_number / "_Intake" / "01_Originals" / "notes.docx").is_file()
+    assert "unsupported type .rtf" in row.notes
+    assert (tmp_path / "workspace" / case.case_number / "_Intake" / "01_Originals" / "notes.rtf").is_file()
     assert list(Path(report.normalized_root).iterdir()) == []
 
 
@@ -307,5 +307,8 @@ def test_progress_totals_never_dip(services, source):
         (source / f"{i}.txt").write_bytes(f"file {i}\n".encode())
     ticks = []
     normalizer.normalize(session, case.id, str(source), on_progress=ticks.append)
-    assert {t.total for t in ticks} == {3}
-    assert ticks[-1].done == 3 and ticks[-1].phase == NormalizeStep.MANIFEST.value
+    total_bytes = sum(path.stat().st_size for path in source.iterdir())
+    assert {tick.total for tick in ticks} == {total_bytes}
+    assert [tick.done for tick in ticks] == sorted(tick.done for tick in ticks)
+    assert ticks[-1].done == total_bytes and ticks[-1].phase == NormalizeStep.MANIFEST.value
+    assert ticks[-1].current.endswith("(~0m 0s remaining)")
