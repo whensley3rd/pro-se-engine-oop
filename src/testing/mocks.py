@@ -56,6 +56,7 @@ from contracts import (
     INTAKE_PHASE_WALK,
     MAIL_PHASE_FETCH,
     MAIL_PHASE_WRITE,
+    PASS_THROUGH_EXTENSIONS,
     FORMS_PHASE_DOCUMENT,
     FORMS_PHASE_LISTING,
     MAX_REQUIRED_TERMS,
@@ -125,6 +126,7 @@ from contracts import (
     IncompleteCollectionError,
     PortalError,
     InvalidSettingsError,
+    LastMailSearch,
     LogAction,
     MailAccount,
     MailImporter,
@@ -466,11 +468,11 @@ class MockFileIntake(FileIntake):
 # --- the only disk reads in src/ui/ ------------------------------------------ #
 
 _EXTENSION_MEDIA: dict[str, Medium] = {
-    **dict.fromkeys((".txt", ".md", ".rtf", ".doc", ".docx"), Medium.TEXT_DOC),
+    **dict.fromkeys((".txt", ".md", ".rtf", ".doc", *PASS_THROUGH_EXTENSIONS), Medium.TEXT_DOC),
     **dict.fromkeys((".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic"), Medium.IMAGE),
     **dict.fromkeys((".mp4", ".mov", ".avi", ".mkv", ".m4v", ".wmv"), Medium.VIDEO),
     **dict.fromkeys((".mp3", ".m4a", ".wav", ".aac", ".ogg", ".amr", ".flac"), Medium.AUDIO),
-    **dict.fromkeys((".csv", ".vcf", ".ics", ".eml", ".msg", ".json"), Medium.NATIVE_EXPORT),
+    **dict.fromkeys((".csv", ".vcf", ".ics", ".msg", ".json"), Medium.NATIVE_EXPORT),
 }
 _PDF_MAGIC = b"%PDF"
 _PDF_TEXT_MARKER = b"/Font"
@@ -523,11 +525,12 @@ def _detect_medium(path: Path) -> tuple[Medium, str]:
 # Normalize (Phase 0)
 # --------------------------------------------------------------------------- #
 
-_CONVERTIBLE = (".txt", ".md", ".csv", ".log", ".rtf", ".doc", ".docx", ".eml", ".json", ".html", ".htm")
+_CONVERTIBLE = (".txt", ".md", ".csv", ".log", ".rtf", ".doc", ".json", ".html", ".htm")
 
 
 class MockNormalizer(Normalizer):
-    """Phase 0 stand-in. PDFs are copied unchanged (``FLATTEN``); text-like
+    """Phase 0 stand-in. PDFs and ``PASS_THROUGH_EXTENSIONS`` files are copied
+    unchanged (``FLATTEN``); other text-like
     files are wrapped in a one-page PDF (``CONVERT``); nothing is OCRed and no
     archive is extracted (archives are recorded as failed sources, other
     types as unsupported). Output goes under the case's ``workspace_path``
@@ -562,15 +565,18 @@ class MockNormalizer(Normalizer):
             raise StorageError(str(exc)) from exc
         paths = _walk(source)
         total = len(paths)
+        sizes = [p.stat().st_size for p in paths]
+        total_bytes = sum(sizes)
         manifest = self._manifests.setdefault(case_id, [])
         known = {m.source_sha256 for m in manifest}
-        copied = converted = skipped = unsupported = 0
+        copied = converted = skipped = unsupported = passed = 0
         failed: list[str] = []
         for i, path in enumerate(paths):
             if stop and stop():
                 raise NormalizeAbortedError()
+            done_bytes = sum(sizes[:i])
             if on_progress:
-                on_progress(Progress(NormalizeStep.FLATTEN.value, i, total, str(path)))
+                on_progress(Progress(NormalizeStep.FLATTEN.value, i, total, str(path), done_bytes, total_bytes))
             sha = _sha256(path)
             if sha in known:
                 skipped += 1
@@ -579,9 +585,12 @@ class MockNormalizer(Normalizer):
             if ext == ".pdf":
                 data, step = _read_bytes(path), NormalizeStep.FLATTEN
                 copied += 1
+            elif ext in PASS_THROUGH_EXTENSIONS:
+                data, step = _read_bytes(path), NormalizeStep.FLATTEN
+                passed += 1
             elif ext in _CONVERTIBLE:
                 if on_progress:
-                    on_progress(Progress(NormalizeStep.CONVERT.value, i, total, str(path)))
+                    on_progress(Progress(NormalizeStep.CONVERT.value, i, total, str(path), done_bytes, total_bytes))
                 text = _read_bytes(path).decode("utf-8", "replace")
                 data, step = _simple_pdf(text.splitlines() or [""]), NormalizeStep.CONVERT
                 converted += 1
@@ -595,12 +604,13 @@ class MockNormalizer(Normalizer):
                 manifest.append(ManifestEntry(str(path), sha, "", "", NormalizeStep.FLATTEN, _now(), note))
                 known.add(sha)
                 continue
-            out_path = (out_root / f"{sha[:12]}_{path.stem}.pdf").resolve()
+            suffix = ext if ext in PASS_THROUGH_EXTENSIONS else ".pdf"
+            out_path = (out_root / f"{sha[:12]}_{path.stem}{suffix}").resolve()
             _write_bytes(out_path, data)
             manifest.append(ManifestEntry(str(path), sha, str(out_path), _digest(data), step, _now()))
             known.add(sha)
             if on_progress:
-                on_progress(Progress(NormalizeStep.MANIFEST.value, i + 1, total, str(path)))
+                on_progress(Progress(NormalizeStep.MANIFEST.value, i + 1, total, str(path), done_bytes + sizes[i], total_bytes))
         return NormalizeReport(
             case_id=case_id,
             source_root=str(source.resolve()),
@@ -614,6 +624,7 @@ class MockNormalizer(Normalizer):
             files_skipped=skipped,
             files_unsupported=unsupported,
             failed_sources=tuple(failed),
+            files_passed_through=passed,
         )
 
     def manifest(self, session: Session, case_id: int) -> list[ManifestEntry]:
@@ -2329,6 +2340,7 @@ class MockMailImporter(MailImporter):
         self._mailbox = mailbox
         self._account: MailAccount | None = None
         self._imported: dict[int, list[ImportedMessage]] = {}
+        self._last_search: dict[int, LastMailSearch] = {}
 
     def _connected(self, session: Session) -> MailAccount:
         self._auth.current_user(session)
@@ -2390,6 +2402,7 @@ class MockMailImporter(MailImporter):
         rows = [m for m in self._mailbox.messages() if self._matches(query, m)]
         rows.sort(key=lambda m: (m.sent_at is None, -m.sent_at.timestamp() if m.sent_at else 0.0))
         cap = query.max_results or 100
+        self._last_search[case_id] = LastMailSearch(query, _now())
         return [
             MailSummary(
                 m.message_id,
@@ -2479,6 +2492,19 @@ class MockMailImporter(MailImporter):
         self._auth.current_user(session)
         self._cases.get_case(session, case_id)
         return list(self._imported.get(case_id, []))
+
+    def prune_missing(self, session: Session, case_id: int) -> int:
+        self._auth.current_user(session)
+        self._cases.get_case(session, case_id)
+        ledger = self._imported.get(case_id, [])
+        kept = [m for m in ledger if any(Path(f).exists() for f in m.files)]
+        self._imported[case_id] = kept
+        return len(ledger) - len(kept)
+
+    def last_search(self, session: Session, case_id: int) -> LastMailSearch | None:
+        self._auth.current_user(session)
+        self._cases.get_case(session, case_id)
+        return self._last_search.get(case_id)
 
 
 # --------------------------------------------------------------------------- #

@@ -810,8 +810,30 @@ def test_mail_connect_search_import(harness: Harness):
 
     screen._on_import()
     assert "0 imported, 1 skipped" in window._status.get()
+
+    screen._on_prune()
+    assert "still has its files" in window._status.get()
+    for f in (dest / "m1").iterdir():
+        f.unlink()
+    screen._on_prune()
+    assert "Forgot 1 import(s)" in window._status.get()
+    assert screen._imported.rows() == []
+
+    screen._case_number.set("")
+    screen.refresh()
+    assert screen._case_number.get() == "20-CVD-6144"
+    assert screen._after.get() == datetime.now(timezone.utc).date().isoformat()
     screen._on_disconnect()
     assert "Disconnected" in window._status.get()
+
+
+def test_progress_time_left_from_bytes():
+    from src.ui.screens.base import _time_left
+
+    assert _time_left(10.0, 0, 0) == ""
+    assert _time_left(10.0, 0, 100) == ""
+    assert _time_left(10.0, 100, 100) == ""
+    assert _time_left(30.0, 25, 100) == " (~1m 30s remaining)"
 
 
 # --------------------------------------------------------------------------- #
