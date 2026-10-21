@@ -182,6 +182,17 @@ class Classifier(ABC):
     """Drives one classification run at a time per case, pausing on unknowns."""
 
     @abstractmethod
+    def pause(self, session: Session, run_id: str) -> PausePayload:
+        """Read the current pause without resolving it.
+
+        Raises:
+            RunStateError: The run is not paused.
+            UnknownRunError: No such run.
+            SessionExpiredError: The session is invalid.
+            StorageError: The run could not be read.
+        """
+
+    @abstractmethod
     def start(self, session: Session, case_id: int, file_ids: Sequence[str] | None = None) -> ClassifierRun:
         """Create a run over ``file_ids`` (or every ``QUEUED`` file in the
         case when ``None``). Runs the start checklist and reads no file.

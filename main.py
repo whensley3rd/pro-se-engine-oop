@@ -90,6 +90,7 @@ def main(argv: list[str] | None = None) -> None:
         intake=services.intake,
         normalizer=services.normalizer,
         classifier=services.classifier,
+        rule_authoring=services.rule_authoring,
         review=services.review,
         docket=services.docket,
         docket_worker=services.docket_worker,

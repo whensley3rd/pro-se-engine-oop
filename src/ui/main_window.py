@@ -36,6 +36,7 @@ from contracts import (
 )
 
 from src.ui.errors import describe_error
+from contracts.rule_authoring import RuleAuthoring
 from src.ui.screens import (
     ClassifyScreen,
     DocketScreen,
@@ -62,6 +63,7 @@ class MainWindow:
         title: Window title.
         session: Start signed in with this session instead of showing the
             login screen (``main.py --no-login``).
+        rule_authoring: Optional click-to-rule editor for eligible classifier pauses.
     """
 
     def __init__(
@@ -80,11 +82,13 @@ class MainWindow:
         title: str = "Pro Se Engine",
         docket_worker: DocketWorker | None = None,
         session: Session | None = None,
+        rule_authoring: RuleAuthoring | None = None,
     ) -> None:
         self._auth = authenticator
         self._cases = cases
         self._intake = intake
         self._docket_worker = docket_worker
+        self._rule_authoring = rule_authoring
         self._closing = False
         self._services = {
             "normalizer": normalizer,
@@ -243,6 +247,8 @@ class MainWindow:
         service = self._services[key]
         if service is not None and key == "docket":
             return self._add_screen(screen_type(self._tabs, self, service, worker=self._docket_worker))
+        if service is not None and key == "classifier":
+            return self._add_screen(screen_type(self._tabs, self, service, rule_authoring=self._rule_authoring))
         return None if service is None else self._add_screen(screen_type(self._tabs, self, service))
 
     def _add_screen(self, screen: Screen) -> Screen:

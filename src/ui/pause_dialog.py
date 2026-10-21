@@ -2,8 +2,8 @@
 
 Shows one ``PausePayload`` in the order SCANNER_OPERATING_RULES section 3
 prescribes and offers exactly the three resolutions of section 4 that a
-human may answer from here: Skip, Reload, Abort. Rule authoring is not a
-resolution; it happens elsewhere and the human then answers Reload.
+human may answer from here: Skip, Reload, Abort. An optional rule editor is
+not a resolution; after closing it, the human must still answer Reload.
 
 The dialog never continues on its own: closing the window resolves nothing
 and leaves the run paused, and a resolution that pauses the run again simply
@@ -47,9 +47,14 @@ class PauseDialog(tk.Toplevel):
     and returns the next payload to show, or ``None`` when the run moved on
     (complete, aborted) or the caller wants the dialog closed."""
 
-    def __init__(self, parent: tk.Misc, payload: PausePayload, resolve: Resolver) -> None:
+    def __init__(
+        self, parent: tk.Misc, payload: PausePayload, resolve: Resolver,
+        author: Callable[[tk.Misc], None] | None = None,
+    ) -> None:
         super().__init__(parent)
         self._resolve = resolve
+        self._author = author
+        self._editing = False
         self.payload = payload
         self.left_paused = False
         self.title("Classifier paused")
@@ -109,6 +114,9 @@ class PauseDialog(tk.Toplevel):
             button = ttk.Button(buttons, text=label, command=lambda r=resolution: self.choose(r))
             button.grid(row=0, column=column, padx=(8, 0))
             self._buttons.append(button)
+        self._author_button = ttk.Button(buttons, text="Create rule...", command=self.author_rule)
+        if self._author is not None:
+            self._author_button.grid(row=1, column=0, sticky="w", pady=(8, 0))
 
     @staticmethod
     def _row(parent: ttk.Frame, row: int, label: str) -> ttk.Label:
@@ -143,10 +151,34 @@ class PauseDialog(tk.Toplevel):
         )
         self._hints.fill(p.hints, lambda h: (h.feature, ", ".join(h.doc_types)))
         self._reason.configure(text=describe_reason(p))
+        self._author_button.configure(
+            state="normal" if p.reason in (PauseReason.NO_RULE_MATCHED, PauseReason.INCOMPLETE) else "disabled",
+        )
+
+    def author_rule(self) -> None:
+        if self._author is None or self._editing or self.payload.reason not in (
+            PauseReason.NO_RULE_MATCHED, PauseReason.INCOMPLETE,
+        ):
+            return
+        self._editing = True
+        for button in self._buttons:
+            button.configure(state="disabled")
+        self._author_button.configure(state="disabled")
+        try:
+            self._author(self)
+        finally:
+            self._editing = False
+            if self.winfo_exists():
+                for button in self._buttons:
+                    button.configure(state="normal")
+                self.render(self.payload)
+                self.grab_set()
 
     # --- the only three ways out that resolve anything ---------------------- #
 
     def choose(self, resolution: Resolution) -> None:
+        if self._editing:
+            return
         following = self._resolve(resolution)
         if following is None:
             self.destroy()
@@ -155,6 +187,8 @@ class PauseDialog(tk.Toplevel):
 
     def leave_paused(self) -> None:
         """Close without resolving; the run stays paused."""
+        if self._editing:
+            return
         self.left_paused = True
         self.destroy()
 

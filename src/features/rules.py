@@ -115,9 +115,15 @@ class ProductionRuleLibrary(RuleLibrary):
         self._intake = intake
         self._registry = registry
         self._vocabulary = vocabulary
+        self._click_ready: set[tuple[int, str, int]] = set()
         try:
             self._db = sqlite3.connect(str(db_path))
             self._db.executescript(CATALOG_SCHEMA)
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS catalog_click_authoring ("
+                "case_id INTEGER NOT NULL, rule_id TEXT NOT NULL, version INTEGER NOT NULL,"
+                "PRIMARY KEY (case_id, rule_id, version))"
+            )
         except sqlite3.Error as exc:
             raise StorageError(str(exc)) from exc
 
@@ -232,6 +238,12 @@ class ProductionRuleLibrary(RuleLibrary):
         current = versions[-1]
         if current.status is not RuleStatus.DRAFT:
             raise RuleStateError(rule_id)
+        prerequisite = self._query(
+            "SELECT 1 FROM catalog_click_authoring WHERE case_id = ? AND rule_id = ? AND version = ?",
+            (case_id, rule_id, current.version),
+        )
+        if prerequisite and (case_id, rule_id, current.version) not in self._click_ready:
+            raise RuleStateError(rule_id)
         stamp = now().isoformat()
         try:
             with self._db:
@@ -276,6 +288,26 @@ class ProductionRuleLibrary(RuleLibrary):
     # ------------------------------------------------------------------ #
     # Private: validation
     # ------------------------------------------------------------------ #
+
+    def _register_click_version(self, case_id: int, rule_id: str, version: int) -> None:
+        self._write(
+            "INSERT INTO catalog_click_authoring (case_id, rule_id, version) VALUES (?, ?, ?)",
+            (case_id, rule_id, version),
+        )
+
+    def _set_click_ready(self, case_id: int, rule_id: str, version: int, ready: bool) -> None:
+        key = case_id, rule_id, version
+        if ready:
+            self._click_ready.add(key)
+        else:
+            self._click_ready.discard(key)
+
+    def _record_click_authored(self, session: Session, case_id: int, file_id: str, rule: Rule, actor: str) -> None:
+        self._auth.current_user(session)
+        insert_decision(
+            self._db, case_id, file_id, LogAction.RULE_AUTHORED_CLICK, "", RuleStatus.DRAFT.value,
+            "", actor, rule.rule_id, rule.version,
+        )
 
     def _allowed(self, session: Session, case_id: int) -> AllowedCheck:
         values: dict[str, set[str]] = {}

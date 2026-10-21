@@ -26,6 +26,7 @@ from contracts import (
     Normalizer,
     Notifier,
     ProposalReview,
+    RuleAuthoring,
     SetupChecker,
     UserAuthenticator,
 )
@@ -45,6 +46,7 @@ from src.features import (
     ProductionNotifier,
     ProductionProposalReview,
     ProductionRuleLibrary,
+    ProductionRuleAuthoring,
     ProductionSetupChecker,
     ProductionVocabulary,
     BackgroundDocketWorker,
@@ -64,6 +66,7 @@ from src.testing.mocks import (
     MockNotifier,
     MockOutbox,
     MockPortal,
+    MockRuleAuthoring,
     MockSetupChecker,
     build_mock_catalog,
 )
@@ -106,6 +109,7 @@ class Services:
     setup: SetupChecker | None = None
     notifier: Notifier | None = None
     docket_worker: DocketWorker | None = None
+    rule_authoring: RuleAuthoring | None = None
 
 
 def build_mock() -> Services:
@@ -158,6 +162,7 @@ def build_mock() -> Services:
         intake=intake,
         normalizer=MockNormalizer(auth, cases, workspace),
         classifier=classifier,
+        rule_authoring=MockRuleAuthoring(auth, cases, intake, _registry, _vocabulary, _rules, classifier),
         review=review,
         docket=docket,
         docket_worker=BackgroundDocketWorker(lambda: nullcontext(docket)),
@@ -203,6 +208,7 @@ def build_production(
     registry = ProductionDocTypeRegistry(auth, data_dir / "doc_types", vocabulary_csv)
     vocabulary = ProductionVocabulary(db_path, auth, cases, vocabulary_csv)
     rules = ProductionRuleLibrary(db_path, auth, cases, intake, registry, vocabulary)
+    classifier = ProductionClassifier(db_path, auth, cases, intake, registry, rules, vocabulary)
     docket = ProductionDocketSearcher(db_path, auth, cases, cdp_url=cdp_url)
     notifier = ProductionNotifier(db_path, auth)
     scheduler = ProductionDocketScheduler(db_path, auth, cases, docket, _WallClock())
@@ -211,7 +217,8 @@ def build_production(
         cases=cases,
         intake=intake,
         normalizer=ProductionNormalizer(db_path, auth, cases, workspace_root),
-        classifier=ProductionClassifier(db_path, auth, cases, intake, registry, rules, vocabulary),
+        classifier=classifier,
+        rule_authoring=ProductionRuleAuthoring(auth, cases, intake, registry, vocabulary, rules, classifier),
         review=ProductionProposalReview(db_path, auth, cases, intake, registry, vocabulary),
         docket=docket,
         docket_worker=build_docket_worker(db_path, cdp_url=cdp_url),

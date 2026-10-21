@@ -19,6 +19,7 @@ from src.features.notify import ProductionNotifier
 from src.features.proposals import ProductionProposalReview
 from src.features.registry import ProductionDocTypeRegistry
 from src.features.rules import ProductionRuleLibrary
+from src.features.rule_authoring import ProductionRuleAuthoring
 from src.features.schedule import ProductionDocketScheduler
 from src.features.vocabulary import ProductionVocabulary
 
@@ -37,6 +38,7 @@ __all__ = [
     "ProductionNotifier",
     "ProductionProposalReview",
     "ProductionRuleLibrary",
+    "ProductionRuleAuthoring",
     "ProductionSetupChecker",
     "ProductionVocabulary",
 ]
