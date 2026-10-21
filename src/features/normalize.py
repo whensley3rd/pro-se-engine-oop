@@ -444,9 +444,13 @@ class ProductionNormalizer(Normalizer):
         finally:
             # On abort, conversions not yet started are cancelled and running
             # ones waited for. Their files stay in 01_Originals with no
-            # manifest row, so a re-run processes them again by sha256.
+            # manifest row, so a re-run processes them again by sha256; the
+            # placeholders of cancelled or failed conversions are removed.
             if pool is not None:
                 pool.shutdown(wait=True, cancel_futures=True)
+            for _, pdf, future in converting:
+                if future.cancelled() or (future.done() and future.exception() is not None):
+                    pdf.unlink(missing_ok=True)
 
     def _process(
         self,

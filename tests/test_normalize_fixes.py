@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from concurrent.futures import Future
 from pathlib import Path
 
 import pytest
 
-from contracts import NormalizeStep
+from contracts import NormalizeAbortedError, NormalizeStep
 from src.features import normalize as mod
 from tests.test_normalize_production import _image_with_text, _pdf_text, _rows_by_name, services, source  # noqa: F401
 
@@ -43,10 +44,37 @@ def test_images_convert_in_a_pool_sized_by_cpu_count(services, source, monkeypat
     assert all(r.last_step is NormalizeStep.OCR for r in rows)
 
 
+class _HeldPool:
+    """Stands in for the process pool: a conversion reports not done until
+    its result is asked for, then runs inline. Makes ordering deterministic."""
+
+    def __init__(self, max_workers=None):
+        pass
+
+    def submit(self, fn, *args):
+        future: Future = Future()
+        real_result = future.result
+
+        def result(timeout=None):
+            if not future.done():
+                try:
+                    future.set_result(fn(*args))
+                except Exception as exc:  # noqa: BLE001 - handed to the caller like a real pool
+                    future.set_exception(exc)
+            return real_result(timeout)
+
+        future.result = result
+        return future
+
+    def shutdown(self, wait=True, cancel_futures=False):
+        pass
+
+
 @needs_tesseract
-def test_pending_conversion_name_is_not_reused_by_a_later_copy(services, source, tmp_path):
+def test_pending_conversion_name_is_not_reused_by_a_later_copy(services, source, tmp_path, monkeypatch):
     import fitz
 
+    monkeypatch.setattr(mod, "ProcessPoolExecutor", _HeldPool)
     normalizer, session, case = services
     (source / "1").mkdir()
     (source / "2").mkdir()
@@ -63,6 +91,26 @@ def test_pending_conversion_name_is_not_reused_by_a_later_copy(services, source,
     originals = tmp_path / "workspace" / case.case_number / "_Intake" / "01_Originals"
     assert "text layer" in _pdf_text(originals / "a_0001.pdf")                 # the flattened copy, not overwritten
     assert sorted(p.name for p in (originals / "Scanned").iterdir()) == ["a.pdf"]  # the converted image
+
+
+@needs_tesseract
+def test_abort_removes_placeholders_of_cancelled_conversions(services, source, tmp_path, monkeypatch):
+    class CancellingPool(_HeldPool):
+        def submit(self, fn, *args):
+            future: Future = Future()
+            future.cancel()
+            return future
+
+    monkeypatch.setattr(mod, "ProcessPoolExecutor", CancellingPool)
+    normalizer, session, case = services
+    _image_with_text(source / "a.png")
+    _image_with_text(source / "b.png")
+    checks = iter([False, False, False])    # pre-flight x2, submit a.png, then abort before finishing it
+    with pytest.raises(NormalizeAbortedError):
+        normalizer.normalize(session, case.id, str(source), stop=lambda: next(checks, True))
+    originals = tmp_path / "workspace" / case.case_number / "_Intake" / "01_Originals"
+    assert [p.name for p in originals.iterdir() if p.is_file() and p.stat().st_size == 0] == []
+    assert normalizer.manifest(session, case.id) == []
 
 
 @needs_tesseract
