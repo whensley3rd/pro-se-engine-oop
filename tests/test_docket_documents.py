@@ -817,6 +817,85 @@ def test_viewer_parts_follow_the_portal_rule_for_current_and_older_versions(port
     assert viewers["x"]["event_name"] == "Order" and viewers["x"]["doc_type"] == "Public"
 
 
+
+# Shape of 20CVD006144-590 (live, read-only, 2026-10-20): a hearing row has one
+# icon that opens the document selector; its documents are event.Event.Documents.
+_HEARING_CASE = """<md-card><md-toolbar id="case-events" class="roa-section-header"></md-toolbar><md-card-content>
+  <div class="roa-event-info-event">10/10/2025<img data-kind="filing" title="A document is available. Click here to view the document."
+    ng-click="$scope.onLaunchDocumentViewerEvent(intent, doc, version, {contextType: 'event', context: event})">
+    <div>Order</div><div>Index # 1</div></div>
+</md-card-content></md-card>
+<md-card><md-toolbar id="hearings" class="roa-section-header"></md-toolbar><md-card-content>
+  <div class="roa-pad-0 roa-event-info roa-event-info-hearing-event"><div>01/07/2026</div>
+    <img data-kind="hearing" class="roa-icon roa-clickable" ng-click="$scope.onLaunchDocumentSelectorEvent(event)"
+      title="Documents are available. Click here to view the documents." role="button">
+    <div>Calendar Setting Conference (11:00 AM) (Judicial Officer: CULLER, JENA P)</div>
+    <div>RULE 60 MOTION</div></div>
+</md-card-content></md-card><script>
+const hdoc=(id, n)=>({DocumentID:id, DocumentName:'AOC-G-141 notice of hearing', NotForPublicViewFlag:'0',
+  DocumentTypeID:{CodeID:'6', Description:'Forms'},
+  DocumentVersion:{IsCurrentVersion:false, EncryptedDocumentVersionID:'OLDVER'+n},
+  DocumentVersions:[{DocumentVersionID:'95'+n, IsCurrentVersion:true, EncryptedDocumentVersionID:'VER'+n,
+    DocumentFragments:[{EncryptedDocumentFragmentID:'HFRAG'+n}]}],
+  ParentLinks:[{DocumentID:id, ParentID:'35737118', ParentTypeID:'1', NodeID:'101060002'},
+               {DocumentID:id, ParentID:'1129878580', ParentTypeID:'3', NodeID:null}]});
+const hearing={DocumentCount:HEARING_COUNT, Documents:[], Event:{TypeId:{Description:'Calendar Setting Conference'},
+  Documents:[hdoc('49586045', 1), hdoc('49586047', 2)]}};
+const fdoc={DocumentID:'7', DocumentName:'order.pdf', DocumentTypeID:{CodeID:'1', Description:'Public'},
+  ParentLinks:[{ParentTypeID:'1', ParentID:'35737118', NodeID:'101060002'}]};
+const fver={IsCurrentVersion:true, DocumentFragments:[{EncryptedDocumentFragmentID:'EFRAG'}]};
+const filing={Event:{TypeId:{Description:'Order'}}};
+const scopes={hearing:{event:hearing},
+  filing:{event:filing, $eval:k=>({intent:1, doc:fdoc, version:fver, event:filing})[k]}};
+window.angular={element:el=>({scope:()=>scopes[el.dataset && el.dataset.kind] || null})};
+</script>"""
+
+
+def test_hearing_documents_behind_the_selector_icon_are_each_discovered(portal):
+    """Issue #61: event documents were found, hearing documents were not."""
+    from src.features._docket_documents import _DOCUMENTS_JS
+    portal._page.set_content(_HEARING_CASE.replace("HEARING_COUNT", "2"))
+    events = portal._page.evaluate(_DOCUMENTS_JS, {"section": "#case-events", "stamp": "t"})
+    hearings = portal._page.evaluate(_DOCUMENTS_JS, {"section": "#hearings", "stamp": "t"})
+    assert len(events["documents"]) == 1 and events["advertised"] == 1
+    docs = hearings["documents"]
+    assert hearings["advertised"] == 2 and len(docs) == 2
+    assert {d["section"] for d in docs} == {"#hearings"}
+    assert [d["viewer"]["document_id"] for d in docs] == ["HFRAG1", "HFRAG2"]  # the current version, not DocumentVersion
+    assert all(d["viewer"]["is_version_id"] is False and d["viewer"]["case_id"] == "35737118"
+               and d["viewer"]["node_id"] == "101060002" and d["viewer"]["event_name"] == "Calendar Setting Conference"
+               for d in docs)
+    assert [(d["event_date"], d["event_type"], d["event_officer"]) for d in docs] == [
+        ("01/07/2026", "Calendar Setting Conference (11:00 AM)", "CULLER, JENA P")] * 2
+    assert len({_identity(d) for d in docs}) == 2 and all(_identity(d) for d in docs)
+    uncertain = []
+    found = list(_DocumentBrowser._documents(hearings, "#hearings", 1, uncertain, "https://x/Portal", "20CVD006144-590"))
+    assert uncertain == [] and [d.section for d in found] == ["#hearings"] * 2
+    assert all("documentID=HFRAG" in d.viewer_url for d in found)
+
+
+def test_hearing_that_advertises_more_documents_than_it_holds_is_incomplete(portal):
+    from src.features._docket_documents import _DOCUMENTS_JS
+    portal._page.set_content(_HEARING_CASE.replace("HEARING_COUNT", "3"))
+    hearings = portal._page.evaluate(_DOCUMENTS_JS, {"section": "#hearings", "stamp": "t"})
+    uncertain = []
+    assert len(list(_DocumentBrowser._documents(hearings, "#hearings", 1, uncertain))) == 2
+    assert uncertain[0][2] == "advertised_document_control_missing"
+
+
+def test_hearing_documents_are_saved_under_hearings_notices_and_orders(portal, server, tmp_path):
+    from src.features._docket_files import _FilingBatch
+    base, original, calls = server
+    portal._ctx.add_cookies([{"name": "portal", "value": "authenticated", "url": base}])
+    portal._page.goto(base + "/Portal/Home/WorkspaceMode")  # the viewer address is built from the page's origin
+    portal._page.set_content(_HEARING_CASE.replace("HEARING_COUNT", "2"))
+    batch = _FilingBatch(); batch.process(portal, "20CVD006144-590", tmp_path / "CaseFiles")
+    result = batch.report()
+    assert result.complete and result.saved == 3 and result.failed == 0
+    assert len(list(tmp_path.glob("CaseFiles/**/Hearings/Notices & Orders/*.pdf"))) == 2
+    assert len(list(tmp_path.glob("CaseFiles/**/Case Events/*.pdf"))) == 1
+    assert sum("documentID=HFRAG" in c for c in calls) == 2
+
 class _FakeResponse:
     def __init__(self, status, content_type, body=b"%PDF-1.4 x"):
         self.status, self.headers, self._body = status, {"content-type": content_type}, body
