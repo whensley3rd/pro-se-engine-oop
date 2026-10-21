@@ -104,6 +104,23 @@ def test_popup_redirect_download_watcher_registered_before_click_and_keeps_user_
     assert not user_tab.is_closed() and set(portal._ctx.pages) == {portal._page, user_tab}
 
 
+def test_docket_print_captures_only_its_own_popup(portal, monkeypatch):
+    page = portal._page
+    page.set_content('<button onclick="window.open(\'about:blank#case-print\')">Print</button>')
+    unrelated = []
+
+    class Control:
+        def click(self):
+            unrelated.append(portal._ctx.new_page())
+            page.locator("button").click()
+
+    monkeypatch.setattr(portal, "_print_control", lambda target: Control())
+    monkeypatch.setattr(portal, "_pdf_via_cdp", lambda target: target.url.encode())
+    assert portal._do_print_docket("C1") == b"about:blank#case-print"
+    assert not unrelated[0].is_closed()
+    assert set(portal._ctx.pages) == {page, unrelated[0]}
+
+
 @pytest.mark.parametrize("path,body_error,source_closed,saved", [
     ("/document/original", "Protocol error (Network.getResponseBody): No resource with given identifier found", False, 1),
     ("/document/original", "Protocol error (Network.getResponseBody): No data found for resource", False, 1),
@@ -498,6 +515,7 @@ def test_attorney_bar_search_two_party_pages_inner_pages_downloads_all_originals
     parties[0] = party("0", [entry(0), entry(1)], [entry(2)])
     load(portal._page, [parties[:10], parties[10:]])
     portal.connect = lambda on_captcha: None
+    portal._case_portal = None  # this test supplies one synthetic page, not a CDP browser
     portal.close = lambda: None
     def search(params, on_progress=None, stop=None):
         assert params.bar_number == "12345" and not params.case_number

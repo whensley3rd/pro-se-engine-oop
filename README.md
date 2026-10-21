@@ -113,6 +113,10 @@ and saved names, size and SHA-256. Reruns verify existing downloads, discover
 new links and retry missing/failed/corrupt files without overwriting user files.
 Names include an identity hash to distinguish identical displayed filenames.
 Deleting a docket PDF permits a reprint independently of filing downloads.
+Downloads process up to three cases at once, each in its own temporary Chrome
+tab. Each case retains its completeness checks, staggered parallel HTTP filing
+downloads and browser/CAPTCHA fallback. CAPTCHA prompts are shown one at a time;
+temporary case tabs close when their case finishes.
 
 Searches and downloads run through the background DocketWorker. Tk handles
 progress, CAPTCHA prompts and completion; **Cancel**, logout and window closing
