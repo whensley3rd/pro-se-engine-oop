@@ -156,7 +156,9 @@ Searches and downloads run through the background DocketWorker. Tk handles
 progress, CAPTCHA prompts and completion; **Cancel**, logout and window closing
 request cooperative cancellation and preserve completed files. An in-flight
 browser operation must return before its next stop check. Scheduled portal
-actions are blocked while the Docket job owns the browser.
+actions are blocked while the Docket job owns the browser. While a scheduled
+run is active, Docket search/download, browser-open and search-deletion actions
+are blocked too, including while the CAPTCHA prompt is open.
 
 Results show separate docket and filing counts, including verified files,
 unavailable/restricted files and failures. Incomplete discovery/pagination

@@ -140,6 +140,9 @@ class MainWindow:
     def docket_busy(self) -> bool:
         return bool(self._docket_screen and self._docket_screen.busy)
 
+    def schedule_busy(self) -> bool:
+        return bool(self._schedule_screen and self._schedule_screen._running)
+
     # ------------------------------------------------------------------ #
     # Shell protocol (what the screens may ask of the window)
     # ------------------------------------------------------------------ #

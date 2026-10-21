@@ -68,6 +68,14 @@ class DocketScreen(Screen):
     def busy(self) -> bool:
         return self._job is not None
 
+    def _portal_busy(self) -> bool:
+        if self.busy:
+            return True
+        if getattr(self._shell, "schedule_busy", lambda: False)():
+            self._status("Wait for scheduled docket work to finish.")
+            return True
+        return False
+
     def _context(self) -> tuple[Session, int] | None:
         if self._shell.session is None:
             self._status("Log in first.")
@@ -371,7 +379,7 @@ class DocketScreen(Screen):
         return "break"
 
     def _on_open_browser(self) -> None:
-        if self.busy:
+        if self._portal_busy():
             return
         session = self._shell.session
         if session is None:
@@ -491,7 +499,7 @@ class DocketScreen(Screen):
         self._cancel_edit.pack_forget()
 
     def _on_delete(self) -> None:
-        if self.busy:
+        if self._portal_busy():
             return
         context = self._context()
         search = self._searches.first_selected()
@@ -512,7 +520,7 @@ class DocketScreen(Screen):
         self.refresh()
 
     def _on_run(self) -> None:
-        if self.busy:
+        if self._portal_busy():
             return
         context = self._context()
         search = self._searches.first_selected()
@@ -548,7 +556,7 @@ class DocketScreen(Screen):
         self._pages.select(self._runs_page)
 
     def _on_print(self) -> None:
-        if self.busy:
+        if self._portal_busy():
             return
         context = self._context()
         search = self._searches.first_selected()
