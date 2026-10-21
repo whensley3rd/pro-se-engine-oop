@@ -5,6 +5,7 @@ class. The widgets and formatters they share with the dialogs live in
 
 from __future__ import annotations
 
+import time
 import tkinter as tk
 from tkinter import ttk
 from typing import Protocol
@@ -96,11 +97,24 @@ class Screen(ttk.Frame):
         """A progress callback that shows the tick in the status bar. Calls
         run on the Tk thread, so a redraw is enough to keep the window live."""
 
+        started = time.monotonic()
+
         def on_progress(p: Progress) -> None:
             label = labels.get(p.phase, p.phase)
             count = f" {p.done}/{p.total}" if p.total else f" {p.done}"
             current = f": {p.current}" if p.current else ""
-            self._shell.set_status(f"{label}{count}{current}")
+            left = _time_left(time.monotonic() - started, p.done_bytes, p.total_bytes)
+            self._shell.set_status(f"{label}{count}{left}{current}")
             self.root.update_idletasks()
 
         return on_progress
+
+
+def _time_left(elapsed: float, done_bytes: int, total_bytes: int) -> str:
+    """`` (~Xm Ys remaining)`` extrapolated from the bytes done so far, or
+    empty when the feature reports no bytes or nothing is done yet."""
+    if not total_bytes or done_bytes <= 0 or done_bytes >= total_bytes:
+        return ""
+    seconds = round(elapsed * (total_bytes - done_bytes) / done_bytes)
+    minutes, seconds = divmod(seconds, 60)
+    return f" (~{minutes}m {seconds:02d}s remaining)"

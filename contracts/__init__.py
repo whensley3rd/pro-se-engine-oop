@@ -158,6 +158,7 @@ from contracts.mail import (
     ImportAbortedError,
     ImportedMessage,
     ImportReport,
+    LastMailSearch,
     MailAccount,
     MailAuthError,
     MailError,
@@ -168,6 +169,7 @@ from contracts.mail import (
     NotConnectedError,
 )
 from contracts.normalize import (
+    PASS_THROUGH_EXTENSIONS,
     ManifestEntry,
     NormalizeAbortedError,
     NormalizeError,
@@ -303,6 +305,7 @@ __all__ = [
     "InvalidSettingsError",
     "CaseRegistry",
     # normalize
+    "PASS_THROUGH_EXTENSIONS",
     "NormalizeStep",
     "ManifestEntry",
     "NormalizeReport",
@@ -414,6 +417,7 @@ __all__ = [
     "MAIL_PHASE_WRITE",
     "MailAccount",
     "MailQuery",
+    "LastMailSearch",
     "MailSummary",
     "ImportedMessage",
     "ImportReport",
