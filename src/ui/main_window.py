@@ -46,6 +46,7 @@ from src.ui.screens import (
     ReviewScreen,
     ScheduleScreen,
     Screen,
+    SettingsScreen,
     SetupScreen,
 )
 
@@ -241,6 +242,7 @@ class MainWindow:
         self._schedule_screen = self._optional(ScheduleScreen, "scheduler")
         self._forms_screen = self._optional(FormsScreen, "forms")
         self._setup_screen = self._optional(SetupScreen, "setup")
+        self._settings_screen = self._add_screen(SettingsScreen(self._tabs, self, self._cases))
 
     def _optional(self, screen_type: type, key: str) -> Screen | None:
         service = self._services[key]
