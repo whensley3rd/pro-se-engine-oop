@@ -23,12 +23,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import random
 import re
 import shutil
 import sqlite3
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -164,6 +166,7 @@ _STATUS_DATE_PREFIX = re.compile(r"^\d{2}/\d{2}/\d{4}\s*[·\xa0\s]+")  # "03/31/
 _PORTAL_DATE = re.compile(r"^\s*(\d{1,2})/(\d{1,2})/(\d{4})")
 from core.fsname import ILLEGAL as _WIN_ILLEGAL
 _MULTI_SPACE = re.compile(r"\s+")
+_log = logging.getLogger(__name__)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS docket_searches (
@@ -239,6 +242,17 @@ def _now() -> datetime:
 def _tick(on_progress: ProgressCallback | None, phase: str, done: int, total: int, current: str = "") -> None:
     if on_progress:
         on_progress(Progress(phase, done, total, current))
+
+
+def _search_screenshot_path() -> Path:
+    log_file = next(
+        (Path(handler.baseFilename) for handler in logging.getLogger().handlers
+         if isinstance(handler, logging.FileHandler)),
+        None,
+    )
+    directory = log_file.parent if log_file is not None else Path(tempfile.gettempdir()) / "pro-se-engine"
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    return directory / f"docket-search-{timestamp}.png"
 
 
 def _resolve_status(text: str) -> str | None:
@@ -494,11 +508,14 @@ class ProductionDocketSearcher(DocketSearcher):
                 _tick(on_progress, DOCKET_PHASE_CASE, i, total, number)
                 try:
                     detail = portal.fetch_case(number)
-                except PortalError as exc:
-                    if collection.issue:
+                except (PortalError, BrowserUnavailableError) as exc:
+                    _log.exception("Docket case %s failed during a search run", number)
+                    if collection.issue and isinstance(exc, PortalError):
                         detail_failures.append(number)
                         continue
-                    raise PortalError(f"{number}: {exc}") from exc
+                    if isinstance(exc, PortalError):
+                        raise PortalError(f"{number}: {exc}") from exc
+                    raise
                 changes += self._store_case(search_id, run_id, detail, baseline)
                 seen += 1
             _tick(on_progress, DOCKET_PHASE_CASE, total, total)
@@ -513,9 +530,15 @@ class ProductionDocketSearcher(DocketSearcher):
             self._finish_run(run_id, SearchRunStatus.ABORTED, seen, changes)
             raise
         except IncompleteCollectionError as exc:
+            _log.exception("Docket search run %s was incomplete", run_id)
             self._finish_run(run_id, SearchRunStatus.FAILED, seen, changes, str(exc))
             raise IncompleteCollectionError(exc.scope, exc.page, exc.reason, run=self._run(run_id), diagnostics=exc.diagnostics) from exc
         except (PortalError, CaptchaUnsolvedError, BrowserUnavailableError) as exc:
+            _log.exception("Docket search run %s failed", run_id)
+            self._finish_run(run_id, SearchRunStatus.FAILED, seen, changes, str(exc))
+            raise
+        except Exception as exc:
+            _log.exception("Docket search run %s failed", run_id)
             self._finish_run(run_id, SearchRunStatus.FAILED, seen, changes, str(exc))
             raise
         finally:
@@ -595,6 +618,7 @@ class ProductionDocketSearcher(DocketSearcher):
                             saved += 1
                             filings.index_docket(number, case, docket, hashlib.sha256(data).hexdigest())
                     except (PortalError, BrowserUnavailableError) as exc:
+                        _log.exception("Docket print failed for case %s", number)
                         failed += 1
                         failures.append(DocketPrintFailure(number, str(exc) or type(exc).__name__))
                 # Independent resume: existing dockets never suppress discovery.
@@ -602,8 +626,13 @@ class ProductionDocketSearcher(DocketSearcher):
             _tick(on_progress, DOCKET_PHASE_DOWNLOAD, total, total)
             _check_stop(stop)
         except DocketError as exc:
+            if not isinstance(exc, SearchAbortedError):
+                _log.exception("Docket download run failed for search %s", search_id)
             exc.print_result = DocketPrintResult(search_id, str(dest), saved, failed, _now(),
                                                  filings.report(False), present, tuple(failures), cases_found)
+            raise
+        except Exception:
+            _log.exception("Docket download run failed for search %s", search_id)
             raise
         finally:
             portal.close()
@@ -1365,8 +1394,20 @@ class _PlaywrightPortal(_Portal):
             page.wait_for_selector("#Grid, a.caseLink, .party-card", timeout=15_000)
         except self._timeout_error:
             messages = page.evaluate(_VALIDATION_MESSAGES_JS) or []
+            summary = " | ".join(str(message).strip() for message in messages if str(message).strip())
             if messages:
-                raise PortalError("portal rejected the search: " + " | ".join(messages)) from None
+                _log.warning("Portal search validation summary: %s", summary)
+            else:
+                _log.info("Portal search returned no validation summary")
+            try:
+                screenshot = _search_screenshot_path()
+                screenshot.parent.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(screenshot), full_page=True)
+                _log.info("Saved portal search diagnostic screenshot to %s", screenshot)
+            except Exception:
+                _log.exception("Could not save portal search diagnostic screenshot")
+            if summary:
+                raise PortalError("portal rejected the search: " + summary) from None
             if page.evaluate(_NO_RESULTS_JS):
                 return _Collection()
             raise PortalError("search_results_timeout") from None

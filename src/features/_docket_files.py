@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import mimetypes
 import os
 import random
@@ -26,6 +27,7 @@ from contracts import (
     CaptchaUnsolvedError, IncompleteCollectionError, PortalError, Progress, SearchAbortedError, StorageError,
 )
 
+_log = logging.getLogger(__name__)
 
 # The original engine's case tree and catalog (pro-se-litigation-engine
 # app/filestore.py FOLDER_MAP and CSV_FIELDS), so both engines' output merges.
@@ -408,6 +410,7 @@ class _FilingBatch:
                 try:
                     self._collect_case(portal, store, case_number, folder, seen, on_progress, stop, case)
                 except IncompleteCollectionError as exc:
+                    _log.exception("Document discovery for case %s was incomplete", case_number)
                     self.pagination_error = self.pagination_error or exc
                     self.issues.append(FilingDiscoveryIssue(case_number, exc.reason, exc.scope, exc.page, exc.diagnostics))
                 except (SearchAbortedError, CaptchaUnsolvedError) as exc:
@@ -417,8 +420,10 @@ class _FilingBatch:
                                     self.issues[first_issue:], len(seen))
                     raise
                 except (PortalError, StorageError, BrowserUnavailableError, OSError) as exc:
+                    _log.exception("Document discovery failed for case %s", case_number)
                     self.issues.append(FilingDiscoveryIssue(case_number, str(exc), "documents"))
                 except Exception as exc:
+                    _log.exception("Document discovery failed for case %s", case_number)
                     issue = FilingDiscoveryIssue(case_number, f"{type(exc).__name__}:{exc}", "documents")
                     self.issues.append(issue)
                     store.discovery("incomplete", self.issues[first_issue:], len(seen))
@@ -427,6 +432,7 @@ class _FilingBatch:
                 store.discovery("incomplete" if len(self.issues) > first_issue or failed else "complete",
                                 self.issues[first_issue:], len(seen))
         except (StorageError, OSError) as exc:
+            _log.exception("Document storage failed for case %s", case_number)
             self.issues.append(FilingDiscoveryIssue(case_number, str(exc), "documents"))
 
     # A whole case in flight at once; the saves themselves stay one at a time. Verified live
@@ -464,6 +470,7 @@ class _FilingBatch:
                 except SearchAbortedError:
                     raise
                 except Exception:
+                    _log.exception("Prefetched document download failed for %s; retrying in browser", doc.filename)
                     handle(doc)  # a miss here is the serial path's job: retries, the tab, the click
                     # Whatever cleared the portal's bot check left the browser with fresh cookies;
                     # give the worker threads the same ones so they stop being blocked.
@@ -489,6 +496,7 @@ class _FilingBatch:
             except _UnavailableDocument as exc:
                 status, error = Status.UNAVAILABLE, str(exc)
             except (PortalError, StorageError, OSError) as exc:
+                _log.exception("Document %s failed for case %s", doc.filename, case_number)
                 error = str(exc)
             if entry and status in (Status.SAVED, Status.PRESENT):
                 try:
