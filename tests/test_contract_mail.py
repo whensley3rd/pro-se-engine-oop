@@ -185,22 +185,10 @@ def test_unknown_session_rejected(connected):
 
 
 # --------------------------------------------------------------------------- #
-# #50: re-import missing files, remember the last search. An implementation
-# listed in PENDING has not added these yet: the ABC's default raises
-# NotImplementedError, which is its expected failure. Any other failure is real.
+# Re-import missing files, remember the last search (#50).
 # --------------------------------------------------------------------------- #
 
-PENDING = {"production": "#50: prune_missing and last_search not implemented yet"}
 
-
-@pytest.fixture
-def pending_50(request: pytest.FixtureRequest) -> None:
-    impl = request.node.callspec.params["mail_services"]
-    if impl in PENDING:
-        request.applymarker(pytest.mark.xfail(raises=NotImplementedError, reason=PENDING[impl], strict=False))
-
-
-@pytest.mark.usefixtures("pending_50")
 def test_prune_missing_lets_deleted_imports_come_back(connected, tmp_path: Path):
     _, importer, _, session, case = connected
     assert importer.prune_missing(session, case.id) == 0
@@ -220,7 +208,6 @@ def test_prune_missing_lets_deleted_imports_come_back(connected, tmp_path: Path)
     assert importer.prune_missing(session, case.id) == 0
 
 
-@pytest.mark.usefixtures("pending_50")
 def test_prune_missing_keeps_records_with_any_file_left(connected, tmp_path: Path):
     _, importer, _, session, case = connected
     dest = tmp_path / "normalized"
@@ -233,7 +220,6 @@ def test_prune_missing_keeps_records_with_any_file_left(connected, tmp_path: Pat
     assert importer.imported(session, case.id) == [m1]
 
 
-@pytest.mark.usefixtures("pending_50")
 def test_last_search_remembers_the_query(connected):
     _, importer, _, session, case = connected
     assert importer.last_search(session, case.id) is None
@@ -247,7 +233,6 @@ def test_last_search_remembers_the_query(connected):
     assert importer.last_search(session, case.id) == last
 
 
-@pytest.mark.usefixtures("pending_50")
 def test_prune_and_last_search_check_session_and_case(connected):
     _, importer, _, session, case = connected
     with pytest.raises(CaseNotFoundError):

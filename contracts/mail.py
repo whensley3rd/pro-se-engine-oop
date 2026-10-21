@@ -224,10 +224,7 @@ class MailImporter(ABC):
             StorageError: The ledger could not be read.
         """
 
-    # New in #50. Not abstract yet so existing implementations keep
-    # constructing; each becomes ``@abstractmethod`` once every implementation
-    # provides it. The default raises ``NotImplementedError``.
-
+    @abstractmethod
     def prune_missing(self, session: Session, case_id: int) -> int:
         """Forget imports whose files are gone, so they can be imported again.
 
@@ -242,8 +239,8 @@ class MailImporter(ABC):
             SessionExpiredError: ``session`` is not valid.
             StorageError: The ledger could not be read or written.
         """
-        raise NotImplementedError
 
+    @abstractmethod
     def last_search(self, session: Session, case_id: int) -> LastMailSearch | None:
         """The case's most recent successful ``search``, or ``None`` if the
         case has never been searched. Survives a restart. Does not need a
@@ -254,4 +251,3 @@ class MailImporter(ABC):
             SessionExpiredError: ``session`` is not valid.
             StorageError: The store could not be read.
         """
-        raise NotImplementedError
