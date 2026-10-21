@@ -136,7 +136,7 @@ _MESSAGES: list[tuple[type[BaseException], Message]] = [
     (WorkspaceAlreadyExistsError, "That workspace already exists. Select it from the workspace list."),
     (CaseAlreadyExistsError, "A case with that number already exists. Select it from the list."),
     (CaseNotFoundError, "That case no longer exists. Refresh the case list."),
-    (InvalidSettingsError, "A setting is out of range. Confidence is 0 to 1; thresholds cannot be negative."),
+    (InvalidSettingsError, "A setting is out of range. Confidence is 0 to 1; thresholds cannot be negative; the first pages OCR window must be at least 1."),
     # intake
     (RootNotFoundError, "That folder does not exist. Choose an existing folder."),
     (UnknownFileError, "That file is not in this case's inventory."),
