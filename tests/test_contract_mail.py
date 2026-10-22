@@ -244,3 +244,18 @@ def test_prune_and_last_search_check_session_and_case(connected):
         importer.prune_missing(forged, case.id)
     with pytest.raises(SessionExpiredError):
         importer.last_search(forged, case.id)
+
+
+def test_partially_deleted_import_shows_as_new_and_reimports_in_place(connected, tmp_path: Path):
+    _, importer, _, session, case = connected
+    dest = tmp_path / "normalized"
+    dest.mkdir()
+    importer.import_messages(session, case.id, ["m1"], str(dest))
+    (m1,) = importer.imported(session, case.id)
+    Path(m1.files[1]).unlink()
+    flags = {r.message_id: r.imported for r in importer.search(session, case.id, MailQuery(case_number="20-CVD-6144"))}
+    assert flags["m1"] is False
+    report = importer.import_messages(session, case.id, ["m1"], str(dest))
+    assert (report.imported, report.skipped) == (1, 0)
+    (again,) = importer.imported(session, case.id)
+    assert all(Path(f).is_file() for f in again.files)
