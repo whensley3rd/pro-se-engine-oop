@@ -21,7 +21,6 @@ first run of a search is a silent baseline.
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 import os
 import random
@@ -80,6 +79,7 @@ from src.features._docket_pagination import _Collection, _ResultCollector, _Resu
 from src.features._docket_files import (
     CASE_FILE_INDEX, _CaseFileIndex, _CaseInfo, _DocumentPayload, _FilingBatch, _PortalDocument,
 )
+from src.features._docket_store import _VersionedFileStore
 
 # --------------------------------------------------------------------------- #
 # Portal facts (reference/portal/README.md, captured 2026-10-04)
@@ -593,7 +593,7 @@ class ProductionDocketSearcher(DocketSearcher):
                                                  _DOCKET_PDF_GLOB, data)
                         if docket is not None:
                             saved += 1
-                            filings.index_docket(number, case, docket, hashlib.sha256(data).hexdigest())
+                            filings.index_docket(number, case, docket, _VersionedFileStore.digest(data))
                     except (PortalError, BrowserUnavailableError) as exc:
                         failed += 1
                         failures.append(DocketPrintFailure(number, str(exc) or type(exc).__name__))
@@ -924,21 +924,10 @@ def _save_versioned(folder: Path, name: str, pattern: str, data: bytes) -> Path 
     the folder already has identical bytes. A name collision with different
     bytes gets `` v02``, `` v03``... (``filestore.save_pdf_bytes``). Returns
     the path written, or ``None`` when an identical file was already there."""
-    digest = hashlib.sha256(data).hexdigest()
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-        for existing in folder.glob(pattern):
-            if hashlib.sha256(existing.read_bytes()).hexdigest() == digest:
-                return None
-        dest = folder / name
-        version = 2
-        while dest.exists():
-            dest = folder / f"{Path(name).stem} v{version:02d}{Path(name).suffix}"
-            version += 1
-        dest.write_bytes(data)
+        return _VersionedFileStore(folder).save(name, data, pattern=pattern)
     except OSError as exc:
         raise StorageError(str(exc)) from exc
-    return dest
 
 
 # --------------------------------------------------------------------------- #
