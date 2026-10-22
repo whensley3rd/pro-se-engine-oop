@@ -95,26 +95,6 @@ def test_entry_point_injects_notifier(monkeypatch):
     assert received["started"]
 
 
-def test_entry_point_injects_notifier(monkeypatch):
-    import main
-
-    services = build_mock()
-    received = {}
-
-    class Window:
-        def __init__(self, **kwargs):
-            received.update(kwargs)
-
-        def start(self):
-            received["started"] = True
-
-    monkeypatch.setattr(main, "build_mock", lambda: services)
-    monkeypatch.setattr(main, "MainWindow", Window)
-    main.main(["--mock"])
-    assert received["notifier"] is services.notifier
-    assert received["started"]
-
-
 def _production(tmp_path: Path) -> Services:
     return build_production(
         tmp_path / "app.db",
