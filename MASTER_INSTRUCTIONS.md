@@ -61,6 +61,8 @@ Owner direction, 2026-10-21: branches are not retained forever. Use one `feature
 
 - Decide "merged" from the PR (`gh pr view <n> --json state,mergedAt`), not from `git branch --merged`; rebase merges rewrite SHAs.
 - Before deleting a branch, confirm it has no open PR (deleting a PR's head branch closes the PR), no unique unmerged commits (`git cherry origin/main <branch>`) and no worktree. Remove its worktree first, then `git branch -d` and `git push origin --delete`.
+- Close out in the session that merges: once the PR is verified merged, remove the task's worktree and then delete the branch, locally and on `origin`. A worktree left behind keeps its merged branch undeletable (`git branch -d` refuses a checked-out branch).
+- Remove a worktree only if `git -C <worktree> status --porcelain` is empty. If it is not, leave it, report the uncommitted files, and keep the branch until the owner decides.
 - Do not delete another session's registered branch while that session is active.
 - Never force-push, rename or reset a branch.
 
