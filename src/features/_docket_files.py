@@ -15,6 +15,7 @@ import uuid
 import zipfile
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -312,8 +313,13 @@ class _CaseFileIndex:
 
     def __init__(self, path: Path):
         self.path = path
+        self._lock = Lock()
 
     def append(self, row: dict) -> None:
+        with self._lock:
+            self._append(row)
+
+    def _append(self, row: dict) -> None:
         try:
             new = not self.path.exists() or self.path.stat().st_size == 0
             # utf-8-sig writes the BOM only at the start of the file, so Excel
