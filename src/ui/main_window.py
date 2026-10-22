@@ -48,6 +48,7 @@ from src.ui.screens import (
     ReviewScreen,
     ScheduleScreen,
     Screen,
+    SettingsScreen,
     SetupScreen,
 )
 
@@ -143,6 +144,9 @@ class MainWindow:
 
     def docket_busy(self) -> bool:
         return bool(self._docket_screen and self._docket_screen.busy)
+
+    def schedule_busy(self) -> bool:
+        return bool(self._schedule_screen and self._schedule_screen._running)
 
     # ------------------------------------------------------------------ #
     # Shell protocol (what the screens may ask of the window)
@@ -243,6 +247,7 @@ class MainWindow:
         self._forms_screen = self._optional(FormsScreen, "forms")
         self._setup_screen = self._optional(SetupScreen, "setup")
         self._notify_screen = self._optional(NotifyScreen, "notifier")
+        self._settings_screen = self._add_screen(SettingsScreen(self._tabs, self, self._cases))
 
     def _optional(self, screen_type: type, key: str) -> Screen | None:
         service = self._services[key]

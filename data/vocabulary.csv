@@ -105,7 +105,7 @@ medium,text_doc,"Text document: .txt, .docx, .md, .rtf.",2026-08-15,FALSE,,
 medium,image,"Still image file, including screenshots and photographs.",2026-08-15,FALSE,,
 medium,video,"Video file. Routed to deferred queue in this revision.",2026-08-15,FALSE,,
 medium,audio,"Audio file. Routed to deferred queue in this revision.",2026-08-15,FALSE,,
-medium,native_export,"Structured export from an application: .csv, .vcf, .ics, chat .txt, .eml.",2026-08-15,FALSE,,
+medium,native_export,"Structured export from an application: .csv, .vcf, .ics, chat .txt, .eml, .msg.",2026-08-15,FALSE,,
 medium,text_export,"SUPERSEDED by text_doc. Present in SCANNER_OPERATING_RULES.md section 3 only; see artifact 3 section 3.",2026-08-15,TRUE,2026-08-15,"Contradicts CATALOGING_REVISION_SPEC.md section 3 Phase 2. Pending spec reconciliation."
 match_mode,literal_word_boundary,"Default. Case-insensitive, whitespace-normalized, soft-hyphen-stripped, word boundary required.",2026-08-15,FALSE,,
 match_mode,literal_substring,"Same normalization, no word-boundary requirement. Use only where word boundaries are meaningless.",2026-08-15,FALSE,,

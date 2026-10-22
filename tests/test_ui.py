@@ -9,7 +9,7 @@ available (headless CI).
 from __future__ import annotations
 
 import tkinter as tk
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -23,6 +23,7 @@ from contracts import (
     AppError,
     CaseAlreadyExistsError,
     CaseRegistry,
+    CaseSettings,
     InvalidCaseNumberError,
     InvalidCredentialsError,
     InvalidRuleError,
@@ -38,8 +39,10 @@ from contracts import (
     SearchMode,
     Resolution,
     RootNotFoundError,
+    StorageError,
     RuleDiagnostic,
     RunStartError,
+    RunStatus,
     SessionExpiredError,
     ToolUnavailableError,
 )
@@ -67,6 +70,7 @@ from src.testing.mocks import (
     build_mock_catalog,
 )
 from src.ui.pause_dialog import PauseDialog
+from src.ui.screens.classify import ClassifyScreen
 from src.ui.screens.docket import _parse_search_date
 from tests.catalog_helpers import FILLED
 
@@ -191,6 +195,7 @@ def test_login_logout_flow(window):
     assert "Welcome" in window._status.get()
     assert [window._tabs.tab(t, "text") for t in window._tabs.tabs()] == [
         "Intake", "Normalize", "Classify", "Review", "Docket", "Mail", "Schedule", "Forms", "Setup", "Notifications",
+        "Case settings",
     ]
     window._on_logout()
     assert window._session is None
@@ -328,9 +333,194 @@ def test_optional_services_hide_their_tabs():
     except tk.TclError as exc:
         pytest.skip(f"Tk unavailable: {exc}")
     try:
-        assert [win._tabs.tab(t, "text") for t in win._tabs.tabs()] == ["Intake"]
+        assert [win._tabs.tab(t, "text") for t in win._tabs.tabs()] == ["Intake", "Case settings"]
     finally:
         win.destroy()
+
+
+# --------------------------------------------------------------------------- #
+# Case settings
+# --------------------------------------------------------------------------- #
+
+
+def test_settings_load_defaults_and_placeholders(window):
+    _login(window)
+    screen = window._settings_screen
+    assert screen._save.instate(["disabled"])
+    _new_case(window)
+    defaults = CaseSettings(case_no="20CVD006144-590")
+    for name, field in screen._fields.items():
+        assert field.get() == str(getattr(defaults, name))
+    for name in ("plaintiff_name", "defendant_name", "plaintiff_counsel", "defendant_counsel", "judge_name"):
+        field = screen._fields[name]
+        assert field._hint.cget("text") == "First Last"
+        assert field._hint.winfo_manager() == "place"
+        assert field.get() == ""
+        field.set("Jane Doe")
+        assert not field._hint.winfo_manager()
+        field.clear()
+        assert field._hint.winfo_manager() == "place"
+    assert not screen._save.instate(["disabled"])
+
+
+def test_settings_save_calls_contract_once_and_preserves_other_settings(harness, monkeypatch):
+    window, cases = harness.window, harness.cases
+    _login(window)
+    _new_case(window)
+    existing = replace(FILLED, workspace_path=str(harness.tmp / "workspace"))
+    cases.update_settings(window.session, window.case_id, existing)
+    screen = window._settings_screen
+    screen.refresh()
+    expected = replace(
+        existing, plaintiff_name="Jane Doe", defendant_name="John Smith",
+        confidence_threshold=0.9, ocr_empty_text_threshold=12, ocr_low_text_threshold=300,
+        ocr_low_text_per_page_threshold=80, first_pages_ocr_window=3,
+        original_ledger_path=str(harness.tmp / "original ledger.xlsx"),
+        working_ledger_path=str(harness.tmp / "working ledger.xlsx"),
+    )
+    for name, field in screen._fields.items():
+        field.set(f" {getattr(expected, name)} ")
+    calls = []
+    update = cases.update_settings
+
+    def save(session, case_id, settings):
+        calls.append((session, case_id, settings))
+        return update(session, case_id, settings)
+
+    monkeypatch.setattr(cases, "update_settings", save)
+    monkeypatch.setattr(cases, "settings", lambda *_args: pytest.fail("Save must not re-read settings"))
+    screen._on_save()
+    assert calls == [(window.session, window.case_id, expected)]
+    assert screen._settings == expected
+    assert screen._fields["plaintiff_name"].get() == "Jane Doe"
+    assert window._status.get() == "Case settings saved."
+
+
+@pytest.mark.parametrize("name,value,fragment", [
+    ("confidence_threshold", "bad", "Confidence"),
+    ("confidence_threshold", "", "must be a number"),
+    ("ocr_empty_text_threshold", "1.5", "must be a whole number"),
+    ("ocr_low_text_threshold", "", "must be a whole number"),
+    ("ocr_low_text_per_page_threshold", "x", "must be a whole number"),
+    ("first_pages_ocr_window", "two", "must be a whole number"),
+])
+def test_settings_parse_errors_do_not_call_contract(harness, monkeypatch, name, value, fragment):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    screen = window._settings_screen
+    screen._fields[name].set(value)
+    monkeypatch.setattr(harness.cases, "update_settings", lambda *_args: pytest.fail("Invalid syntax was saved"))
+    screen._on_save()
+    assert fragment in window._status.get()
+    assert screen._fields[name].get() == value
+
+
+@pytest.mark.parametrize("name,value", [
+    ("confidence_threshold", "-0.1"), ("confidence_threshold", "1.1"),
+    ("confidence_threshold", "nan"), ("confidence_threshold", "inf"),
+    ("ocr_empty_text_threshold", "-1"), ("ocr_low_text_threshold", "-1"),
+    ("ocr_low_text_per_page_threshold", "-1"), ("first_pages_ocr_window", "0"),
+])
+def test_settings_domain_errors_leave_stored_values_unchanged(harness, name, value):
+    window, cases = harness.window, harness.cases
+    _login(window)
+    _new_case(window)
+    before = cases.settings(window.session, window.case_id)
+    screen = window._settings_screen
+    screen._fields[name].set(value)
+    screen._on_save()
+    assert "out of range" in window._status.get()
+    assert cases.settings(window.session, window.case_id) == before
+    assert screen._fields[name].get() == value
+
+
+def test_settings_follow_case_selection_and_reload(harness):
+    window, cases = harness.window, harness.cases
+    _login(window)
+    _new_case(window)
+    first = window.case_id
+    cases.update_settings(window.session, first, FILLED)
+    _new_case(window, "21-CVD-1234-590")
+    screen = window._settings_screen
+    assert screen._fields["plaintiff_name"].get() == ""
+    assert screen._fields["case_no"].get() == "21CVD001234-590"
+    window._case_box.current(0)
+    window._on_case_selected()
+    assert window.case_id == first
+    assert screen._fields["plaintiff_name"].get() == FILLED.plaintiff_name
+    screen._fields["plaintiff_name"].set("Unsaved edit")
+    screen.refresh()
+    assert screen._fields["plaintiff_name"].get() == FILLED.plaintiff_name
+
+
+def test_settings_require_context_and_clear_after_failed_load(harness, monkeypatch):
+    window = harness.window
+    screen = window._settings_screen
+    screen._on_save()
+    assert "Log in first" in window._status.get()
+    _login(window)
+    screen._on_save()
+    assert "Select or create a case" in window._status.get()
+    _new_case(window)
+    screen._fields["plaintiff_name"].set("Unsaved")
+
+    def expired(*_args):
+        raise SessionExpiredError()
+
+    monkeypatch.setattr(harness.cases, "settings", expired)
+    screen.refresh()
+    assert window.session is None
+    assert screen._settings is None
+    assert screen._save.instate(["disabled"])
+    assert screen._fields["plaintiff_name"].get() == ""
+
+
+def test_settings_save_failure_keeps_edits_and_reports_error(harness, monkeypatch):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    screen = window._settings_screen
+    screen._fields["plaintiff_name"].set("Jane Doe")
+
+    def unavailable(*_args):
+        raise StorageError()
+
+    monkeypatch.setattr(harness.cases, "update_settings", unavailable)
+    screen._on_save()
+    assert "Could not reach storage" in window._status.get()
+    assert screen._fields["plaintiff_name"].get() == "Jane Doe"
+    assert harness.cases.settings(window.session, window.case_id).plaintiff_name == ""
+
+
+def test_settings_cannot_save_values_loaded_for_another_case(harness, monkeypatch):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    screen = window._settings_screen
+    other = harness.cases.create_case(window.session, "21-CVD-1234-590")
+    window._case_id = other.id
+    monkeypatch.setattr(harness.cases, "update_settings", lambda *_args: pytest.fail("Stale settings were saved"))
+    screen._on_save()
+    assert "Reload settings" in window._status.get()
+
+
+def test_settings_saved_through_ui_unblock_classification(harness):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    screen = window._settings_screen
+    for name, field in screen._fields.items():
+        field.set(str(getattr(FILLED, name)))
+    screen._fields["judge_name"].set(" ")
+    screen._on_save()
+    window._classify_screen._on_start()
+    assert "judge_name" in window._status.get()
+    assert window._classify_screen._runs.rows() == []
+    screen._fields["judge_name"].set(FILLED.judge_name)
+    screen._on_save()
+    window._classify_screen._on_start()
+    assert len(window._classify_screen._runs.rows()) == 1
 
 
 # --------------------------------------------------------------------------- #
@@ -492,6 +682,39 @@ def test_classify_abort_and_resume(harness: Harness):
     assert "aborted at F000001" in window._status.get()
     screen._on_resume()
     assert "paused at F000001" in window._status.get()
+
+
+@pytest.mark.parametrize("resolution", list(Resolution))
+def test_reopened_classify_screen_fetches_pause_before_resolving(harness: Harness, resolution: Resolution):
+    window = harness.window
+    _ready_to_classify(harness, **{"f1.txt": "unfamiliar text\n"})
+    original = window._classify_screen
+    original._present_pause = lambda: None
+    original._on_start()
+    original._on_step()
+    payload = original._pending
+
+    screen = ClassifyScreen(window._tabs, window, original._classifier)
+    presented = []
+    screen._present_pause = lambda: presented.append(screen._pending)
+    screen.refresh()
+    screen._runs.select_where(lambda r: r.run_id == original._run_id)
+    screen._on_run_selected()
+    assert screen._pending is None
+    assert presented == [], "reopening never continues or presents a pause automatically"
+    screen._on_resolve_pause()
+    assert presented == [payload]
+    assert screen._pending == payload
+
+    following = screen._resolve(resolution)
+    (run,) = screen._classifier.runs(window.session, window.case_id)
+    expected = {
+        Resolution.SKIP: RunStatus.COMPLETE,
+        Resolution.RELOAD: RunStatus.PAUSED,
+        Resolution.ABORT: RunStatus.ABORTED,
+    }
+    assert run.status is expected[resolution]
+    assert following == (payload if resolution is Resolution.RELOAD else None)
 
 
 def _payload(file_id: str = "F000001", reason: PauseReason = PauseReason.NO_RULE_MATCHED) -> PausePayload:
@@ -863,8 +1086,30 @@ def test_mail_connect_search_import(harness: Harness):
 
     screen._on_import()
     assert "0 imported, 1 skipped" in window._status.get()
+
+    screen._on_prune()
+    assert "still has its files" in window._status.get()
+    for f in (dest / "m1").iterdir():
+        f.unlink()
+    screen._on_prune()
+    assert "Forgot 1 import(s)" in window._status.get()
+    assert screen._imported.rows() == []
+
+    screen._case_number.set("")
+    screen.refresh()
+    assert screen._case_number.get() == "20-CVD-6144"
+    assert screen._after.get() == datetime.now(timezone.utc).date().isoformat()
     screen._on_disconnect()
     assert "Disconnected" in window._status.get()
+
+
+def test_progress_time_left_from_bytes():
+    from src.ui.screens.base import _time_left
+
+    assert _time_left(10.0, 0, 0) == ""
+    assert _time_left(10.0, 0, 100) == ""
+    assert _time_left(10.0, 100, 100) == ""
+    assert _time_left(30.0, 25, 100) == " (~1m 30s remaining)"
 
 
 # --------------------------------------------------------------------------- #
