@@ -2479,7 +2479,10 @@ class MockMailImporter(MailImporter):
             for earlier in (e for e in ledger if e.message_id == message_id):
                 for stale in earlier.files:
                     if stale not in {str(f) for f in files}:
-                        Path(stale).unlink(missing_ok=True)
+                        try:
+                            Path(stale).unlink(missing_ok=True)
+                        except OSError:
+                            pass  # best-effort leftover cleanup
             ledger[:] = [e for e in ledger if e.message_id != message_id]
             ledger.append(
                 ImportedMessage(

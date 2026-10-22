@@ -438,7 +438,10 @@ class ProductionMailImporter(MailImporter):
             raise StorageError(str(exc)) from exc
         for path in old:
             if path not in m.files:
-                Path(path).unlink(missing_ok=True)
+                try:
+                    Path(path).unlink(missing_ok=True)
+                except OSError:
+                    pass  # best-effort: the replacement is already committed, a stuck leftover must not fail it
 
     # ------------------------------------------------------------------ #
     # Private: writing one message into the workspace
