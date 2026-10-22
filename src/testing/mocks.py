@@ -264,6 +264,8 @@ class MockAuthenticator(UserAuthenticator):
 
 # year, type letters, sequence, optional 3-digit county code; space/hyphen between parts
 from core.case_no import CASE_NO_RE as _CASE_NO_RE
+from src.features.catalog_engine import compile_extractor as _compile_extractor, normalize_pages as _normalize_pages
+from src.features.rule_authoring import ProductionRuleAuthoring
 
 
 class MockCaseRegistry(CaseRegistry):
@@ -678,7 +680,7 @@ _MOTION_FILED = DocType(
 _MOTION_DRAFT = DocType(
     name="motion_draft",
     family="court_record_draft",
-    fields=(FieldSpec("motion_type", "string"), FieldSpec("date_drafted", "date")),
+    fields=(FieldSpec("motion_type", "string"), FieldSpec("date_drafted", "date"), FieldSpec("author", "string")),
     minimum_anchor_classes=("draft_marker",),
     event_date_field="date_drafted",
     event_date_basis=EventDateBasis.DRAFTED,
@@ -995,14 +997,12 @@ def _evaluate(definition: RuleDefinition, pages: tuple[str, ...], variables: dic
         if _find_term(_resolve_template(term.text, variables), term.match_mode, pages) is not None:
             forbidden_hit = term.text
             break
-    text = "\n".join(pages)
+    normalized = _normalize_pages(pages)
     extracted: list[tuple[str, str]] = []
     success: list[tuple[str, bool]] = []
     for field, spec in definition.extractors:
-        try:
-            m = re.search(spec, text, re.IGNORECASE | re.DOTALL)
-        except re.error:
-            m = None
+        rx = _compile_extractor(spec)
+        m = next((hit for page in normalized if (hit := rx.search(page.text))), None) if rx else None
         if m:
             extracted.append((field, (m.group(1) if m.groups() else m.group(0)).strip()))
         success.append((field, m is not None))
@@ -1049,8 +1049,53 @@ class MockRuleLibrary(RuleLibrary):
         self._vocabulary = vocabulary
         self._store = store or _CatalogStore()
         self._versions: dict[int, dict[str, list[Rule]]] = {}  # case -> rule_id -> versions
+        self._click_versions: dict[tuple[int, str, int], bool] = {}
 
     # --- helpers shared with the classifier -------------------------------- #
+
+    def _author_click(
+        self, session: Session, case_id: int, definition: RuleDefinition, actor: str, file_id: str
+    ) -> Rule:
+        library = self._library(session, case_id)
+        problems = self._problems(session, case_id, definition)
+        if problems:
+            raise InvalidRuleError(problems)
+        versions = library.get(definition.rule_id, [])
+        rule = Rule(definition, len(versions) + 1, RuleStatus.DRAFT, _now(), actor)
+        previous_markers = dict(self._click_versions)
+        had_log = case_id in self._store.log
+        previous_log = list(self._store.log.get(case_id, []))
+        try:
+            self._register_click_version(case_id, rule.rule_id, rule.version)
+            action = LogAction.RULE_AUTHORED if rule.version == 1 else LogAction.RULE_MODIFIED
+            self._store.record(
+                case_id, rule.rule_id, action, "", RuleStatus.DRAFT.value, "", actor, rule.rule_id, rule.version,
+            )
+            self._record_click_authored(session, case_id, file_id, rule, actor)
+        except BaseException:
+            self._click_versions = previous_markers
+            if had_log:
+                self._store.log[case_id] = previous_log
+            else:
+                self._store.log.pop(case_id, None)
+            raise
+        library[rule.rule_id] = [*versions, rule]
+        return rule
+
+    def _register_click_version(self, case_id: int, rule_id: str, version: int) -> None:
+        self._click_versions[case_id, rule_id, version] = False
+
+    def _set_click_ready(self, case_id: int, rule_id: str, version: int, ready: bool) -> None:
+        key = case_id, rule_id, version
+        if key in self._click_versions:
+            self._click_versions[key] = ready
+
+    def _record_click_authored(self, session: Session, case_id: int, file_id: str, rule: Rule, actor: str) -> None:
+        self._auth.current_user(session)
+        self._store.record(
+            case_id, file_id, LogAction.RULE_AUTHORED_CLICK, "", RuleStatus.DRAFT.value,
+            "", actor, rule.rule_id, rule.version,
+        )
 
     def _library(self, session: Session, case_id: int) -> dict[str, list[Rule]]:
         self._cases.get_case(session, case_id)
@@ -1154,8 +1199,9 @@ class MockRuleLibrary(RuleLibrary):
         others = [r for r in self._active_rules(session, case_id) if r.rule_id != rule_id]
         matches: list[DryRunMatch] = []
         successes = total_extractors = 0
+        window = self._cases.settings(session, case_id).first_pages_ocr_window
         for record in records:
-            pages = _read_pages(record)
+            pages = _read_pages(record)[:window]
             ev = _evaluate(rule.definition, pages, variables)
             if not ev.matched:
                 continue
@@ -1186,6 +1232,8 @@ class MockRuleLibrary(RuleLibrary):
             raise UnknownRuleError(rule_id)
         current = versions[-1]
         if current.status is not RuleStatus.DRAFT:
+            raise RuleStateError(rule_id)
+        if self._click_versions.get((case_id, rule_id, current.version)) is False:
             raise RuleStateError(rule_id)
         now = _now()
         for i, old in enumerate(versions[:-1]):
@@ -1299,10 +1347,10 @@ class MockClassifier(Classifier):
         if record.phase2_status is Phase2Status.OCR_PROBLEM or record.ocr_quality_status in (
             OcrQualityStatus.EMPTY_TEXT,
             OcrQualityStatus.OCR_ERROR,
-        ):
+        ) or (record.medium in (Medium.PDF_TEXT, Medium.PDF_SCANNED) and not any(page.strip() for page in shown)):
             return _Outcome(MatchStatus.OCR_PROBLEM, PauseReason.OCR_PROBLEM, unknown, None, None, (), (), (), (), shown)
         variables = settings.template_variables()
-        evaluations = [(rule, _evaluate(rule.definition, pages, variables)) for rule in active]
+        evaluations = [(rule, _evaluate(rule.definition, shown, variables)) for rule in active]
         diagnostics = tuple(
             RuleDiagnostic(rule.rule_id, ev.matched_terms, ev.total_terms, ev.missing_terms, ev.forbidden_hit)
             for rule, ev in evaluations
@@ -1443,6 +1491,9 @@ class MockClassifier(Classifier):
         return StepResult(state.run, None)
 
     # --- interface ---------------------------------------------------------- #
+
+    def pause(self, session: Session, run_id: str) -> PausePayload:
+        return self.pending_pause(session, run_id)
 
     def pending_pause(self, session: Session, run_id: str) -> PausePayload:
         state = self._state(session, run_id)
@@ -1675,6 +1726,10 @@ class MockProposalReview(ProposalReview):
     def decision_log(self, session: Session, case_id: int, subject_id: str | None = None) -> list[DecisionLogEntry]:
         self._cases.get_case(session, case_id)
         return [e for e in self._store.log.get(case_id, []) if subject_id is None or e.subject_id == subject_id]
+
+
+class MockRuleAuthoring(ProductionRuleAuthoring):
+    """The same PDF editor semantics over the in-memory catalog services."""
 
 
 def build_mock_catalog(
@@ -2632,13 +2687,18 @@ def _digest(data: bytes) -> str:
 
 
 def _read_pages(record: FileRecord) -> tuple[str, ...]:
-    """Text of an inventoried file, one entry per page (form feed separated).
-    Only plain text and the simple PDFs this module writes are readable."""
+    """Text of an inventoried file, one entry per page."""
     path = Path(record.original_path)
     if record.medium is Medium.TEXT_DOC:
         text = _read_bytes(path).decode("utf-8", "replace")
     elif record.medium in (Medium.PDF_TEXT, Medium.PDF_SCANNED):
-        text = _pdf_text(_read_bytes(path))
+        import fitz
+
+        try:
+            with fitz.open(path) as document:
+                return tuple(page.get_text("text") for page in document)
+        except Exception as exc:
+            raise StorageError(str(exc)) from exc
     else:
         return ()
     return tuple(text.split("\f"))

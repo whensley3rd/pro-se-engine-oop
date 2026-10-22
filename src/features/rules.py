@@ -115,9 +115,15 @@ class ProductionRuleLibrary(RuleLibrary):
         self._intake = intake
         self._registry = registry
         self._vocabulary = vocabulary
+        self._click_ready: set[tuple[int, str, int]] = set()
         try:
             self._db = sqlite3.connect(str(db_path))
             self._db.executescript(CATALOG_SCHEMA)
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS catalog_click_authoring ("
+                "case_id INTEGER NOT NULL, rule_id TEXT NOT NULL, version INTEGER NOT NULL,"
+                "PRIMARY KEY (case_id, rule_id, version))"
+            )
         except sqlite3.Error as exc:
             raise StorageError(str(exc)) from exc
 
@@ -144,29 +150,48 @@ class ProductionRuleLibrary(RuleLibrary):
         return self._versions(session, case_id, rule_id)
 
     def author(self, session: Session, case_id: int, definition: RuleDefinition, actor: str) -> Rule:
+        return self._author(session, case_id, definition, actor)
+
+    def _author_click(
+        self, session: Session, case_id: int, definition: RuleDefinition, actor: str, file_id: str
+    ) -> Rule:
+        return self._author(session, case_id, definition, actor, file_id)
+
+    def _author(
+        self, session: Session, case_id: int, definition: RuleDefinition, actor: str, file_id: str | None = None
+    ) -> Rule:
         self._cases.get_case(session, case_id)
         _, problems = self._validate(session, case_id, definition)
         if problems:
             raise InvalidRuleError(problems)
-        rows = self._query(
-            "SELECT MAX(version) FROM catalog_rules WHERE case_id = ? AND rule_id = ?", (case_id, definition.rule_id)
-        )
-        version = int(rows[0][0] or 0) + 1
-        created = now()
-        self._write(
-            "INSERT INTO catalog_rules (case_id, rule_id, version, status, definition_json, created_at, created_by)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (
-                case_id, definition.rule_id, version, RuleStatus.DRAFT.value, dump_definition(definition),
-                created.isoformat(), actor,
-            ),
-        )
-        action = LogAction.RULE_AUTHORED if version == 1 else LogAction.RULE_MODIFIED
-        insert_decision(
-            self._db, case_id, definition.rule_id, action, "", RuleStatus.DRAFT.value, "", actor,
-            definition.rule_id, version,
-        )
-        return self._version(case_id, definition.rule_id, version)
+        try:
+            with self._db:
+                rows = self._db.execute(
+                    "SELECT MAX(version) FROM catalog_rules WHERE case_id = ? AND rule_id = ?",
+                    (case_id, definition.rule_id),
+                ).fetchall()
+                version = int(rows[0][0] or 0) + 1
+                created = now()
+                self._db.execute(
+                    "INSERT INTO catalog_rules (case_id, rule_id, version, status, definition_json, created_at, created_by)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        case_id, definition.rule_id, version, RuleStatus.DRAFT.value, dump_definition(definition),
+                        created.isoformat(), actor,
+                    ),
+                )
+                rule = self._version(case_id, definition.rule_id, version)
+                action = LogAction.RULE_AUTHORED if version == 1 else LogAction.RULE_MODIFIED
+                insert_decision(
+                    self._db, case_id, definition.rule_id, action, "", RuleStatus.DRAFT.value, "", actor,
+                    definition.rule_id, version, commit=False,
+                )
+                if file_id is not None:
+                    self._register_click_version(case_id, definition.rule_id, version)
+                    self._record_click_authored(session, case_id, file_id, rule, actor)
+            return rule
+        except sqlite3.Error as exc:
+            raise StorageError(str(exc)) from exc
 
     def dry_run(
         self, session: Session, case_id: int, rule_id: str, file_ids: Sequence[str] | None = None
@@ -232,6 +257,12 @@ class ProductionRuleLibrary(RuleLibrary):
         current = versions[-1]
         if current.status is not RuleStatus.DRAFT:
             raise RuleStateError(rule_id)
+        prerequisite = self._query(
+            "SELECT 1 FROM catalog_click_authoring WHERE case_id = ? AND rule_id = ? AND version = ?",
+            (case_id, rule_id, current.version),
+        )
+        if prerequisite and (case_id, rule_id, current.version) not in self._click_ready:
+            raise RuleStateError(rule_id)
         stamp = now().isoformat()
         try:
             with self._db:
@@ -276,6 +307,26 @@ class ProductionRuleLibrary(RuleLibrary):
     # ------------------------------------------------------------------ #
     # Private: validation
     # ------------------------------------------------------------------ #
+
+    def _register_click_version(self, case_id: int, rule_id: str, version: int) -> None:
+        self._db.execute(
+            "INSERT INTO catalog_click_authoring (case_id, rule_id, version) VALUES (?, ?, ?)",
+            (case_id, rule_id, version),
+        )
+
+    def _set_click_ready(self, case_id: int, rule_id: str, version: int, ready: bool) -> None:
+        key = case_id, rule_id, version
+        if ready:
+            self._click_ready.add(key)
+        else:
+            self._click_ready.discard(key)
+
+    def _record_click_authored(self, session: Session, case_id: int, file_id: str, rule: Rule, actor: str) -> None:
+        self._auth.current_user(session)
+        insert_decision(
+            self._db, case_id, file_id, LogAction.RULE_AUTHORED_CLICK, "", RuleStatus.DRAFT.value,
+            "", actor, rule.rule_id, rule.version, commit=False,
+        )
 
     def _allowed(self, session: Session, case_id: int) -> AllowedCheck:
         values: dict[str, set[str]] = {}

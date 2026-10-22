@@ -66,7 +66,7 @@ def test_exceptions_are_app_errors():
 
 def test_classifier_has_no_path_to_the_inventory():
     names = {n for n in dir(Classifier) if not n.startswith("_")}
-    assert names == {"start", "step", "pending_pause", "resolve", "resume", "runs"}
+    assert names == {"start", "step", "pending_pause", "resolve", "resume", "runs", "pause"}
     assert not any("promot" in n or "inventory" in n for n in names)
 
 
@@ -155,10 +155,12 @@ def test_pending_pause_is_read_only_and_tracks_the_current_file(logged_in):
     proposals = catalog.review.proposals(session, case.id, status=None)
     for _ in range(2):
         assert catalog.classifier.pending_pause(session, run.run_id) == first.pause
+        assert catalog.classifier.pause(session, run.run_id) == first.pause
     assert catalog.classifier.runs(session, case.id) == [first.run]
     assert catalog.review.proposals(session, case.id, status=None) == proposals
     following = catalog.classifier.resolve(session, run.run_id, Resolution.SKIP)
     assert catalog.classifier.pending_pause(session, run.run_id) == following.pause
+    assert catalog.classifier.pause(session, run.run_id) == following.pause
     assert following.pause.file_id == files["f2.txt"].file_id
 
 

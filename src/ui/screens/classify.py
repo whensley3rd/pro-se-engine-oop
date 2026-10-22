@@ -22,14 +22,20 @@ from contracts import (
 )
 
 from src.ui.pause_dialog import PauseDialog, describe_reason
+from contracts.rule_authoring import RuleAuthoring
+from src.ui.rule_authoring_dialog import RuleAuthoringDialog
 from src.ui.screens.base import Screen, Shell, Table, fmt_dt
 
 
 class ClassifyScreen(Screen):
     title = "Classify"
 
-    def __init__(self, parent: tk.Misc, shell: Shell, classifier: Classifier) -> None:
+    def __init__(
+        self, parent: tk.Misc, shell: Shell, classifier: Classifier,
+        rule_authoring: RuleAuthoring | None = None,
+    ) -> None:
         self._classifier = classifier
+        self._rule_authoring = rule_authoring
         self._run_id: str | None = None
         #: Cached pauses for runs seen in this screen; reopened runs are
         #: fetched from the classifier when the human chooses Resolve pause.
@@ -217,7 +223,19 @@ class ClassifyScreen(Screen):
     def _present_pause(self) -> None:
         """Open the pause dialog for the pending payload and wait for it."""
         assert self._pending is not None
-        PauseDialog(self.root, self._pending, self._resolve).show()
+        if self._rule_authoring is None:
+            PauseDialog(self.root, self._pending, self._resolve).show()
+        else:
+            PauseDialog(self.root, self._pending, self._resolve, author=self._author_rule).show()
+
+    def _author_rule(self, parent: tk.Misc) -> None:
+        context = self._context()
+        if context is None or self._run_id is None or self._rule_authoring is None:
+            return
+        session, case_id = context
+        RuleAuthoringDialog(
+            parent, session, case_id, self._run_id, self._rule_authoring,
+        ).show()
 
     def _render_current(self, run: ClassifierRun | None) -> None:
         if run is None:

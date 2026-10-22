@@ -211,6 +211,13 @@ class ProductionClassifier(Classifier):
     # Contract
     # ------------------------------------------------------------------ #
 
+    def pause(self, session: Session, run_id: str) -> PausePayload:
+        row = self._find(session, run_id)
+        if row.status is not RunStatus.PAUSED or row.cursor >= len(row.file_ids):
+            raise RunStateError(run_id)
+        paused = self._current_pause(session, row)
+        return self._payload(row, paused.record, paused.outcome, paused.active_count)
+
     def start(self, session: Session, case_id: int, file_ids: Sequence[str] | None = None) -> ClassifierRun:
         self._cases.get_case(session, case_id)
         self._checklist(session, case_id)

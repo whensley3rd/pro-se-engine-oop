@@ -9,6 +9,8 @@ machine data (a tool name, a list of problems) into the message.
 from __future__ import annotations
 
 from typing import Callable
+from tkinter import TclError
+from contracts.rule_authoring import RuleAuthoringError
 
 from contracts import (
     AppError,
@@ -123,6 +125,39 @@ def _incomplete_collection(exc: BaseException) -> str:
     return message + " Results already saved are kept. Retry to collect the remaining cases."
 
 
+def _rule_authoring_error(exc: BaseException) -> str:
+    messages = {
+        "rule_id": "Enter a rule ID before beginning the draft.",
+        "target": "Choose Required, Forbidden or Field before selecting PDF text.",
+        "anchor_class": "Choose an anchor class from the document type's list for this required term.",
+        "field": "Choose a field declared by the selected document type.",
+        "extractor_outside_window": "Choose a field value within the document's classification text window.",
+        "extractor_self_test": "The extractor did not reproduce the selected value. Review its pattern and expected value, then save edits to test again.",
+        "draft_identity": "The rule ID and document type cannot change within a draft. Close this editor and begin a new draft.",
+        "audit_unavailable": "The rule action could not be recorded. Check storage and retry before continuing.",
+        "stale_dry_run": "The tested rule version is no longer current. Confirm the current draft and run Dry-run again.",
+        "dry_run_failed": "Dry-run did not pass. Review conflicts, extractor results and false-positive risks, correct the draft, then save, confirm and test again.",
+        "dry_run_required": "Run a successful Dry-run on the confirmed draft before choosing Activate.",
+        "confirmation_required": "Save any edits and choose Confirm draft before running Dry-run.",
+        "paused_run": "The classifier must be paused on this file. Close the editor and open it from the current classifier pause.",
+        "pause_target": "Rule authoring is available only for an unknown or incomplete classification.",
+        "pdf_required": "Choose a paused PDF file to create a rule from its text.",
+        "draft_owner": "This draft belongs to another session. Sign in again and begin your own draft.",
+        "stale_pause": "The classifier pause has changed. Close the editor and reopen it from the current pause.",
+        "stale_doc_type": "The document type changed in the registry. Close this editor and begin a new draft.",
+        "readable_pdf_required": "The PDF could not be read. Check the source file before trying again.",
+        "page": "Choose an existing page number from this PDF.",
+        "page_number": "Enter a whole page number.",
+        "box": "Click a word or drag a rectangle within the displayed PDF page.",
+        "box_bounds": "Keep the entire selection within the displayed PDF page.",
+        "text_selection": "No usable text was selected. Click a printed word or drag across a text value.",
+        "text_order": "Select one word or a continuous text range in reading order.",
+        "field_context": "The selected value needs distinctive nearby text. Select the value beside its field label, or edit the extractor pattern.",
+        "stale_version": "The saved rule version changed. Save edits, confirm the draft and run Dry-run again before activation.",
+    }
+    return messages.get(str(exc), "Could not complete the rule draft action. Review the draft and try again.")
+
+
 # Most specific type first; ``describe_error`` walks this in order.
 _MESSAGES: list[tuple[type[BaseException], Message]] = [
     # auth
@@ -150,6 +185,7 @@ _MESSAGES: list[tuple[type[BaseException], Message]] = [
     (UnknownDocTypeError, "That doc-type is not in the registry."),
     (VocabularyError, "That value is not in the controlled vocabulary."),
     # rules
+    (RuleAuthoringError, _rule_authoring_error),
     (InvalidRuleError, _problems("The rule was not saved:")),
     (UnknownRuleError, "No rule has that id in this case."),
     (RuleStateError, "That rule cannot make that transition from its current status."),
@@ -191,6 +227,7 @@ _MESSAGES: list[tuple[type[BaseException], Message]] = [
     (FormsSiteError, "The NC Courts site could not be reached or read. Try again later."),
     (FormsAbortedError, "The download was stopped. Files already saved are kept."),
     # generic
+    (TclError, "Could not display the PDF page image. Try Show page again; if it still fails, close the editor and check the PDF."),
     (StorageError, "Could not reach storage. Try again in a moment."),
     (AppError, "Something went wrong."),
 ]

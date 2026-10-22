@@ -74,7 +74,8 @@ src/
   ui/                 The Shell. Layout, events, state. No business logic.
     main_window.py    MainWindow(authenticator, cases, intake, normalizer=, classifier=, ..., setup=).start()
     screens/          One module per tab (intake, normalize, classify, review, docket, mail, schedule, forms, setup, notify, settings) + shared base
-    pause_dialog.py   The classifier pause: payload in SCANNER section 3 order; Skip / Reload / Abort only
+    pause_dialog.py   The classifier pause: ordered payload; Skip / Reload / Abort, plus draft authoring
+    rule_authoring_dialog.py   Rendered PDF selection, draft editing, self-tests, dry-run and activation
     widgets.py        Table, Field and the display formatters shared by screens and dialogs
     errors.py         The only exception -> human text table
     mocks.py          Contract-complete in-memory implementations of every contract
@@ -212,6 +213,28 @@ unverified. The portal fields are
 Chrome, run and download actions stay visible as the window resizes; the
 new-search form and wide result tables scroll independently. Mock mode
 simulates Chrome and the portal instead of launching a browser.
+
+## Author a catalog rule at a pause
+
+At an **UNKNOWN** or **INCOMPLETE** PDF pause, choose **Create rule...**.
+Select the registry document type and a rule ID. Pick a required-term anchor
+class, forbidden term, or registry field, then click a word or drag across
+text in the rendered PDF. Page navigation and scrolling retain PDF coordinates.
+
+Review and edit the draft. Field selections generate contextual extractor
+regexes and show whether they re-extract the selected value. Save edits, then
+explicitly confirm the draft, dry-run it and activate it. Editing or saving a
+new version invalidates the click-authoring dry-run prerequisite. Confirmation
+records `rule_authored_click` in the existing decision log.
+
+The classifier stays paused throughout. Close the editor and choose **Reload**
+to apply active rules to the paused file and previously skipped files.
+Closing either dialog never resumes a run. Draft editor state is transient;
+confirmed versions remain in the existing case rule library. No fingerprint
+anchors are stored, no rule is inferred from outcomes, and originals are read-only.
+This adds the click-authoring prerequisite without changing the separate
+manual-authoring lifecycle or resolving the rule library's SQLite/YAML storage
+decision (R016).
 
 ## Gmail mail import setup
 
