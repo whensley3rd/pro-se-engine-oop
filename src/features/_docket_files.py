@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import io
 import json
+import logging
 import mimetypes
 import os
 import random
@@ -25,7 +25,9 @@ from contracts import (
     FilingDocumentResult, FilingDownloadReport, FilingDownloadStatus as Status,
     CaptchaUnsolvedError, IncompleteCollectionError, PortalError, Progress, SearchAbortedError, StorageError,
 )
+from src.features._docket_store import _VersionedFileStore
 
+_log = logging.getLogger(__name__)
 
 # The original engine's case tree and catalog (pro-se-litigation-engine
 # app/filestore.py FOLDER_MAP and CSV_FIELDS), so both engines' output merges.
@@ -157,23 +159,6 @@ def _filename(original: str, title: str, content_type: str) -> str:
     return f"{_safe_stem(title) or _safe_stem(stem) or 'Document'}{suffix}"
 
 
-def _publish(source: Path, folder: Path, filename: str) -> Path:
-    """Move source to folder/filename without overwriting; collisions get ' vNN'."""
-    target = folder / filename
-    version = 1
-    while True:
-        try:
-            if os.name == "nt":
-                os.rename(source, target)  # Windows rename refuses existing files
-            else:
-                os.link(source, target)  # atomic publication, refuses existing files
-                source.unlink()
-            return target
-        except FileExistsError:
-            version += 1
-            target = folder / f"{Path(filename).stem} v{version:02d}{Path(filename).suffix}"
-
-
 class _CaseFileStore:
     """One case's manifest, OS-released lock, and no-overwrite atomic files."""
 
@@ -234,7 +219,7 @@ class _CaseFileStore:
             return None
         try:
             data = target.read_bytes()
-            if len(data) != entry["size"] or hashlib.sha256(data).hexdigest() != entry["sha256"]:
+            if not _VersionedFileStore.matches(data, entry["size"], entry["sha256"]):
                 return None
             _validate_document(_DocumentPayload(data, entry["original_filename"], entry.get("content_type", "application/octet-stream")))
         except (OSError, KeyError, PortalError):
@@ -263,7 +248,8 @@ class _CaseFileStore:
             return entry
         try:
             (self.folder / subdir).mkdir(parents=True, exist_ok=True)
-            target = _publish(self.folder.joinpath(*PurePosixPath(current).parts), self.folder / subdir, wanted)
+            target = _VersionedFileStore(self.folder / subdir).publish(
+                self.folder.joinpath(*PurePosixPath(current).parts), wanted)
         except OSError as exc:
             raise StorageError(f"document_rename:{exc}") from exc
         entry = {**entry, "saved_filename": f"{subdir}/{target.name}", "indexed": False}
@@ -308,27 +294,16 @@ class _CaseFileStore:
         filename = _filename(original, _case_title(document.title, self.case_number), payload.content_type)
         subdir = _subdir(document)
         folder = self.folder / subdir
-        staging = folder / f".prose-{uuid.uuid4().hex}.part"
         try:
-            folder.mkdir(parents=True, exist_ok=True)
-            with staging.open("xb") as output:
-                for start in range(0, len(payload.data), 65536):
-                    _stop(stop)
-                    output.write(payload.data[start:start + 65536])
-                output.flush()
-                os.fsync(output.fileno())
-            _stop(stop)
-            target = _publish(staging, folder, filename)
+            target = _VersionedFileStore(folder).save(filename, payload.data, stop)
             entry = {"status": Status.SAVED.value, "original_filename": original,
                      "saved_filename": f"{subdir}/{target.name}", "size": len(payload.data),
-                     "sha256": hashlib.sha256(payload.data).hexdigest(), "content_type": payload.content_type,
+                     "sha256": _VersionedFileStore.digest(payload.data), "content_type": payload.content_type,
                      "indexed": False}
             self.record(document.identity, entry)
             return entry
         except OSError as exc:
             raise StorageError(f"document_save:{exc}") from exc
-        finally:
-            staging.unlink(missing_ok=True)
 
 
 class _CaseFileIndex:
@@ -408,6 +383,7 @@ class _FilingBatch:
                 try:
                     self._collect_case(portal, store, case_number, folder, seen, on_progress, stop, case)
                 except IncompleteCollectionError as exc:
+                    _log.exception("Document discovery for case %s was incomplete", case_number)
                     self.pagination_error = self.pagination_error or exc
                     self.issues.append(FilingDiscoveryIssue(case_number, exc.reason, exc.scope, exc.page, exc.diagnostics))
                 except (SearchAbortedError, CaptchaUnsolvedError) as exc:
@@ -417,8 +393,10 @@ class _FilingBatch:
                                     self.issues[first_issue:], len(seen))
                     raise
                 except (PortalError, StorageError, BrowserUnavailableError, OSError) as exc:
+                    _log.exception("Document discovery failed for case %s", case_number)
                     self.issues.append(FilingDiscoveryIssue(case_number, str(exc), "documents"))
                 except Exception as exc:
+                    _log.exception("Document discovery failed for case %s", case_number)
                     issue = FilingDiscoveryIssue(case_number, f"{type(exc).__name__}:{exc}", "documents")
                     self.issues.append(issue)
                     store.discovery("incomplete", self.issues[first_issue:], len(seen))
@@ -427,6 +405,7 @@ class _FilingBatch:
                 store.discovery("incomplete" if len(self.issues) > first_issue or failed else "complete",
                                 self.issues[first_issue:], len(seen))
         except (StorageError, OSError) as exc:
+            _log.exception("Document storage failed for case %s", case_number)
             self.issues.append(FilingDiscoveryIssue(case_number, str(exc), "documents"))
 
     # A whole case in flight at once; the saves themselves stay one at a time. Verified live
@@ -464,6 +443,7 @@ class _FilingBatch:
                 except SearchAbortedError:
                     raise
                 except Exception:
+                    _log.exception("Prefetched document download failed for %s; retrying in browser", doc.filename)
                     handle(doc)  # a miss here is the serial path's job: retries, the tab, the click
                     # Whatever cleared the portal's bot check left the browser with fresh cookies;
                     # give the worker threads the same ones so they stop being blocked.
@@ -489,6 +469,7 @@ class _FilingBatch:
             except _UnavailableDocument as exc:
                 status, error = Status.UNAVAILABLE, str(exc)
             except (PortalError, StorageError, OSError) as exc:
+                _log.exception("Document %s failed for case %s", doc.filename, case_number)
                 error = str(exc)
             if entry and status in (Status.SAVED, Status.PRESENT):
                 try:
