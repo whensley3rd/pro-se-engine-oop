@@ -327,7 +327,7 @@ class ProductionMailImporter(MailImporter):
             except (MailError, OSError, _RenderError):
                 failed.append(message_id)
                 continue
-            self._write("DELETE FROM mail_imports WHERE case_id = ? AND message_id = ?", (case_id, message_id))
+            self._replace_partial_import(case_id, message_id, keep=record.files)
             self._record(case_id, record)
             imported += 1
         _tick(on_progress, MAIL_PHASE_WRITE, total, total)
@@ -405,6 +405,18 @@ class ProductionMailImporter(MailImporter):
             files = json.loads(files_json)
             if not files or all(not Path(path).is_file() for path in files):
                 self._write("DELETE FROM mail_imports WHERE case_id = ? AND id = ?", (case_id, record_id))
+
+    def _replace_partial_import(self, case_id: int, message_id: str, keep: Sequence[str]) -> None:
+        """Drop an earlier partial record for this message and its surviving copies.
+
+        Runs only after the replacement was written, so a failed re-import loses nothing.
+        """
+        rows = self._query("SELECT files_json FROM mail_imports WHERE case_id = ? AND message_id = ?", (case_id, message_id))
+        for (files_json,) in rows:
+            for path in json.loads(files_json):
+                if path not in keep:
+                    Path(path).unlink(missing_ok=True)
+        self._write("DELETE FROM mail_imports WHERE case_id = ? AND message_id = ?", (case_id, message_id))
 
     def _is_imported(self, case_id: int, message_id: str) -> bool:
         return message_id in self._imported_ids(case_id)

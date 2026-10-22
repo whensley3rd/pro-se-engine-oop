@@ -259,3 +259,5 @@ def test_partially_deleted_import_shows_as_new_and_reimports_in_place(connected,
     assert (report.imported, report.skipped) == (1, 0)
     (again,) = importer.imported(session, case.id)
     assert all(Path(f).is_file() for f in again.files)
+    on_disk = sorted(str(p) for p in dest.rglob("*") if p.is_file())
+    assert on_disk == sorted(again.files)
