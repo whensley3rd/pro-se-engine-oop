@@ -16,6 +16,7 @@ from contracts import (
     INTAKE_PHASE_HASH,
     INTAKE_PHASE_OCR_GATE,
     INTAKE_PHASE_WALK,
+    PASS_THROUGH_EXTENSIONS,
     AppError,
     CaseNotFoundError,
     FileRecord,
@@ -148,6 +149,20 @@ def test_medium_detected_from_extension_and_magic(logged_in, originals):
     assert by_name["a.txt"].medium is Medium.TEXT_DOC
     assert by_name["c.png"].medium is Medium.IMAGE
     assert by_name["b.pdf"].medium in (Medium.PDF_TEXT, Medium.PDF_SCANNED)
+
+
+def test_office_and_mail_files_are_queued_text_documents(logged_in, tmp_path):
+    _, _, intake, session, case = logged_in
+    root = tmp_path / "office"
+    root.mkdir()
+    for ext in PASS_THROUGH_EXTENSIONS:
+        (root / f"file{ext}").write_bytes(f"stand-in {ext}".encode())
+    intake.intake(session, case.id, str(root), SourceContext.LOCAL_DISK)
+    rows = intake.files(session, case.id)
+    assert sorted(Path(r.original_filename).suffix for r in rows) == sorted(PASS_THROUGH_EXTENSIONS)
+    for r in rows:
+        assert r.medium is Medium.TEXT_DOC
+        assert r.phase2_status is Phase2Status.QUEUED
 
 
 def test_routing_by_medium(logged_in, originals):

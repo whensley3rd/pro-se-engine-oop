@@ -40,6 +40,7 @@ from contracts import (
     ImportAbortedError,
     ImportedMessage,
     ImportReport,
+    LastMailSearch,
     MailAccount,
     MailAuthError,
     MailError,
@@ -95,6 +96,11 @@ CREATE TABLE IF NOT EXISTS mail_imports (
     imported_at TEXT    NOT NULL,
     files_json  TEXT    NOT NULL,
     UNIQUE (case_id, message_id)
+);
+CREATE TABLE IF NOT EXISTS mail_last_search (
+    case_id     INTEGER PRIMARY KEY,
+    query_json  TEXT    NOT NULL,
+    searched_at TEXT    NOT NULL
 );
 """
 _IMPORT_COLUMNS = "message_id, thread_id, subject, from_addr, to_addr, sent_at, direction, imported_at, files_json"
@@ -275,10 +281,15 @@ class ProductionMailImporter(MailImporter):
         self._auth.current_user(session)
         account = self._require_connected()
         self._cases.get_case(session, case_id)
-        already = self._imported_ids(case_id)
         ids = self._transport.search(_terms(query))
+        self._prune_missing_imports(case_id)
+        already = self._imported_ids(case_id)
         rows = [_summary(self._transport.head(mid), account.email, mid in already) for mid in ids]
         rows.sort(key=_newest_first)
+        self._write(
+            "INSERT OR REPLACE INTO mail_last_search (case_id, query_json, searched_at) VALUES (?, ?, ?)",
+            (case_id, _query_to_json(query), _now().isoformat()),
+        )
         return rows
 
     def import_messages(
@@ -331,8 +342,29 @@ class ProductionMailImporter(MailImporter):
 
     def imported(self, session: Session, case_id: int) -> list[ImportedMessage]:
         self._cases.get_case(session, case_id)
+        self._prune_missing_imports(case_id)
         rows = self._query(f"SELECT {_IMPORT_COLUMNS} FROM mail_imports WHERE case_id = ? ORDER BY id", (case_id,))
         return [_imported_from_row(row) for row in rows]
+
+    def prune_missing(self, session: Session, case_id: int) -> int:
+        self._cases.get_case(session, case_id)
+        rows = self._query("SELECT id, files_json FROM mail_imports WHERE case_id = ?", (case_id,))
+        gone = [(row_id,) for row_id, files_json in rows if not any(Path(f).exists() for f in json.loads(files_json))]
+        if gone:
+            try:
+                with self._db:
+                    self._db.executemany("DELETE FROM mail_imports WHERE id = ?", gone)
+            except sqlite3.Error as exc:
+                raise StorageError(str(exc)) from exc
+        return len(gone)
+
+    def last_search(self, session: Session, case_id: int) -> LastMailSearch | None:
+        self._cases.get_case(session, case_id)
+        rows = self._query("SELECT query_json, searched_at FROM mail_last_search WHERE case_id = ?", (case_id,))
+        if not rows:
+            return None
+        query_json, searched_at = rows[0]
+        return LastMailSearch(query=_query_from_json(query_json), searched_at=datetime.fromisoformat(searched_at))
 
     # ------------------------------------------------------------------ #
     # Private: state and storage
@@ -358,6 +390,13 @@ class ProductionMailImporter(MailImporter):
 
     def _imported_ids(self, case_id: int) -> set[str]:
         return {row[0] for row in self._query("SELECT message_id FROM mail_imports WHERE case_id = ?", (case_id,))}
+
+    def _prune_missing_imports(self, case_id: int) -> None:
+        rows = self._query("SELECT id, files_json FROM mail_imports WHERE case_id = ?", (case_id,))
+        for record_id, files_json in rows:
+            files = json.loads(files_json)
+            if not files or any(not Path(path).is_file() for path in files):
+                self._write("DELETE FROM mail_imports WHERE case_id = ? AND id = ?", (case_id, record_id))
 
     def _is_imported(self, case_id: int, message_id: str) -> bool:
         return bool(self._query("SELECT 1 FROM mail_imports WHERE case_id = ? AND message_id = ?", (case_id, message_id)))
@@ -503,6 +542,29 @@ def _imported_from_row(row: tuple) -> ImportedMessage:
         direction=Direction(direction),
         imported_at=datetime.fromisoformat(imported_at),
         files=tuple(json.loads(files_json)),
+    )
+
+
+def _query_to_json(query: MailQuery) -> str:
+    return json.dumps({
+        "case_number": query.case_number,
+        "keywords": list(query.keywords),
+        "correspondent": query.correspondent,
+        "after": query.after.isoformat() if query.after else None,
+        "before": query.before.isoformat() if query.before else None,
+        "max_results": query.max_results,
+    })
+
+
+def _query_from_json(text: str) -> MailQuery:
+    data = json.loads(text)
+    return MailQuery(
+        case_number=data["case_number"],
+        keywords=tuple(data["keywords"]),
+        correspondent=data["correspondent"],
+        after=date.fromisoformat(data["after"]) if data["after"] else None,
+        before=date.fromisoformat(data["before"]) if data["before"] else None,
+        max_results=data["max_results"],
     )
 
 

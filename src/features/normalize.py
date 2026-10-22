@@ -29,9 +29,11 @@ and Tesseract install folders are added to ``PATH`` when they are missing from
 it. The manifest connection waits up to 5 s on a locked database and syncs at
 ``NORMAL``. Dropped: the
 ``_OCR`` filename skip and the stem-already-normalized shortcut (idempotence
-is by sha256 only). Changed: office, audio and other non-convertible files
-are recorded with an empty ``output_path`` and counted as unsupported
-instead of being passed through, as the contract specifies.
+is by sha256 only). Office and e-mail files (``PASS_THROUGH_EXTENSIONS``)
+are copied unchanged into ``02_Normalized``, as in the original; their text
+is read by the classifier. Audio and other non-convertible files are
+recorded with an empty ``output_path`` and counted as unsupported. Progress
+also reports source bytes done against the run's new source bytes.
 """
 
 from __future__ import annotations
@@ -58,6 +60,7 @@ from contracts import (
     NormalizeReport,
     Normalizer,
     NormalizeStep,
+    PASS_THROUGH_EXTENSIONS,
     Progress,
     ProgressCallback,
     Session,
@@ -157,6 +160,7 @@ class _Item:
     step: NormalizeStep = NormalizeStep.FLATTEN     # the step currently working on it
     converted: bool = False
     image_derived: bool = False
+    size: int = 0                                   # source bytes; 0 for archive members
 
 
 @dataclass
@@ -181,6 +185,7 @@ class _Counts:
     ocred: int = 0
     skipped: int = 0
     unsupported: int = 0
+    passed: int = 0
     failed: list[str] = field(default_factory=list)
 
 
@@ -315,6 +320,7 @@ class ProductionNormalizer(Normalizer):
             files_skipped=counts.skipped,
             files_unsupported=counts.unsupported,
             failed_sources=tuple(counts.failed),
+            files_passed_through=counts.passed,
         )
 
     def manifest(self, session: Session, case_id: int) -> list[ManifestEntry]:
@@ -362,11 +368,14 @@ class ProductionNormalizer(Normalizer):
         pool: ProcessPoolExecutor | None = None
         finished = 0
         in_flight = 0
+        sizes = {path: _size(path) for path, _ in pending}
+        total_bytes = sum(sizes.values())
+        done_bytes = 0
 
         def tick(step: NormalizeStep, current: str) -> None:
             if on_progress:
                 total = finished + in_flight + len(converting) + len(pending) + len(queue)
-                on_progress(Progress(step.value, finished, total, current))
+                on_progress(Progress(step.value, finished, total, current, done_bytes, total_bytes))
 
         def fail(item: _Item, exc: Exception) -> None:
             note = f"{type(exc).__name__}: {exc}"
@@ -374,14 +383,14 @@ class ProductionNormalizer(Normalizer):
             counts.failed.append(item.source_path)
 
         def settle(item: _Item, work: Callable[[], None]) -> None:
-            nonlocal finished, in_flight
+            nonlocal finished, in_flight, done_bytes
             try:
                 work()
             except NormalizeAbortedError:
                 raise
             except Exception as exc:  # noqa: BLE001 - a per-file failure never aborts the run
                 fail(item, exc)
-            finished, in_flight = finished + 1, 0
+            finished, in_flight, done_bytes = finished + 1, 0, done_bytes + item.size
             tick(NormalizeStep.MANIFEST, item.source_path)
 
         def finish_image() -> None:
@@ -415,11 +424,11 @@ class ProductionNormalizer(Normalizer):
                     path, sha = pending.pop(0)
                     tick(NormalizeStep.FLATTEN, str(path))
                     try:
-                        item = _Item(str(path), sha, _copy_unique(path, ws.originals))
+                        item = _Item(str(path), sha, _copy_unique(path, ws.originals), size=sizes[path])
                     except StorageError as exc:
                         self._record(case_id, ws, str(path), sha, None, NormalizeStep.FLATTEN, f"copy failed: {exc}", True)
                         counts.failed.append(str(path))
-                        finished, in_flight = finished + 1, 0
+                        finished, in_flight, done_bytes = finished + 1, 0, done_bytes + sizes[path]
                         continue
                 if item.work.suffix.lower() not in _IMAGE_EXTS:
                     settle(item, lambda: self._process(case_id, ws, item, plan, engine, done, counts, queue, tick))
@@ -436,7 +445,7 @@ class ProductionNormalizer(Normalizer):
                     if pdf is not None:
                         pdf.unlink(missing_ok=True)
                     fail(item, exc)
-                    finished += 1
+                    finished, done_bytes = finished + 1, done_bytes + item.size
                     tick(NormalizeStep.MANIFEST, item.source_path)
                 in_flight = 0
             while converting:
@@ -481,6 +490,12 @@ class ProductionNormalizer(Normalizer):
             item.converted = True
             item.work = pdf
             ext = _PDF_EXT
+
+        if ext in PASS_THROUGH_EXTENSIONS:     # text is read by the classifier, not converted here
+            out = _copy_unique(item.work, ws.normalized)
+            self._record(case_id, ws, item.source_path, item.sha256, out, NormalizeStep.FLATTEN, item.notes, False)
+            counts.passed += 1
+            return
 
         if ext != _PDF_EXT:
             note = f"unsupported type {ext or '(no extension)'}; no normalized output"
@@ -766,6 +781,13 @@ def _check_stop(stop: StopCheck | None) -> None:
 
 def _join(*notes: str) -> str:
     return "; ".join(n for n in notes if n)
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
 
 
 def _sha256(path: Path) -> str:
