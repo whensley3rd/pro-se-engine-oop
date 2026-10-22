@@ -235,6 +235,13 @@ class ProductionClassifier(Classifier):
             raise RunStateError(run_id)
         return self._advance(session, row, self._checklist(session, row.case_id))
 
+    def pending_pause(self, session: Session, run_id: str) -> PausePayload:
+        row = self._find(session, run_id)
+        if row.status is not RunStatus.PAUSED or row.cursor >= len(row.file_ids):
+            raise RunStateError(run_id)
+        paused = self._current_pause(session, row)
+        return self._payload(row, paused.record, paused.outcome, paused.active_count)
+
     def resolve(self, session: Session, run_id: str, resolution: Resolution) -> StepResult:
         row = self._find(session, run_id)
         if row.status is not RunStatus.PAUSED or row.cursor >= len(row.file_ids):
