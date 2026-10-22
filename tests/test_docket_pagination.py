@@ -159,11 +159,18 @@ def test_single_party_needs_no_page_size_when_its_pager_has_no_info_or_sizes(pag
 
 def test_count_diagnostics_are_scoped_raw_party_listings_and_unique_cases(page):
     load(page, [[party(str(i), [f"CASE{i % 6}"]) for i in range(10)]], total=15, size=12)
+    page.evaluate("""() => {
+        const root=document.getElementById('Grid');
+        root._data={kendoListView:{dataSource:{page:()=>1,pageSize:()=>12,total:()=>1}}};
+        window.jQuery=el=>({data:key=>key ? (el._data||{})[key] : (el._data||{})});
+    }""")
     result = collect(page)
     diagnostic = result.issue.exception().diagnostics
     assert result.issue.reason == "row_count_mismatch"
     assert diagnostic.listing_kind == "parties"
     assert (diagnostic.expected, diagnostic.actual, diagnostic.unique_cases, diagnostic.total) == (12,10,6,15)
+    assert (diagnostic.page_index, diagnostic.page_size, diagnostic.pager_total, diagnostic.widget_total) == (1,12,15,1)
+    assert result.case_numbers == tuple(f"CASE{i}" for i in range(6))
 
 
 def test_inner_pages_are_exhausted_on_each_outer_page_and_urls_retained(page):

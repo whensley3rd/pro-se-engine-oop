@@ -87,11 +87,7 @@ class _WallClock:
 class Services:
     """Everything the UI needs, already constructed. A service left ``None``
     has no implementation in this environment yet and its tab is not shown.
-
-    ``notifier`` is the one service the UI never sees: it has no screen and
-    ``main.py`` does not pass it to ``MainWindow``. It is held here so the
-    container can hand it to the scheduler decorator (see ``notifying.py``)
-    and so tests can check it was built."""
+    The notifier is shared by its settings screen and the scheduler decorator."""
 
     authenticator: UserAuthenticator
     cases: CaseRegistry
