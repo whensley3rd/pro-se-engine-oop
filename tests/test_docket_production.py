@@ -5,6 +5,7 @@ failure recording, CAPTCHA gating, docket printing. Driven through the
 from __future__ import annotations
 
 from datetime import date
+import logging
 from pathlib import Path
 
 import pytest
@@ -143,18 +144,22 @@ def test_browser_down_records_no_run(world):
     assert searcher.runs(session, case.id, search.id) == []
 
 
-def test_portal_failure_records_failed_run_with_case_number(world):
+def test_portal_failure_records_failed_run_with_case_number(world, caplog):
     searcher, portal, session, case, search = world
     portal.publish("21CVD000001-590", status="Pending")
     portal.failing.add("21CVD000001-590")
-    with pytest.raises(PortalError):
-        searcher.run(session, case.id, search.id)
+    with caplog.at_level(logging.ERROR, logger="src.features.docket"):
+        with pytest.raises(PortalError):
+            searcher.run(session, case.id, search.id)
     (run,) = searcher.runs(session, case.id, search.id)
     assert run.status is SearchRunStatus.FAILED
     assert "21CVD000001-590" in run.error and run.finished_at is not None
     assert run.cases_seen == 1, "the case fetched before the failure stays persisted"
     assert [c.case_number for c in searcher.cases(session, case.id, search.id)] == ["20CVD006144-590"]
     assert not portal.connected, "the browser is released on failure"
+    records = [record for record in caplog.records if record.exc_info]
+    assert any("Docket case 21CVD000001-590" in record.message for record in records)
+    assert any("Docket search run" in record.message for record in records)
 
 
 def test_captcha_without_hook_fails_the_run(world):
@@ -278,3 +283,13 @@ def test_print_dockets_counts_failures_and_honours_stop(world, tmp_path: Path):
     with pytest.raises(SearchAbortedError):
         searcher.print_dockets(session, case.id, search.id, str(tmp_path), stop=lambda: True)
     assert not portal.connected
+
+
+def test_document_download_failure_logs_traceback(world, tmp_path: Path, caplog):
+    searcher, portal, session, case, search = world
+    portal.publish_document("20CVD006144-590", "document-1", "motion.pdf", b"%PDF-1.4\n%%EOF")
+    portal.document_failures.add("document-1")
+    with caplog.at_level(logging.ERROR, logger="src.features._docket_files"):
+        searcher.print_dockets(session, case.id, search.id, str(tmp_path))
+    records = [record for record in caplog.records if record.exc_info]
+    assert any("Document motion.pdf failed for case 20CVD006144-590" in record.message for record in records)

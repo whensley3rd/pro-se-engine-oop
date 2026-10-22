@@ -75,6 +75,26 @@ def test_build_mock_leaves_nothing_none():
     assert isinstance(services.rule_authoring, RuleAuthoring)
 
 
+def test_entry_point_injects_notifier(monkeypatch):
+    import main
+
+    services = build_mock()
+    received = {}
+
+    class Window:
+        def __init__(self, **kwargs):
+            received.update(kwargs)
+
+        def start(self):
+            received["started"] = True
+
+    monkeypatch.setattr(main, "build_mock", lambda: services)
+    monkeypatch.setattr(main, "MainWindow", Window)
+    main.main(["--mock"])
+    assert received["notifier"] is services.notifier
+    assert received["started"]
+
+
 def _production(tmp_path: Path) -> Services:
     return build_production(
         tmp_path / "app.db",
@@ -127,6 +147,55 @@ def test_production_services_log_in_and_share_one_database(tmp_path: Path):
     assert services.classifier.step(session, run.run_id).run.status is RunStatus.COMPLETE
 
 
+def test_case_settings_ui_persists_and_unblocks_production_classifier(tmp_path: Path):
+    services = _production(tmp_path)
+    services.authenticator.register("alice", "correct horse")
+    session = services.authenticator.login("alice", "correct horse")
+    case = services.cases.create_case(session, CASE_NUMBER)
+    workspace = str(tmp_path / "custom workspace")
+    services.cases.update_settings(
+        session, case.id, dataclasses.replace(services.cases.settings(session, case.id), workspace_path=workspace),
+    )
+    expected = dataclasses.replace(
+        FILLED, confidence_threshold=0.92, ocr_empty_text_threshold=20, ocr_low_text_threshold=400,
+        ocr_low_text_per_page_threshold=90, first_pages_ocr_window=4,
+        original_ledger_path=str(tmp_path / "original ledger.xlsx"),
+        working_ledger_path=str(tmp_path / "working ledger.xlsx"), workspace_path=workspace,
+    )
+    try:
+        win = MainWindow(
+            services.authenticator, services.cases, services.intake, classifier=services.classifier, session=session,
+        )
+    except tk.TclError as exc:
+        pytest.skip(f"Tk unavailable: {exc}")
+    try:
+        win._root.withdraw()
+        win._classify_screen._on_start()
+        assert "plaintiff_name" in win._status.get()
+        assert services.classifier.runs(session, case.id) == []
+        for name, field in win._settings_screen._fields.items():
+            field.set(str(getattr(expected, name)))
+        win._settings_screen._on_save()
+        assert win._status.get() == "Case settings saved."
+        assert services.cases.settings(session, case.id) == expected
+        win._classify_screen._on_start()
+        assert len(services.classifier.runs(session, case.id)) == 1
+    finally:
+        win.destroy()
+
+    reopened = _production(tmp_path)
+    session = reopened.authenticator.login("alice", "correct horse")
+    win = MainWindow(reopened.authenticator, reopened.cases, reopened.intake, session=session)
+    try:
+        win._root.withdraw()
+        assert win.case_id == case.id
+        assert reopened.cases.settings(session, case.id) == expected
+        for name, field in win._settings_screen._fields.items():
+            assert field.get() == str(getattr(expected, name))
+    finally:
+        win.destroy()
+
+
 def test_production_catalog_shares_intake_proposals_and_persistent_inventory(tmp_path: Path, monkeypatch):
     # Launching outside the repo must still find the starter registry and vocabulary.
     monkeypatch.chdir(tmp_path)
@@ -163,6 +232,45 @@ def test_production_catalog_shares_intake_proposals_and_persistent_inventory(tmp
     assert reopened.review.inventory(again, case.id) == [doc]
 
 
+@pytest.mark.parametrize("resolution", list(Resolution))
+def test_production_paused_run_can_be_resolved_after_restart(tmp_path: Path, resolution: Resolution):
+    services = _production(tmp_path)
+    services.authenticator.register("alice", "correct horse")
+    session = services.authenticator.login("alice", "correct horse")
+    case = services.cases.create_case(session, CASE_NUMBER)
+    services.cases.update_settings(session, case.id, FILLED)
+    source = tmp_path / "originals"
+    source.mkdir()
+    for name in ("first.txt", "second.txt"):
+        (source / name).write_text("Unfamiliar text for human review.\n", encoding="utf-8")
+    services.intake.intake(session, case.id, str(source), SourceContext.LOCAL_DISK)
+    run = services.classifier.start(session, case.id)
+    services.classifier.step(session, run.run_id)
+    before = services.classifier.resolve(session, run.run_id, Resolution.SKIP)
+    proposals = services.review.proposals(session, case.id, status=None)
+
+    reopened = _production(tmp_path)
+    again = reopened.authenticator.login("alice", "correct horse")
+    for _ in range(2):
+        assert reopened.classifier.pending_pause(again, run.run_id) == before.pause
+    assert reopened.classifier.runs(again, case.id) == [before.run]
+    assert reopened.review.proposals(again, case.id, status=None) == proposals
+
+    result = reopened.classifier.resolve(again, run.run_id, resolution)
+    if resolution is Resolution.SKIP:
+        assert result.run.status is RunStatus.COMPLETE
+        assert result.run.processed == 2
+    elif resolution is Resolution.RELOAD:
+        assert result.run.status is RunStatus.PAUSED
+        assert result.pause == before.pause
+    else:
+        assert result.run.status is RunStatus.ABORTED
+        resumed = reopened.classifier.resume(again, run.run_id)
+        assert resumed.run.status is RunStatus.PAUSED
+        assert resumed.pause == before.pause
+    assert reopened.review.proposals(again, case.id, status=None)[:len(proposals)] == proposals
+
+
 @pytest.mark.parametrize("custom_log", [False, True])
 def test_production_setup_reads_the_application_log(tmp_path: Path, custom_log: bool):
     log_path = tmp_path / ("custom.log" if custom_log else "debug.log")
@@ -192,14 +300,17 @@ def test_production_window_shows_all_tabs(tmp_path: Path):
             scheduler=services.scheduler,
             forms=services.forms,
             setup=services.setup,
+            notifier=services.notifier,
         )
     except tk.TclError as exc:  # no display
         pytest.skip(f"Tk unavailable: {exc}")
     try:
         win._root.withdraw()
         assert [win._tabs.tab(t, "text") for t in win._tabs.tabs()] == [
-            "Intake", "Normalize", "Classify", "Review", "Docket", "Mail", "Schedule", "Forms", "Setup",
+            "Intake", "Normalize", "Classify", "Review", "Docket", "Mail", "Schedule", "Forms", "Setup", "Notifications",
+            "Case settings",
         ]
+        assert win._notify_screen._notifier is services.notifier
     finally:
         win.destroy()
 

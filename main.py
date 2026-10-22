@@ -82,8 +82,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.no_login:
         session = local_session(services.authenticator, None if args.mock else args.db.parent / LOCAL_CREDENTIALS)
 
-    # 2. Inject them into the UI (The Shell). The notifier has no screen and
-    #    is deliberately not passed; the container uses it behind the scheduler.
+    # 2. Inject them into the UI (The Shell).
     app = MainWindow(
         authenticator=services.authenticator,
         cases=services.cases,
@@ -98,6 +97,7 @@ def main(argv: list[str] | None = None) -> None:
         scheduler=services.scheduler,
         forms=services.forms,
         setup=services.setup,
+        notifier=services.notifier,
         session=session,
     )
 

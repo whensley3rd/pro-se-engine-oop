@@ -4,11 +4,14 @@ driven by stub pages: no browser, no network."""
 from __future__ import annotations
 
 from datetime import date
+import logging
+from pathlib import Path
 
 import pytest
 
 from contracts import BrowserUnavailableError, CaptchaUnsolvedError, PortalError, SearchMode, SearchParams
-from src.features.docket import _PlaywrightPortal, _ResultRow, _NO_RESULTS_JS
+from src.features.docket import _PlaywrightPortal, _ResultRow, _NO_RESULTS_JS, _VALIDATION_MESSAGES_JS
+from src.features import docket as docket_module
 
 CASE = "20CVD006144-590"
 EVENT_BLOCK = "05/01/2020\nComplaint\n⎙\nIndex # 1\nFiled By: Plaintiff\nCreated: 05/01/2020 09:00 AM"
@@ -224,10 +227,14 @@ class _SearchPage(_StubPage):
         self.cleared_ids = []
         self.submitted = False
         self.no_results = True
+        self.validation_messages = []
+        self.screenshots = []
 
     def evaluate(self, expression, arg=None):
         if expression == _NO_RESULTS_JS:
             return self.no_results
+        if expression == _VALIDATION_MESSAGES_JS:
+            return self.validation_messages
         if "let cleared = 0" in expression:
             self.cleared_ids = arg[0]
             return 0
@@ -247,6 +254,10 @@ class _SearchPage(_StubPage):
 
     def wait_for_url(self, *_args, **_kwargs):
         pass
+
+    def screenshot(self, *, path, full_page):
+        self.screenshots.append((path, full_page))
+        Path(path).write_bytes(b"screenshot")
 
     def wait_for_selector(self, selector, **_kwargs):
         if selector == "#Grid, a.caseLink, .party-card":
@@ -279,8 +290,37 @@ def test_search_fills_only_supplied_date_filters(params, expected):
     assert {"caseCriteria.DOBFrom", "caseCriteria.DOBTo"} <= set(page.cleared_ids)
 
 
-def test_missing_results_are_not_silently_reported_as_zero_matches():
+def test_missing_results_are_not_silently_reported_as_zero_matches(tmp_path, monkeypatch, caplog):
+    screenshot = tmp_path / "search.png"
+    monkeypatch.setattr(docket_module, "_search_screenshot_path", lambda: screenshot)
     page = _SearchPage()
     page.no_results = False
-    with pytest.raises(PortalError, match="search_results_timeout"):
-        _portal(page).search(SearchParams(mode=SearchMode.ATTORNEY, bar_number="12345"))
+    with caplog.at_level(logging.INFO, logger="src.features.docket"):
+        with pytest.raises(PortalError, match="search_results_timeout"):
+            _portal(page).search(SearchParams(mode=SearchMode.ATTORNEY, bar_number="12345"))
+    assert screenshot.read_bytes() == b"screenshot"
+    assert page.screenshots == [(str(screenshot), True)]
+
+
+def test_zero_matches_logs_and_saves_screenshot(tmp_path, monkeypatch, caplog):
+    screenshot = tmp_path / "no-matches.png"
+    monkeypatch.setattr(docket_module, "_search_screenshot_path", lambda: screenshot)
+    page = _SearchPage()
+    with caplog.at_level(logging.INFO, logger="src.features.docket"):
+        collection = _portal(page).search(SearchParams(mode=SearchMode.ATTORNEY, bar_number="12345"))
+    assert collection.case_numbers == ()
+    assert "no validation summary" in caplog.text
+    assert screenshot.read_bytes() == b"screenshot"
+
+
+def test_no_results_logs_validation_and_saves_screenshot(tmp_path, monkeypatch, caplog):
+    screenshot = tmp_path / "rejected-search.png"
+    monkeypatch.setattr(docket_module, "_search_screenshot_path", lambda: screenshot)
+    page = _SearchPage()
+    page.validation_messages = ["Please enter a case number."]
+    with caplog.at_level(logging.WARNING, logger="src.features.docket"):
+        with pytest.raises(PortalError, match="portal rejected the search"):
+            _portal(page).search(SearchParams(mode=SearchMode.ATTORNEY, bar_number="12345"))
+    assert "Please enter a case number." in caplog.text
+    assert screenshot.read_bytes() == b"screenshot"
+    assert page.screenshots == [(str(screenshot), True)]

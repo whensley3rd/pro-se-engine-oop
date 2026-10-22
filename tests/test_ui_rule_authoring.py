@@ -461,9 +461,11 @@ def test_classify_and_main_window_accept_optional_service(root, session, monkeyp
     monkeypatch.setattr("src.ui.screens.classify.PauseDialog", pause_type)
     screen._present_pause()
     assert pause_type.call_args.kwargs["author"] == screen._author_rule
-    window = MainWindow(Mock(), Mock(), Mock(), classifier=Mock(), rule_authoring=service)
+    notifier = Mock()
+    window = MainWindow(Mock(), Mock(), Mock(), classifier=Mock(), rule_authoring=service, notifier=notifier)
     try:
         assert window._classify_screen._rule_authoring is service
+        assert window._notify_screen._notifier is notifier
     finally:
         window.destroy()
 

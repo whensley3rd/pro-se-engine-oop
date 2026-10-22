@@ -37,8 +37,8 @@ class ClassifyScreen(Screen):
         self._classifier = classifier
         self._rule_authoring = rule_authoring
         self._run_id: str | None = None
-        #: The pause each paused run is waiting on, kept per run so switching
-        #: between runs never loses one (the contract has no way to re-fetch it).
+        #: Cached pauses for runs seen in this screen; reopened runs are
+        #: fetched from the classifier when the human chooses Resolve pause.
         self._pauses: dict[str, PausePayload] = {}
         super().__init__(parent, shell)
 
@@ -165,9 +165,16 @@ class ClassifyScreen(Screen):
         self._after_result(result)
 
     def _on_resolve_pause(self) -> None:
-        if self._pending is None:
-            self._status("The selected run is not waiting on a pause.")
+        context = self._selected()
+        if context is None:
             return
+        session, run_id = context
+        try:
+            pause = self._classifier.pending_pause(session, run_id)
+        except AppError as exc:
+            self._fail(exc)
+            return
+        self._remember(run_id, pause)
         self._present_pause()
 
     def _resolve(self, resolution: Resolution) -> PausePayload | None:
