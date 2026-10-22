@@ -2333,6 +2333,11 @@ class MockMailbox:
         return self._messages.get(message_id)
 
 
+def _complete_ids(ledger: list[ImportedMessage]) -> set[str]:
+    """Messages whose imported files are all still on disk (partial ones show as new)."""
+    return {m.message_id for m in ledger if all(Path(f).is_file() for f in m.files)}
+
+
 class MockMailImporter(MailImporter):
     def __init__(self, authenticator: UserAuthenticator, cases: CaseRegistry, mailbox: MockMailbox) -> None:
         self._auth = authenticator
@@ -2398,7 +2403,7 @@ class MockMailImporter(MailImporter):
     def search(self, session: Session, case_id: int, query: MailQuery) -> list[MailSummary]:
         self._connected(session)
         self._cases.get_case(session, case_id)
-        done = {m.message_id for m in self._imported.get(case_id, [])}
+        done = _complete_ids(self._imported.get(case_id, []))
         rows = [m for m in self._mailbox.messages() if self._matches(query, m)]
         rows.sort(key=lambda m: (m.sent_at is None, -m.sent_at.timestamp() if m.sent_at else 0.0))
         cap = query.max_results or 100
@@ -2434,7 +2439,7 @@ class MockMailImporter(MailImporter):
             raise RootNotFoundError(dest_folder)
         started = _now()
         ledger = self._imported.setdefault(case_id, [])
-        done = {m.message_id for m in ledger}
+        done = _complete_ids(ledger)
         imported = skipped = 0
         failed: list[str] = []
         total = len(message_ids)
@@ -2471,6 +2476,14 @@ class MockMailImporter(MailImporter):
             except StorageError:
                 failed.append(message_id)
                 continue
+            for earlier in (e for e in ledger if e.message_id == message_id):
+                for stale in earlier.files:
+                    if stale not in {str(f) for f in files}:
+                        try:
+                            Path(stale).unlink(missing_ok=True)
+                        except OSError:
+                            pass  # best-effort leftover cleanup
+            ledger[:] = [e for e in ledger if e.message_id != message_id]
             ledger.append(
                 ImportedMessage(
                     m.message_id,
