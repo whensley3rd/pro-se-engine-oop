@@ -327,8 +327,7 @@ class ProductionMailImporter(MailImporter):
             except (MailError, OSError, _RenderError):
                 failed.append(message_id)
                 continue
-            self._replace_partial_import(case_id, message_id, keep=record.files)
-            self._record(case_id, record)
+            self._record(case_id, record, replace_partial=True)
             imported += 1
         _tick(on_progress, MAIL_PHASE_WRITE, total, total)
         return ImportReport(
@@ -406,30 +405,40 @@ class ProductionMailImporter(MailImporter):
             if not files or all(not Path(path).is_file() for path in files):
                 self._write("DELETE FROM mail_imports WHERE case_id = ? AND id = ?", (case_id, record_id))
 
-    def _replace_partial_import(self, case_id: int, message_id: str, keep: Sequence[str]) -> None:
-        """Drop an earlier partial record for this message and its surviving copies.
-
-        Runs only after the replacement was written, so a failed re-import loses nothing.
-        """
-        rows = self._query("SELECT files_json FROM mail_imports WHERE case_id = ? AND message_id = ?", (case_id, message_id))
-        for (files_json,) in rows:
-            for path in json.loads(files_json):
-                if path not in keep:
-                    Path(path).unlink(missing_ok=True)
-        self._write("DELETE FROM mail_imports WHERE case_id = ? AND message_id = ?", (case_id, message_id))
-
     def _is_imported(self, case_id: int, message_id: str) -> bool:
         return message_id in self._imported_ids(case_id)
 
-    def _record(self, case_id: int, m: ImportedMessage) -> None:
-        self._write(
-            f"INSERT INTO mail_imports (case_id, {_IMPORT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                case_id, m.message_id, m.thread_id, m.subject, m.from_addr, m.to_addr,
-                m.sent_at.isoformat() if m.sent_at else None, m.direction.value, m.imported_at.isoformat(),
-                json.dumps(list(m.files)),
-            ),
+    def _record(self, case_id: int, m: ImportedMessage, replace_partial: bool = False) -> None:
+        """Insert the ledger row; optionally swap out an earlier partial record for the message.
+
+        The swap is one transaction, and the old record's surviving files are removed only after
+        it commits, so a storage failure never costs files that are still tracked.
+        """
+        sql = f"INSERT INTO mail_imports (case_id, {_IMPORT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        params = (
+            case_id, m.message_id, m.thread_id, m.subject, m.from_addr, m.to_addr,
+            m.sent_at.isoformat() if m.sent_at else None, m.direction.value, m.imported_at.isoformat(),
+            json.dumps(list(m.files)),
         )
+        if not replace_partial:
+            self._write(sql, params)
+            return
+        old = [
+            path
+            for (files_json,) in self._query(
+                "SELECT files_json FROM mail_imports WHERE case_id = ? AND message_id = ?", (case_id, m.message_id)
+            )
+            for path in json.loads(files_json)
+        ]
+        try:
+            with self._db:
+                self._db.execute("DELETE FROM mail_imports WHERE case_id = ? AND message_id = ?", (case_id, m.message_id))
+                self._db.execute(sql, params)
+        except sqlite3.Error as exc:
+            raise StorageError(str(exc)) from exc
+        for path in old:
+            if path not in m.files:
+                Path(path).unlink(missing_ok=True)
 
     # ------------------------------------------------------------------ #
     # Private: writing one message into the workspace
