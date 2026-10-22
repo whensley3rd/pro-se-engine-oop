@@ -2335,7 +2335,7 @@ class MockMailbox:
 
 def _complete_ids(ledger: list[ImportedMessage]) -> set[str]:
     """Messages whose imported files are all still on disk (partial ones show as new)."""
-    return {m.message_id for m in ledger if all(Path(f).exists() for f in m.files)}
+    return {m.message_id for m in ledger if all(Path(f).is_file() for f in m.files)}
 
 
 class MockMailImporter(MailImporter):

@@ -313,11 +313,12 @@ class ProductionMailImporter(MailImporter):
         total = len(ids)
         imported = skipped = 0
         failed: list[str] = []
+        done = self._imported_ids(case_id)
         for i, message_id in enumerate(ids):
             if stop and stop():
                 raise ImportAbortedError()
             _tick(on_progress, MAIL_PHASE_FETCH, i, total, message_id)
-            if self._is_imported(case_id, message_id):
+            if message_id in done:
                 skipped += 1
                 continue
             try:
@@ -328,6 +329,7 @@ class ProductionMailImporter(MailImporter):
                 failed.append(message_id)
                 continue
             self._record(case_id, record, replace_partial=True)
+            done.add(message_id)
             imported += 1
         _tick(on_progress, MAIL_PHASE_WRITE, total, total)
         return ImportReport(
@@ -404,9 +406,6 @@ class ProductionMailImporter(MailImporter):
             files = json.loads(files_json)
             if not files or all(not Path(path).is_file() for path in files):
                 self._write("DELETE FROM mail_imports WHERE case_id = ? AND id = ?", (case_id, record_id))
-
-    def _is_imported(self, case_id: int, message_id: str) -> bool:
-        return message_id in self._imported_ids(case_id)
 
     def _record(self, case_id: int, m: ImportedMessage, replace_partial: bool = False) -> None:
         """Insert the ledger row; optionally swap out an earlier partial record for the message.
