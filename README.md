@@ -213,6 +213,32 @@ Chrome, run and download actions stay visible as the window resizes; the
 new-search form and wide result tables scroll independently. Mock mode
 simulates Chrome and the portal instead of launching a browser.
 
+## Gmail mail import setup
+
+`sample.credentials.json` shows the shape of an OAuth client file, using
+placeholders only. It cannot authenticate. Create and download a real client
+file from Google Cloud Console instead:
+
+1. Create or select a Google Cloud project, then enable the **Gmail API**.
+2. Configure the OAuth consent screen (Google Auth Platform): enter the app
+   name and support email, choose the intended audience, and add
+   `https://www.googleapis.com/auth/gmail.readonly` under **Data Access**.
+   While the app is in testing, add each account under **Test users**.
+3. Under **Clients**, create an OAuth client with application type **Desktop
+   app**. Download its JSON file. Google supplies the `client_id`,
+   `client_secret`, `project_id`, auth/token URLs, certificate URL and local
+   redirect URI; do not copy values from the sample or commit the downloaded
+   file.
+4. In the Mail tab, choose the downloaded OAuth client file and click
+   **Connect**. The app stores its cached token separately, under the default
+   user configuration directory or the path supplied with `--mail-token`.
+   Never commit either the client file or the cached token.
+
+Google's verification requirements for public apps using Gmail read-only
+access depend on Google's current policies and this app's configuration; they
+have not been verified here. Check the current Google Cloud Console guidance
+before distributing a shared OAuth client.
+
 ## How the pattern works
 
 1. **Contract first.** The architect session writes `contracts/` and the
