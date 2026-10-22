@@ -10,7 +10,7 @@ Keep every AI client (Claude Code, Codex, others) working to the same rules. The
 
 1. The user's current explicit instruction.
 2. Safety, law, privacy and configured permission boundaries.
-3. `CLAUDE.md` (session rules, layout, import boundaries) and `BRANCH_RETENTION.md`.
+3. `CLAUDE.md` (session rules, layout, import boundaries).
 4. This file.
 5. The session prompt in `PROMPTS.md` that names your role.
 6. The active task, issue or pull request.
@@ -21,7 +21,7 @@ When two sources conflict, do not silently choose: identify the conflict, preser
 ## Startup protocol
 
 1. Confirm repository root, current branch, working-tree status and worktrees.
-2. Read `CLAUDE.md`, `PROMPTS.md` (identify your session), `README.md`, `BRANCH_RETENTION.md`.
+2. Read `CLAUDE.md`, `PROMPTS.md` (identify your session) and `README.md`.
 3. Fetch without pruning and compare `origin/main` with `git ls-remote origin refs/heads/main`. Start from, or deliberately synchronize with, that verified main. Local `main` may be stale.
 4. Inspect newest relevant commits, open PRs and issues if another session may have worked since.
 5. Reuse established facts; ask only questions the repository cannot answer.
@@ -45,7 +45,7 @@ This satisfies generic reminders that say to ask unless already authorized. It c
 
 **Shared-target merges (`main`)** belong only to the registered integrator holding the integration lock, after an independent exact-head review (self-approval never counts), passing checks and resolved blocking findings. No further human confirmation is required. Worker sessions never self-promote. Hosted sessions cannot hold this computer's lock and hand merges to the registered integrator.
 
-Never force-push, delete, rename or reset branches (see Branch retention).
+Never force-push, rename or reset branches. Deleting branches is covered by Branch cleanup below.
 
 ## Closeout
 
@@ -55,9 +55,14 @@ Before ending a meaningful session:
 2. Commit a coherent unit on an owned `feature/*` branch made from current verified `main`; push without force; open or update its PR.
 3. State which contract changes you made, what was validated and the result, and whether the commit and push were verified. Never claim a commit, push or PR that was not verified.
 
-## Branch retention
+## Branch cleanup
 
-`BRANCH_RETENTION.md` overrides any inherited cleanup instruction. Never delete, rename, reset or force-push a branch, locally or on origin, including after merge. Keep GitHub automatic branch deletion disabled.
+Owner direction, 2026-10-21: branches are not retained forever. Use one `feature/*` branch per task, made from current `main`, and delete it after its PR merges. Follow-up work gets a new branch from the latest `main`.
+
+- Decide "merged" from the PR (`gh pr view <n> --json state,mergedAt`), not from `git branch --merged`; rebase merges rewrite SHAs.
+- Before deleting a branch, confirm it has no open PR (deleting a PR's head branch closes the PR), no unique unmerged commits (`git cherry origin/main <branch>`) and no worktree. Remove its worktree first, then `git branch -d` and `git push origin --delete`.
+- Do not delete another session's registered branch while that session is active.
+- Never force-push, rename or reset a branch.
 
 ## Review findings and merge discipline
 
@@ -65,3 +70,4 @@ Before ending a meaningful session:
 - Optional improvements, speculative hardening, refactors and pre-existing conditions are out of scope; reply so and, if material, open a separate issue.
 - GitHub is the authoritative source for review findings: read them with `gh api` on the PR's reviews and comments, not from email or chat.
 - A moved PR head makes any prior review stale.
+- Review only the files in the PR's diff (`git diff origin/main...HEAD`). A review is never a full-codebase review; reading other files is only to verify a claim the diff makes. `python -m pytest` and `tools/validate_boundaries.py` are checks, not reviews.

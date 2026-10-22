@@ -5,6 +5,11 @@ read at approximately 03:19 UTC; remote refs, source, and disk evidence were
 checked during this audit. This is the initial consolidated baseline requested
 by [the handoff](docs/handoffs/oop-requirements-and-features-prompt.md).
 
+Incremental refresh: 2026-10-21 UTC, requested by
+[O#57](https://github.com/henslewm/pro-se-engine-oop/issues/57). This update
+compares the recorded O main revision with the current main tip and does not
+repeat the original cross-repository history audit.
+
 The product exists to turn discovery documents, correspondence, and court
 records into a traceable chronological ledger and governed document catalog.
 Downloading files, recording SQLite rows, and displaying tabs are intermediate
@@ -36,10 +41,10 @@ capabilities; none establishes completion of that whole workflow.
   Deleting prose, changing storage in code, or a later commit timestamp alone
   does not retire a requirement.
 
-The only application deliverable of this session is this document. No feature,
-database, workbook, browser, shared workflow/template, Git ref, issue, or running
-application was changed. Existing uncommitted pagination, worker, workspace,
-download, UI, and State-control work is part of the audited implementation.
+At the initial audit, this document was the only application deliverable. That
+session changed no feature, database, workbook, browser, shared workflow/template,
+Git ref, issue, or running application. Existing uncommitted pagination, worker,
+workspace, download, UI, and State-control work was part of that audit snapshot.
 
 ## History coverage
 
@@ -104,6 +109,16 @@ this application. The preparation clone's AGENTS/VERIFICATION guidance calls
 for affected tests and documentation-only instruction/link review. No shared
 template edit, migration, paid execution, integration or relaunch was performed.
 
+### Incremental O main coverage (2026-10-21)
+
+The recorded O baseline `9473c09311099a7e4397176b7777d17c4d25cf85` is an
+ancestor of the fetched `origin/main` tip
+`dcdc01d3191cfb711aab5858cc8438fa801e9ce3`. The task checkout began shallow;
+main's reachable history was fetched before comparing the post-baseline changes.
+This targeted refresh uses merged O mainline changes and the current issue
+bodies as evidence; it does not redo the legacy-repository audit or treat
+unmerged issue/PR proposals as implemented requirements.
+
 ## Source register
 
 Each label below refers to the named files **at that commit**, not their current
@@ -148,6 +163,7 @@ the parallel legacy lineage.
 | O07 | [e840197](https://github.com/henslewm/pro-se-engine-oop/commit/e840197b056cf2ad9ca633d12d5c474ce858ab7e), `README.md`, merged by [9473c09](https://github.com/henslewm/pro-se-engine-oop/commit/9473c09311099a7e4397176b7777d17c4d25cf85) | All nine subsystem tabs now have production services; full document workflow still requires #9 acceptance. |
 | O08 | [1729678](https://github.com/henslewm/pro-se-engine-oop/commit/172967881fad167d5da9121bc325ff6b74866e0b), `README.md`, `docs/docket-*.md`, `docs/issues/*.md`, `docs/prompts/claude-pacer-assessment.txt` | Preservation commit captures work still uncommitted in this checkout: filings, pagination, worker, recovery, named workspaces, ledger issue and federal assessment prompt. Not merged into working `main`. Individual earlier handoffs lack their own precise commit/run revision. |
 | O09 | `8c51fb662eab49e3b0806e50bf126a8dbcc9e846`, independent preparation clone: `AGENTS.md`, `docs/template-adoption/{README,VERIFICATION}.md` | Offline template preparation only. Its records do not activate a workflow or establish deployment/live acceptance. Latest focused-test instructions are relevant guidance; no app feature requirements are inferred from packet tooling. |
+| O10 | O main from [9473c09](https://github.com/henslewm/pro-se-engine-oop/commit/9473c09311099a7e4397176b7777d17c4d25cf85) through [dcdc01d](https://github.com/henslewm/pro-se-engine-oop/commit/dcdc01d3191cfb711aab5858cc8438fa801e9ce3); merged [PR #18](https://github.com/henslewm/pro-se-engine-oop/pull/18), [PR #24](https://github.com/henslewm/pro-se-engine-oop/pull/24), [PR #34](https://github.com/henslewm/pro-se-engine-oop/pull/34), [PR #40](https://github.com/henslewm/pro-se-engine-oop/pull/40), [PR #42](https://github.com/henslewm/pro-se-engine-oop/pull/42), [4f663f2](https://github.com/henslewm/pro-se-engine-oop/commit/4f663f289fcd35d9b2b2284c6fbdc058a6bf6713), [d6beba3](https://github.com/henslewm/pro-se-engine-oop/commit/d6beba3dcc00accad9d4bc61b834d77e1fbaea07), [736da61](https://github.com/henslewm/pro-se-engine-oop/commit/736da610081d5255fdb7a2c39f77ca183736db8e), [01e973a](https://github.com/henslewm/pro-se-engine-oop/commit/01e973add725d144ff149f5f05d94e2a7afe8a5a), [b46c812](https://github.com/henslewm/pro-se-engine-oop/commit/b46c8124e286b078554efcc04d5329b2379b2a8c), [dcdc01d](https://github.com/henslewm/pro-se-engine-oop/commit/dcdc01d3191cfb711aab5858cc8438fa801e9ce3), `src/features/`, `src/ui/`, `src/container/`, `docs/docket-case-files.md` | Incremental production/evidence changes: docket worker, pagination, filings and corrected case-tree layout; later polling for due schedules; normalizer, notifier and mail fixes. The linked PR reports and O#57's live counts are attributed below by scope and date; they do not establish whole-workflow or current live acceptance. |
 | U01 | [current handoff](docs/handoffs/oop-requirements-and-features-prompt.md), uncommitted here and absent from O08 | Directly requested audit scope, preservation rules, original workbook location, source-of-truth discrepancy, focused feature/test workflow, and stop after audit when no implementation task is supplied. |
 
 Contract docstrings were also inspected as interface/acceptance evolution,
@@ -166,8 +182,9 @@ working production integration.
 ## Current checklist
 
 Evidence codes E01-E12 are expanded below with production/UI/test locations and
-verification limits. Issue links refer to their live bodies/states read for
-this audit. Stable IDs R001-R059 should be retained in later sessions.
+verification limits. Issue states are dated in the initial-audit and later-issue
+sections; links do not imply an open issue is implemented. Stable IDs R001-R059
+should be retained in later sessions.
 
 | ID | Current requirement | Lifecycle | OOP completion | Evidence / exact remaining behavior | Related issue |
 |---|---|---|---|---|---|
@@ -175,51 +192,51 @@ this audit. Stable IDs R001-R059 should be retained in later sessions.
 | R002 | Register/login/logout and validate sessions across case services. | active | [x] Local | E01: production builder, auth UI and contract/wiring evidence; no external identity service implied. | O#9 |
 | R003 | Create/select NC cases with canonical case identity and documented alias matching. | active | [ ] Partial | E01: case UI/parser/matching work locally; parser preserves a missing county and create_case has no alias-to-existing-case lookup. Reconciliation of short versus county-qualified registry identities remains unverified; additional jurisdictions excluded. | [O#10](https://github.com/henslewm/pro-se-engine-oop/issues/10) |
 | R004 | Create named attorney-search workspaces without an individual case number; preserve existing case records/paths. | active | [x] Local | E02: UI and transactional old-schema migration tested, including worker reopen. Live portal collection belongs to R034-R038. | [O#12](https://github.com/henslewm/pro-se-engine-oop/issues/12) |
-| R005 | Expose/persist eight template variables, thresholds, workspace and original/working-ledger paths. | active | [ ] Partial | Tk Case settings now edits the eight variables, confidence/OCR thresholds, first-pages window and ledger paths through CaseRegistry; saves preserve the workspace path. Tests in `tests/test_ui.py` and `tests/test_wiring.py` cover validation, case switching, production restart persistence and classifier gating. Workspace-path editing and the filename-projection-template setting remain absent. | O#9, O#16, [L#3](https://github.com/henslewm/pro-se-litigation-engine/issues/3) |
+| R005 | Expose/persist eight template variables, thresholds, workspace and original/working-ledger paths. | active | [ ] Partial | Tk Case settings now edits the eight variables, confidence/OCR thresholds, first-pages window and ledger paths through CaseRegistry; saves preserve the workspace path. Tests in `tests/test_ui.py` and `tests/test_wiring.py` cover validation, case switching, production restart persistence and classifier gating. O#46 requested the editor; workspace-path editing and the filename-projection-template setting remain absent. | O#9, O#16, [O#46](https://github.com/henslewm/pro-se-engine-oop/issues/46), [L#3](https://github.com/henslewm/pro-se-litigation-engine/issues/3) |
 | R006 | Preserve source originals, protected user files, successful work and provenance on failure/cancellation. | active | [ ] Partial | E03/E07 verify specific local paths; whole workflow, workbook saves and all original-format import semantics remain unaccepted. | O#9, O#12, O#16 |
 | R007 | Create accessible `<destination>/0__Chronological_Ledger.xlsx` from the supplied original; preserve its eight event sheets, formatting, formulas and data. | active | [ ] Missing | E08: original located; no production workbook service or output in current destination. | O#16 |
 | R008 | Populate catalog sheets and explicitly retain Excel's authoritative relationship to SQLite. | active | [ ] Missing | E04/E08: catalog is SQLite, vocabulary starts in CSV, path settings are inert for workbook I/O. Excel authority is required; implementation reconciliation remains unresolved and an export cannot silently be called equivalent. | O#16, [L#8](https://github.com/henslewm/pro-se-litigation-engine/issues/8), [L#29](https://github.com/henslewm/pro-se-litigation-engine/issues/29) |
 | R009 | Atomic, idempotent, resumable workbook updates with stable IDs, preserved user edits, truthful partial reporting and a returned workbook path. | active | [ ] Missing | E08: no workbook implementation, locked/invalid-template handling, interruption recovery or download-to-ledger reconciliation. | O#16 |
-| R010 | Content-blind intake records physical-file provenance/hash/medium/OCR metadata, without type/date/relevance guesses. | active | [x] Local | E03: production Intake screen/service and synthetic acceptance evidence; authoritative workbook output is separately missing in R008. | O#9, [L#27](https://github.com/henslewm/pro-se-litigation-engine/issues/27) |
+| R010 | Content-blind intake records physical-file provenance/hash/medium/OCR metadata, without type/date/relevance guesses. | active | [x] Local | E03: production Intake screen/service and synthetic acceptance evidence; authoritative workbook output is separately missing in R008. O#44 is exploration only and does not change the content-blind requirement or retire H004. | O#9, [O#44](https://github.com/henslewm/pro-se-engine-oop/issues/44), [L#27](https://github.com/henslewm/pro-se-litigation-engine/issues/27) |
 | R011 | File/document/proposal IDs survive reruns, moves, renames and future split/merge operations; preserve distinct provenance. | active | [ ] Partial | E03/E04: same-path intake reruns retain IDs; uniqueness uses `(case_id, sha256, original_path)`, so moving a file creates another identity. No complete move/split/merge reconciliation. | O#9, [L#28](https://github.com/henslewm/pro-se-litigation-engine/issues/28) |
 | R012 | Route media independently; defer unsupported media and support the agreed first-release text/PDF scope. | unresolved | [ ] Partial | E03/E04: PDF/text queued, images/audio/video/native exports deferred; master spec includes text docs while design scope says PDFs only. Screenshot/photo/audio-specific review/pairing is incomplete. | O#9, L#27 |
-| R013 | Normalize copies through flattening/archive extraction/conversion/OCR with a durable manifest, progress, cancellation and explicit tool/unsupported-file errors. | active | [ ] Partial | E03: production flow and focused tests exist; full normalize-to-intake-to-classify identity and real tool acceptance remain open. Office/audio unsupported outputs require honest handling, not claimed conversion. | O#9 |
-| R014 | Controlled vocabulary validates every governed write; deprecated values stay readable but are rejected for new writes; edits are human-controlled/logged. | active | [ ] Partial | E04: CSV seed plus SQLite validation services exist; no workbook authority, vocabulary UI, or guided logged bulk rename. | O#16, [L#9](https://github.com/henslewm/pro-se-litigation-engine/issues/9) |
-| R015 | Global human-authored typed registry; validate field shapes, anchor minima, enums and defaults; add types only by reviewed authoring. | active | [ ] Partial | E04: four approved starter types load; missing authoring surface and complete operator path. Illustrative starter list is not 38 automatically approved schemas. | O#9, [L#5](https://github.com/henslewm/pro-se-litigation-engine/issues/5) |
-| R016 | Case-specific versioned human rules, draft/dry-run/activate/retire, prior versions retained, no learning. | active | [ ] Partial | E04: backend uses SQLite rule versions instead of required YAML library; no UI/CLI authoring/activation path supplied by app; dry-run is not enforced as an activation prerequisite. Storage divergence remains unresolved. | O#9, L#29 |
-| R017 | Deterministic exactly-one-rule matching; 1-6 AND anchors, forbidden terms, first-page window, word boundaries, template/case variants and typed extraction. | active | [ ] Partial | E04: backend/contract tests cover matching; governed operator rule setup is inaccessible. Numerical confidence default persists but has no demonstrated effect in matching. | O#9 |
+| R013 | Normalize copies through flattening/archive extraction/conversion/OCR with a durable manifest, progress, cancellation and explicit tool/unsupported-file errors. | active | [ ] Partial | E03: production flow and focused tests exist; merged #65/#66 add parallel image conversion, tool-path discovery, SQLite worker pragmas and abort-placeholder cleanup. Full normalize-to-intake-to-classify identity, office-file text extraction, byte-based progress and real tool acceptance remain open. | O#9, [O#51](https://github.com/henslewm/pro-se-engine-oop/issues/51) |
+| R014 | Controlled vocabulary validates every governed write; deprecated values stay readable but are rejected for new writes; edits are human-controlled/logged. | active | [ ] Partial | E04: CSV seed plus SQLite validation services exist; no workbook authority, vocabulary UI, or guided logged bulk rename. O#47 records owner decisions still requiring confirmation against current seed data. | O#16, [O#47](https://github.com/henslewm/pro-se-engine-oop/issues/47), [L#9](https://github.com/henslewm/pro-se-litigation-engine/issues/9) |
+| R015 | Global human-authored typed registry; validate field shapes, anchor minima, enums and defaults; add types only by reviewed authoring. | active | [ ] Partial | E04: four approved starter types load; missing authoring surface and complete operator path. Illustrative starter list is not 38 automatically approved schemas. O#47 requests confirmation of owner-approved registry fields and defaults; O#45 requests a separate click-authoring workflow. | O#9, [O#45](https://github.com/henslewm/pro-se-engine-oop/issues/45), [O#47](https://github.com/henslewm/pro-se-engine-oop/issues/47), [L#5](https://github.com/henslewm/pro-se-litigation-engine/issues/5) |
+| R016 | Case-specific versioned human rules, draft/dry-run/activate/retire, prior versions retained, no learning. | active | [ ] Partial | E04: backend uses SQLite rule versions instead of required YAML library; no UI/CLI authoring/activation path supplied by app; dry-run is not enforced as an activation prerequisite. Storage divergence remains unresolved. O#45 requests click-authored drafts and enforced dry-run/activation; no such operator path is merged. | O#9, [O#45](https://github.com/henslewm/pro-se-engine-oop/issues/45), L#29 |
+| R017 | Deterministic exactly-one-rule matching; 1-6 AND anchors, forbidden terms, first-page window, word boundaries, template/case variants and typed extraction. | active | [ ] Partial | E04: backend/contract tests cover matching; governed operator rule setup is inaccessible. Numerical confidence default persists but has no demonstrated effect in matching. O#47's 0.85 and registry decisions remain confirmation items, not newly verified behavior. | O#9, [O#47](https://github.com/henslewm/pro-se-engine-oop/issues/47) |
 | R018 | OCR quality gate distinguishes OCR problems from unknowns; apply configured thresholds before matching. | unresolved | [ ] Partial | E03/E04: gate metadata and explicit-file pause exist; normal Start run selects only QUEUED rows, excluding OCR_PROBLEM rows. No complete operator OCR queue; pause/continue contradiction remains. | [L#31](https://github.com/henslewm/pro-se-litigation-engine/issues/31), O#9 |
 | R019 | Pause visibly on unknown/high-risk conflict; show ordered text/diagnostics; wait for human Skip/Reload/Abort. | active | [ ] Partial | E04/E05: production dialog/wiring and tests exist. New-case settings/rule workflow and real corpus acceptance still block a usable complete cycle. | O#9 |
-| R020 | Reload backfills prior unknowns; cancellation preserves proposals; resume rechecks the unresolved file, including after restart. | active | [ ] Partial | E04/E05: aborted-run resume/backfill backend tested. Tk pause payload is memory-only; a reopened PAUSED run has no payload-fetch contract/UI path. | O#9 |
-| R021 | Click-assisted authoring captures only human-selected text/field/anchor class into a self-tested draft, then dry-run and human activation. | active | [ ] Missing | E05: no rendered PDF click authoring, extractor self-test, draft editor or `rule_authored_click` operator flow. Fingerprint storage remains prohibited. | O#9, L#29 |
-| R022 | Classifier writes complete, append-only proposal provenance and never directly writes confirmed inventory. | active | [ ] Partial | E04: separate SQL proposal/inventory writers and typed metadata exist; full workbook schema, archived-run semantics and operator acceptance remain open. | O#9, O#16 |
-| R023 | Human cluster/subgroup review with representative excerpts, extractor rates, approve/edit/reject/subset decisions and confirmed promotion. | active | [ ] Partial | E05: per-proposal promotion/rejection UI works in local evidence; no cluster/subgroup actions, samples/rates tree or complete validation of all overridden required fields. | O#9, L#8 |
+| R020 | Reload backfills prior unknowns; cancellation preserves proposals; resume rechecks the unresolved file, including after restart. | active | [ ] Partial | E04/E05: aborted-run resume/backfill backend tested. `Classifier.pending_pause` reconstructs a PAUSED run's payload from SQLite-backed run state; reopened Tk screens fetch it for Skip/Reload/Abort. Restart-service and reopened-screen regressions cover all three choices; real corpus acceptance remains unverified. O#55 requested the persisted payload and restart UI. | O#9, [O#55](https://github.com/henslewm/pro-se-engine-oop/issues/55) |
+| R021 | Click-assisted authoring captures only human-selected text/field/anchor class into a self-tested draft, then dry-run and human activation. | active | [ ] Missing | E05: no rendered PDF click authoring, extractor self-test, draft editor or `rule_authored_click` operator flow. Fingerprint storage remains prohibited. O#45 asks for the human-selected click-to-draft path; O#44's exploration is not a decision to restore auto-learning. | O#9, [O#44](https://github.com/henslewm/pro-se-engine-oop/issues/44), [O#45](https://github.com/henslewm/pro-se-engine-oop/issues/45), L#29 |
+| R022 | Classifier writes complete, append-only proposal provenance and never directly writes confirmed inventory. | active | [ ] Partial | E04: separate SQL proposal/inventory writers and typed metadata exist; full workbook schema, archived-run semantics and operator acceptance remain open. O#47 asks to confirm `parent_doc_id` and related seeded decisions. | O#9, O#16, [O#47](https://github.com/henslewm/pro-se-engine-oop/issues/47) |
+| R023 | Human cluster/subgroup review with representative excerpts, extractor rates, approve/edit/reject/subset decisions and confirmed promotion. | active | [ ] Partial | E05: per-proposal promotion/rejection UI works in local evidence; no cluster/subgroup actions, samples/rates tree or complete validation of all overridden required fields. O#56 holds grouped review; O#44 exploration may inform but does not decide that workflow. | O#9, [O#44](https://github.com/henslewm/pro-se-engine-oop/issues/44), [O#56](https://github.com/henslewm/pro-se-engine-oop/issues/56), L#8 |
 | R024 | Append-only auditable decisions with actor/time/reason, prior meanings retained and reversible classifications. | active | [ ] Partial | E04/E05: SQLite log/listing exists; no workbook log, complete demotion/reclassification history, or crash-atomic promotion-plus-log acceptance. | O#9, O#16 |
-| R025 | Bulk recatalog dry-run, reasoned writes and undo by decision-log range. | active | [ ] Missing | E04: no `recatalog` CLI/service/UI found. Rule dry-run is a different action. | O#9, O#16 |
+| R025 | Bulk recatalog dry-run, reasoned writes and undo by decision-log range. | active | [ ] Missing | E04: no `recatalog` CLI/service/UI found. Rule dry-run is a different action. O#56 explicitly holds this requirement for later prioritization. | O#9, O#16, [O#56](https://github.com/henslewm/pro-se-engine-oop/issues/56) |
 | R026 | Model logical documents with parent/page ranges; detect combined PDFs and surface review markers; actual splitting remains deferred. | active | [ ] Partial | E04: aggregate combined-PDF flag and placeholder ancestry fields; per-page markers, proposed split/merge workflow and Excerpt_Map absent. Splitting is deferred, not retired. | O#9, O#16 |
 | R027 | Future normalized-text dedup/family linking retains all provenance, canonical selection and distinct logical document identities. | active | [ ] Deferred/missing | E04: promoted `content_hash` is raw file SHA-256; `document_family_id` is a proposal cluster, not near-duplicate grouping. | O#9 |
 | R028 | Privilege/sensitivity flags before downstream output, explicit confirmation for non-private projections, no privileged text in decision logs. | unresolved | [ ] Partial | E04: type/rule defaults and overrides only; no broad SSN/minor/medical detector or projection gate. Master requires detection while design defers detection beyond defaults. | O#9, L#27 |
 | R029 | Descriptive filenames and regenerable multiple folder projections derive from reviewed ledger fields/config; canonical files are not moved. | active | [ ] Deferred/missing | E07/E08: portal basename plus identity hash is safe download naming, not ledger-driven semantic naming/projection. | O#16, O#9 |
-| R030 | Per-phase/run random audit samples produce a human review report. | active | [ ] Missing | E04: no Phase-7 sampling/report workflow found. | O#9 |
-| R031 | Dry-run-default backfill/migration preserves old records, backs up data/settings, re-intakes files without trusting old classifications. | active | [ ] Missing | E04: named-workspace migration is unrelated; no specified legacy inventory backfill or corpus acceptance. | [L#28](https://github.com/henslewm/pro-se-litigation-engine/issues/28), L#7, O#9 |
-| R032 | Save/run supported attorney-bar, case-number, both-party-name and date searches; retain run history and change detection. | active | [ ] Local implementation, live pending | E06/E07: services/screens wired; current authenticated portal search acceptance not performed. Party role is a tracking label, not a portal filter. | O#9, [L#23](https://github.com/henslewm/pro-se-litigation-engine/issues/23) |
-| R033 | Validated optional filing-date bounds; supported birth-date filters only; clear stale form state and report portal validation accurately. | active | [ ] Local implementation, live pending | E06: DOB limited to party/case modes; date-only DOB remains unverified and attorney DOB rejected. Historical owner results are separately attributed. | [L#21](https://github.com/henslewm/pro-se-litigation-engine/issues/21), L#23 |
-| R034 | Traverse every outer party/inner case page; scope counts correctly, deduplicate cases and preserve partial results without a false baseline. | active | [ ] Local implementation, live pending | E06/E07: collector/test evidence strong; current live counts/readiness/cap behavior remain unverified. | [O#13](https://github.com/henslewm/pro-se-engine-oop/issues/13), O#12 |
-| R035 | Confirm portal result caps and assess date-window splitting/style filters before promising exhaustive wide attorney searches. | unresolved | [ ] Unverified/deferred | E06: L#13 calls the earlier design reverted and cap unconfirmed. Do not treat that proposal as adopted implemented behavior. | [L#13](https://github.com/henslewm/pro-se-litigation-engine/issues/13) |
-| R036 | Print missing docket PDFs for discovered cases with independent skip/reprint and truthful partial counts. | active | [ ] Partial | E07: 21 docket PDFs currently on disk; no verified expected total or complete current run. | O#12 |
-| R037 | Attorney searches obtain actual original filings/attachments for matching cases without entering each case number. | active | [ ] Partial | E07/E09: 17 saved originals verified locally; original-document availability/discovery incomplete, all 22 manifests incomplete. A docket/viewer print is not an original. | O#12, [O#15](https://github.com/henslewm/pro-se-engine-oop/issues/15) |
-| R038 | Durable per-case filing identities/manifests, validation, atomic non-overwrite saves, fresh discovery and independent docket/filing resume. | active | [ ] Local implementation, live pending | E07/E09: existing files pass size/hash checks; full live discovery/retry/new-file/rerun acceptance incomplete. | O#12, O#15 |
+| R030 | Per-phase/run random audit samples produce a human review report. | active | [ ] Missing | E04: no Phase-7 sampling/report workflow found. O#56 holds this deferred item. | O#9, [O#56](https://github.com/henslewm/pro-se-engine-oop/issues/56) |
+| R031 | Dry-run-default backfill/migration preserves old records, backs up data/settings, re-intakes files without trusting old classifications. | active | [ ] Partial | A dry-run-first CLI now validates an operator-selected all-PDF tree (730 files by default), exports pre-run database/settings backups, and performs content-blind intake only. Runtime acceptance against the confirmed 730-file corpus remains pending; O#47 records the 730-file first batch and 4,284-file second batch. See `docs/legacy-corpus-backfill.md`. | [O#47](https://github.com/henslewm/pro-se-engine-oop/issues/47), [O#48](https://github.com/henslewm/pro-se-engine-oop/issues/48), [L#28](https://github.com/henslewm/pro-se-litigation-engine/issues/28), L#7, O#9 |
+| R032 | Save/run supported attorney-bar, case-number, both-party-name and date searches; retain run history and change detection. | active | [ ] Local implementation, live pending | E06/E07: services/screens wired; O#57 records live Bannon/Lee counts for scoped queries, not acceptance of every search mode, history/change detection or the whole workflow. Party role is a tracking label, not a portal filter. | O#9, [L#23](https://github.com/henslewm/pro-se-litigation-engine/issues/23) |
+| R033 | Validated optional filing-date bounds; supported birth-date filters only; clear stale form state and report portal validation accurately. | active | [ ] Local implementation, live pending | E06: DOB limited to party/case modes; date-only DOB remains unverified and attorney DOB rejected. O#49 proposes stale-field clearing and portal validation diagnostics; those safeguards are not yet confirmed in OOP. Historical owner results are separately attributed. | [O#49](https://github.com/henslewm/pro-se-engine-oop/issues/49), [L#21](https://github.com/henslewm/pro-se-litigation-engine/issues/21), L#23 |
+| R034 | Traverse every outer party/inner case page; scope counts correctly, deduplicate cases and preserve partial results without a false baseline. | active | [ ] Local implementation, live pending | E06/E07: merged pager/count fixes and collector tests cover the reported cases. O#57 records live Bannon 65/65 and Lee 142/142 identities; these scoped results do not establish full live filing collection. O#13 still records the unresolved DeAngelus short-result/completeness question. | [O#13](https://github.com/henslewm/pro-se-engine-oop/issues/13), O#12, [O#49](https://github.com/henslewm/pro-se-engine-oop/issues/49) |
+| R035 | Confirm portal result caps and assess date-window splitting/style filters before promising exhaustive wide attorney searches. | unresolved | [ ] Unverified/deferred | E06: L#13 calls the earlier design reverted and cap unconfirmed. The later live counts do not establish a global cap or authorize exhaustive-search claims. | [O#49](https://github.com/henslewm/pro-se-engine-oop/issues/49), [L#13](https://github.com/henslewm/pro-se-litigation-engine/issues/13) |
+| R036 | Print missing docket PDFs for discovered cases with independent skip/reprint and truthful partial counts. | active | [ ] Partial | E07/E09: independent docket printing and skip/reprint behavior are integrated. The 21-PDF count is from the initial 2026-10-15 disk snapshot, before PR #24 changed the destination tree; no current-layout expected total or complete run is verified. | O#12 |
+| R037 | Attorney searches obtain actual original filings/attachments for matching cases without entering each case number. | active | [ ] Partial | E07/E09: original filings and attachments now save under `<destination>/Case No. <case>/Case Events/` or `Hearings/Notices & Orders/`; the 17-file count belongs to the initial pre-#24 snapshot and is not current-layout evidence. Full live discovery remains incomplete; a docket/viewer print is not an original. | O#12, [O#15](https://github.com/henslewm/pro-se-engine-oop/issues/15) |
+| R038 | Durable per-case filing identities/manifests, validation, atomic non-overwrite saves, fresh discovery and independent docket/filing resume. | active | [ ] Local implementation, live pending | E07: code/tests use the per-case `.prose-case-files.json` manifest with relative paths, size/hash validation, atomic non-overwrite saves and independent retry. The initial audit's old-tree disk checks were not repeated after PR #24; full live discovery/rerun acceptance remains incomplete. | O#12, O#15 |
 | R039 | Use existing DocketWorker: worker-owned SQLite/Playwright, Tk-owned events/CAPTCHA, captured context, cancel/logout/shutdown and portal exclusion. | active | [ ] Local implementation, live pending | E07: implemented through composition/UI and synthetic heartbeat/thread tests. Running application not relaunched; issue explicitly awaits live/user acceptance. | [O#14](https://github.com/henslewm/pro-se-engine-oop/issues/14) |
-| R040 | Bounded browser recovery, human WAF/CAPTCHA handling, pacing and actionable lifecycle failures; no guessed endpoints or challenges bypassed. | active | [ ] Partial | E06/E07/E09: narrow retries tested; recurring section timeouts/navigation/WAF failures unresolved. Current Computer Use inventory has no apps/tabs. | O#12, O#13, O#15, L#23 |
+| R040 | Bounded browser recovery, human WAF/CAPTCHA handling, pacing and actionable lifecycle failures; no guessed endpoints or challenges bypassed. | active | [ ] Partial | E06/E07: bounded navigation/document retries, direct-fetch fallback and detailed pager failures are tested; recurring section readiness/WAF failures remain unresolved. O#49's stale-run, zero-result, traceback and Chrome-profile safeguards are proposed checks, not confirmed OOP behavior. | O#12, O#13, O#15, [O#49](https://github.com/henslewm/pro-se-engine-oop/issues/49), L#23 |
 | R041 | Keep current Docket layout/State/workspace controls and visible actions, with accurate errors, progress, partial/cancel counts. | active | [ ] Local implementation, live pending | E07: UI code and synthetic checks preserve layout. Other long-running tabs still call services synchronously; DocketWorker does not prove global responsiveness. | O#14, [L#26](https://github.com/henslewm/pro-se-litigation-engine/issues/26) |
-| R042 | Automatic persisted randomized scheduled checks, cancellation/partial history and due-time rearming. | active | [ ] Partial | E10: scheduler backend/manual Run if due exists; no production polling timer invokes it automatically. Manual schedule operations remain synchronous. | O#9 |
-| R043 | Configure SMTP securely, test delivery, and notify scheduled changes without failing completed search batches. | active | [ ] Partial | E10: encrypted-password notifier/decorator exist; no SMTP settings/test UI, no live delivery acceptance. Service is never passed to MainWindow. | O#9 |
-| R044 | Import Gmail messages and attachments without classification; preserve source fidelity/provenance, dedup, progress/cancel, and future governed cataloging. | unresolved | [ ] Partial | E11: Gmail/PDF/attachment flow exists. Full original-message/header fidelity and attachment-to-logical-document linkage from L01 are not established; no live Gmail acceptance. | O#9, L#29 |
+| R042 | Automatic persisted randomized scheduled checks, cancellation/partial history and due-time rearming. | active | [ ] Partial | E10: the Schedule tab now arms a 60-second Tk poll and calls `run_due` for every case; an automatic production caller exists. The poll still runs the scheduler synchronously on Tk without a stop callback, so responsiveness/cancellation and live due-run acceptance remain open. | O#9 |
+| R043 | Configure SMTP securely, test delivery, and notify scheduled changes without failing completed search batches. | active | [ ] Partial | E10: encrypted-password notifier/decorator exist and scheduled polling is wired; no SMTP settings/test UI or live delivery acceptance. MainWindow still does not receive a notifier. O#54 also tracks the salt-split regression and missing UI. | O#9, [O#54](https://github.com/henslewm/pro-se-engine-oop/issues/54) |
+| R044 | Import Gmail messages and attachments without classification; preserve source fidelity/provenance, dedup, progress/cancel, and future governed cataloging. | unresolved | [ ] Partial | E11: Gmail/PDF/attachment flow exists. Full original-message/header fidelity and attachment-to-logical-document linkage from L01 are not established; no live Gmail acceptance. Dead-token recovery is already in production and now regression-tested; re-import and saved-search persistence remain unimplemented. | O#9, [O#50](https://github.com/henslewm/pro-se-engine-oop/issues/50), L#29 |
 | R045 | Download AOC forms/local rules by supported county with listing/detail pagination, no overwrites, individual failures and cancellation. | active | [ ] Local implementation, live pending | E11: production service/screen/fakes exist; current nccourts site acceptance not performed. Blank forms remain reference material, not automatically cataloged case documents. | O#9 |
 | R046 | Display machine setup checks and selected log diagnostics without requiring login; distinguish missing/unconfigured/unreachable/error states. | active | [x] Local | E12: production Setup screen/service and builder/log checks covered; does not certify this machine's external tools or network. | O#9 |
 | R047 | Layperson installation/first-run/setup/uninstall/data preservation and release verification for Windows. | unresolved | [ ] Missing in OOP | E12: legacy packaging exists; O has source entrypoint only. Port scope for installer is not explicitly settled. | [L#22](https://github.com/henslewm/pro-se-litigation-engine/issues/22), L#26 |
 | R048 | Accurate operator/setup documentation, dependencies, config paths, authoring/review controls, limitations and reproducible complete workflow. | active | [ ] Partial | E01/E04/E12: README describes many wired tabs but omits settings/rule/SMTP control gaps and full prerequisites; #9 documentation tasks remain open. | O#9 |
-| R049 | Historical event-ledger query/append/update/export with source rows, verification status and append-only edit log. | unresolved | [ ] Missing in OOP | E08: old per-case workbook/command model not reconciled to master catalog; no native event-ledger editor/query/export service. | L#29, O#16 |
+| R049 | Historical event-ledger query/append/update/export with source rows, verification status and append-only edit log. | unresolved | [ ] Missing in OOP | E08: old per-case workbook/command model not reconciled to master catalog; no native event-ledger editor/query/export service. O#52 points to an unmerged reference-branch event-tagger PoC; its behavior must be inspected and explicitly adopted before it changes this requirement. | [O#52](https://github.com/henslewm/pro-se-engine-oop/issues/52), L#29, O#16 |
 | R050 | Historical drafting/research/strategy support uses verified primary authorities, source-linked facts, human decisions/finalization and no autonomous filing. | unresolved | [ ] No OOP implementation | E12: original commands/templates retained in L; root instruction rewrite did not explicitly retire these downstream goals or adopt them as new Tk screens. | L#29 |
 | R051 | Historical discovery/contradiction tracking and human-reviewed deadline/calendar computations from verified triggers/rules. | unresolved | [ ] Deferred/unimplemented | E12: cross-document temporal layer explicitly deferred from catalog release; no OOP discovery/deadline service. | L#29 |
 | R052 | Historical exhibit/hearing materials and cross-document audits preserve filed labels, dual-record provenance and human approval. | unresolved | [ ] No OOP implementation | E12: templates/commands exist only in L; old hearing dates/fixed exhibit examples are not active session deliverables. | L#29 |
@@ -227,9 +244,9 @@ this audit. Stable IDs R001-R059 should be retained in later sessions.
 | R054 | Preserve the North Carolina-only State placeholder and communicate that additional states are future work. | active | [ ] Partial | E07: NC-only dropdown exists; current source has no "More states planned" text claimed by the issue. No extra provider/state persistence exists. | O#10 |
 | R055 | Future state providers own jurisdiction/court identity, validation/filter capabilities and routing; migrate old records to NC. | active | [ ] Deferred/missing | E06: NC-specific implementation only. Preserve unsupported-state rejection and NC behavior when this work is requested. | O#10 |
 | R056 | Assess least-cost federal CourtListener/RECAP scopes with verified costs/coverage/MFA/publication implications; paid retrieval only by explicit opt-in/budget. | active | [ ] Deferred assessment pending | E12: issue/prompt exist; no assessment or provider implementation. This audit does not authorize purchases, accounts or live federal searches. | [O#11](https://github.com/henslewm/pro-se-engine-oop/issues/11) |
-| R057 | Protect credentials/case data and operational logs; use secure secret handling and distinguish historical hardening from current acceptance. | active | [ ] Partially audited | E10/E11: notifier encryption/OAuth read-only scope and private diagnostics reviewed; no comprehensive current OOP security/history audit or release certification. | L#1, L#11, L#25; O#9 |
+| R057 | Protect credentials/case data and operational logs; use secure secret handling and distinguish historical hardening from current acceptance. | active | [ ] Partially audited | E10/E11: notifier encryption, fixed-offset salt parsing/regression test, OAuth read-only scope and private diagnostics reviewed; no comprehensive current OOP security/history audit or release certification. O#53 requests that audit. | [O#53](https://github.com/henslewm/pro-se-engine-oop/issues/53), [O#54](https://github.com/henslewm/pro-se-engine-oop/issues/54), L#1, L#11, L#25; O#9 |
 | R058 | Verify the whole production document workflow with isolated inputs, source preservation, pauses/review, persisted inventory/history and separately reported external acceptance. | active | [ ] Open | E01-E12: isolated integration smoke exists; full matched-rule/normalize/settings/operator/workbook workflow remains unverified. | O#9, O#16 |
-| R059 | Preserve one canonical event date/basis per logical document, registry defaults and explicit rule overrides, plus all other detected dates with their bases. | active | [ ] Partial | E04/E05: canonical extraction/defaults/overrides exist; promotion initializes secondary dates empty. Full date preservation, image date precedence and workbook reporting remain unimplemented or deferred. | O#9, O#16 |
+| R059 | Preserve one canonical event date/basis per logical document, registry defaults and explicit rule overrides, plus all other detected dates with their bases. | active | [ ] Partial | E04/E05: canonical extraction/defaults/overrides exist; promotion initializes secondary dates empty. Full date preservation, image date precedence and workbook reporting remain unimplemented or deferred. O#52 proposes a multi-span tagger as groundwork; its branch-only code is not yet an adopted or integrated solution. | [O#52](https://github.com/henslewm/pro-se-engine-oop/issues/52), O#9, O#16 |
 
 ## Per-requirement change history
 
@@ -526,6 +543,41 @@ lineage SHAs are listed at the end. No amendment is inferred from code alone.
   `scheduled_for` and `proceeding_date`. No amendment authorizes discarding
   secondary dates merely because the current promotion path initializes none.
 
+### Incremental O main and issue history (2026-10-15/16–2026-10-21)
+
+These additions are relative to O's recorded `9473c093` baseline; source O10
+identifies the fetched main tip and merged changes. Open issue bodies are later
+user evidence or work requests, not proof of implementation or automatic
+amendments to the requirements.
+
+- **R004:** O#18 restores production workspaces alongside docket operations.
+  O#24 adopts the original engine's `<destination>/Case No. <case>/` tree; the
+  earlier `Cases/CaseNo…/CaseFiles/` path is historical, not the current writer
+  layout.
+- **R005:** O#46 (open) requests a production settings editor for template
+  variables, thresholds and ledger paths. It documents the gap; no editor is
+  counted as delivered.
+- **R010:** O#44 (open, exploration only) asks whether content-reading intake
+  could return. It has not changed the content-blind rule or retired H004.
+- **R013:** Merged commits [b46c812](https://github.com/henslewm/pro-se-engine-oop/commit/b46c8124e286b078554efcc04d5329b2379b2a8c) and [dcdc01d](https://github.com/henslewm/pro-se-engine-oop/commit/dcdc01d3191cfb711aab5858cc8438fa801e9ce3) add parallel conversion, tool-path discovery, SQLite worker pragmas and cleanup of aborted placeholders. O#51 (open) identifies office-file text extraction and byte-based progress among remaining checks.
+- **R014/R015/R017/R022:** O#47 (open) records owner decisions to confirm against the current vocabulary/registry, including casing, field shapes, the 0.85 default and `parent_doc_id`. This refresh links the check to those requirements; it does not assert that each seed value was verified.
+- **R016/R021:** O#45 (open) requests click-to-identify only as a human-selected, self-tested draft that proceeds through dry-run and activation. It does not revive fingerprint-keyed learning; the editor and operator path remain missing.
+- **R020:** O#55 (open) specifies fetching a persisted pause payload and resolving a PAUSED run after restart. The current contract/UI gap remains.
+- **R023/R025/R030:** O#56 (open) holds grouped review, bulk recatalog/undo and audit sampling for later prioritization; these remain incomplete.
+- **R031:** O#47 reiterates the separate 730-file and 4,284-file batches. O#48 (open) describes the dry-run-first legacy backfill and confirms that the migration script/corpus acceptance remain missing.
+- **R032:** Merged O#18–#42 work restores saved searches, workspaces, result summaries and the production Docket path. Search screens and offline tests are not full live-portal acceptance.
+- **R033:** O#49 (open) requests stale-field clearing and portal validation diagnostics. Those safeguards are not established by the merged changes inspected here.
+- **R034:** O#33/#34 implement inner event paging and portal event-total checks; O#38 exposes cases found; O#40 collects all event pages before downloads and records pager timeouts. O#57 reports Bannon 65/65 and Lee 142/142 identities. Separately, the current `_docket_api.py` comment records a CaseEvents read of Bannon 65 events/65 documents and Lee 147 events/150 documents. These are scoped observations with different reported measures, not a single completeness total. O#13 remains open on the DeAngelus short-result and collection-completeness question.
+- **R035:** No reviewed post-baseline evidence establishes a global result cap. The later counts do not resolve the saved cap/date-window question.
+- **R036:** O#18 wires docket printing; O#24 changes output to the original case-tree layout and documents independent skip/reprint. The old on-disk counts in E09 predate that layout and are not current acceptance.
+- **R037/R038:** O#18–#24 and later #33–#42 add original filings, manifests, independent retries, validated saves and worker/UI integration. O#24's production/test layout is `<destination>/Case No. <case>/` with `Docket/`, `Case Events/`, `Hearings/Notices & Orders/`, and a root `.prose-case-files.json`; the pre-#24 E09 snapshot is retained only as historical evidence. Live discovery remains incomplete.
+- **R039/R041:** O#18 and O#24–#42 integrate worker-owned portal operations, Tk event polling, prompts, cancellation and visible result counts. Their automated evidence does not establish responsiveness of unrelated screens or current live/user acceptance.
+- **R040:** O#25–#40 add observed readiness waits, bounded retries, direct-fetch fallback and detailed partial diagnostics. O#49 remains an open proposal for other search safeguards; unknown portal behavior and incomplete discovery must still be reported.
+- **R042:** [4f663f2](https://github.com/henslewm/pro-se-engine-oop/commit/4f663f289fcd35d9b2b2284c6fbdc058a6bf6713) adds a 60-second Schedule-tab poll; [d6beba3](https://github.com/henslewm/pro-se-engine-oop/commit/d6beba3dcc00accad9d4bc61b834d77e1fbaea07) extends it across case IDs and guards against overlapping docket work. This supplies the production `run_due` caller missing at baseline, but the poll is synchronous on Tk and does not pass a stop callback.
+- **R043/R057:** `ProductionNotifier._decrypt` already uses a fixed salt offset; [736da61](https://github.com/henslewm/pro-se-engine-oop/commit/736da610081d5255fdb7a2c39f77ca183736db8e) pins normal, all-colons-salt and malformed-blob behavior with tests. O#54 remains open for the SMTP settings/test screen; O#53's current OOP security review is separate.
+- **R044:** [01e973a](https://github.com/henslewm/pro-se-engine-oop/commit/01e973add725d144ff149f5f05d94e2a7afe8a5a) confirms dead-token recovery is already implemented and adds its regression test. O#50 records that re-import and saved-search persistence need contract changes; original-message fidelity and live Gmail acceptance remain unresolved.
+- **R049/R059:** O#52 (open) points to a reference-branch multi-span date-tagging PoC. The issue itself says to inspect it first; branch-only code is not adopted or integrated.
+
 ## Explicitly superseded or retired designs
 
 These are preserved meanings, not completed backlog items.
@@ -535,7 +587,7 @@ These are preserved meanings, not completed backlog items.
 | H001 | L02 Phase 3 directly populates Doc_Inventory and proposed split rows. | **superseded** by L03/L04 staging-only classification and separate human promotion (R022/R023); actual splitting deferred (R026). |
 | H002 | L03 unsuffixed design: per-case doc-type registry, generic court_filing and substring matching defaults. | **superseded** by L04 global granular registry, anchor classes, word boundaries and hard rule-load errors (R015/R017). |
 | H003 | L02 confidence-based identification with 0.7 default and broad fixed document-field shape. | **superseded** by L04 exactly-one-rule typed proposals; L17 pins the surviving config default to 0.85. The numerical default's remaining effect is unresolved (R005/R017). |
-| H004 | One-pass identification/naming, auto-learned intake patterns and fingerprint-keyed click anchors. | **explicitly retired** for catalog classification by L04 migration/design and L06; L24 re-admits only human click-to-draft-rule input (R021/R031). Historical code existence does not make auto-learning a user requirement. |
+| H004 | One-pass identification/naming, auto-learned intake patterns and fingerprint-keyed click anchors. | **explicitly retired** for catalog classification by L04 migration/design and L06; L24 re-admits only human click-to-draft-rule input (R021/R031). O#44's exploration does not reverse that decision. Historical code existence does not make auto-learning a user requirement. |
 | H005 | Legacy taxonomy encodes party/direction in type; `public_record`, production, `case_event` and blank-form categories are treated as ordinary document types. | **superseded/explicitly retired in part** by L15/L17 owner decisions: type by content, per-type direction, `case_event` dropped, forms reference-only, W-2 type authored at a future pause (R014/R015/R031). |
 | H006 | Duplicate root suffixed design/operating documents are alternative current instructions. | **explicitly superseded** by L04 canonical rewrite and L05 archival moves. Historical requirements remain recoverable from Git and moved archives. |
 
@@ -586,33 +638,35 @@ evidence, not new user-facing requirements.
    meanings or adopt case-specific dates/exhibit letters without a decision.
 8. **Live status and stale prose (R034-R041/R054).** Early foundation handoffs
    describe synchronous Docket calls; later source wires the worker. O#15's
-   current body still says the Consent Order has not been recovered, while the
-   later recovery handoff and fresh disk evidence show a saved file. O#10
-   describes planned-state text absent from current source. Preserve provenance
-   and report the discrepancy; no issue was edited or closed by this audit.
+   body and the initial disk snapshot refer to earlier download state; PR #24
+   subsequently changed the output tree. O#57 reports later scoped portal counts,
+   while O#13 still records an unresolved DeAngelus short result. O#10 describes
+   planned-state text absent from current source. Preserve each source's date,
+   scope and limitation rather than treating one as current acceptance.
 
 ## Production integration and evidence
 
 ### Source/test evidence map
 
 Tests listed here were inspected. Their historical execution is attributed in
-the next subsection; they were **not rerun as an application suite** for this
-documentation-only change. Mocks are separately identified and are not counted
-as production implementations.
+the next subsection; the initial audit did not rerun them as an application
+suite. Mocks are separately identified and are not counted as production
+implementations. Validation for the 2026-10-21 documentation refresh is recorded
+in its closeout subsection below.
 
 | Evidence | Production path and operator/composition seam | Applicable verification and limits |
 |---|---|---|
-| E01 | `main.py`; `src/container/wiring.py:build_production`; `src/features/auth.py`, `cases.py`; `src/ui/main_window.py`; `contracts/auth.py`, `cases.py` | `tests/test_wiring.py` production builder/shared DB/auth/tab checks; auth/case contract tests; `tests/test_ui.py`. Builder constructs all nine subsystem services. `MainWindow` has no case-settings editor, so backend configuration in tests does not establish a fresh-user catalog flow. |
+| E01 | `main.py`; `src/container/wiring.py:build_production`; `src/features/auth.py`, `cases.py`; `src/ui/main_window.py`; `contracts/auth.py`, `cases.py` | `tests/test_wiring.py` production builder/shared DB/auth/tab checks; auth/case contract tests; `tests/test_ui.py`. Builder constructs all nine subsystem services. Tk Case settings edits template values, thresholds and ledger paths; workspace-path editing and a complete fresh-user catalog flow remain absent. |
 | E02 | `CaseRegistry.create_workspace`; `src/features/cases.py:_migrate_workspaces`; `Case.folder_name`; MainWindow Docket context; normalizer default folder | `tests/test_case_workspaces.py`, `test_ui_docket_workspaces.py`, affected normalize/docket/worker tests. Real temporary old-schema migration preserves IDs/settings/search/run history and rolls back on failure. No user's DB migration was run in this audit. |
-| E03 | `src/features/intake.py`, `normalize.py`; corresponding contracts/screens; builder injects both | `tests/test_contract_intake.py`, `test_contract_normalize.py`, `test_normalize_production.py`. Intake row contains no classification/date fields, uses hashes and media/OCR routing; normalizer manifests are SQLite plus operational CSV, not the requested Excel master. Identical content at distinct source paths is deliberately two rows; stable identity on move is unimplemented. |
-| E04 | `src/features/{vocabulary,registry,rules,classifier,catalog_engine}.py`; `data/vocabulary.csv`, four `data/doc_types/*.yaml`; `contracts/{registry,rules,classifier,proposals,vocab}.py` | Catalog contract tests and the production smoke in `tests/test_wiring.py`. Read-only registry plus persisted SQL rule/vocabulary/proposal/log stores; deterministic matcher and separate inventory writer. No workbook/recatalog/backfill/Phase-7 implementation found. `DocRecord` reserves ancestry/family fields but promotion currently initializes several as empty/placeholders. |
-| E05 | `src/features/proposals.py`; `src/ui/screens/{classify,review}.py`; `src/ui/pause_dialog.py` | Classifier/proposals contract tests; UI pause/review tests; production unknown-pause/skip/manual-promotion/persisted-inventory smoke. Review promotes one proposal at a time; no cluster/subgroup workflow or click-rule editor. After process restart the UI's `_pauses` map is empty and the contract cannot fetch the selected paused payload. |
-| E06 | `src/features/docket.py`, `_docket_pagination.py`; `contracts/docket.py`; legacy saved portal HTML/reference README | `tests/test_contract_docket.py`, `test_docket_production.py`, `test_docket_pagination.py`, `test_docket_playwright_parsing.py`. Synthetic outer/inner pages, scoped counts/stale totals, partial salvage, validation and cancellation. Current live DOM/cap/readiness is not established by saved or synthetic markup. |
-| E07 | `src/features/{docket_worker,_docket_documents,_docket_files}.py`; `src/container/docket_worker.py`, builder/main injection; `src/ui/screens/docket.py`, schedule exclusion, MainWindow lifecycle | Filing/worker contracts; `tests/test_docket_documents.py`, `test_docket_worker_production.py`, `test_ui_docket_worker.py`; UI rendering checks. Production worker creates and closes auth/case/docket/Playwright resources on its thread; Tk polls tagged events and handles prompts. Tests use disposable DBs, loopback server and fresh headless contexts, not the authenticated user browser. |
+| E03 | `src/features/intake.py`, `normalize.py`; corresponding contracts/screens; builder injects both | `tests/test_contract_intake.py`, `test_contract_normalize.py`, `test_normalize_production.py`, `test_normalize_fixes.py`. Intake rows contain no classification/date fields; normalizer manifests are SQLite plus operational CSV, not the requested Excel master. Mainline #65/#66 add parallel image work, tool-path discovery, SQLite pragmas and abort cleanup. Identical content at distinct source paths remains distinct; move identity, native office-file normalization and full tool acceptance remain open. |
+| E04 | `src/features/{vocabulary,registry,rules,classifier,catalog_engine}.py`; `data/vocabulary.csv`, four `data/doc_types/*.yaml`; `contracts/{registry,rules,classifier,proposals,vocab}.py` | Catalog contract tests and production smoke in `tests/test_wiring.py`. Read-only registry plus persisted SQL rule/vocabulary/proposal/log stores; deterministic matcher and separate inventory writer. O#47 lists seed/schema decisions to confirm. No workbook/recatalog/Phase-7 implementation found; the separate R031 backfill CLI does not implement catalog backfill. `DocRecord` reserves ancestry/family fields but promotion initializes several as empty/placeholders. |
+| E05 | `src/features/proposals.py`; `src/ui/screens/{classify,review}.py`; `src/ui/pause_dialog.py` | Classifier/proposals contract tests; UI pause/review tests; production unknown-pause/skip/manual-promotion/persisted-inventory smoke. Review promotes one proposal at a time; no cluster/subgroup workflow or click-rule editor. `Classifier.pending_pause` retrieves a PAUSED run's payload after restart without advancing it; `tests/test_wiring.py` and `tests/test_ui.py` cover fresh production services and reopened screens with Skip/Reload/Abort. |
+| E06 | `src/features/docket.py`, `_docket_pagination.py`, `_docket_api.py`; `contracts/docket.py`; saved portal evidence | `tests/test_contract_docket.py`, `test_docket_production.py`, `test_docket_pagination.py`, `test_docket_playwright_parsing.py`. Synthetic outer/inner pages, scoped counts/stale totals, partial salvage, validation and cancellation. O#57 reports live Bannon 65/65 and Lee 142/142 identities; the source also records a separate CaseEvents read (Bannon 65 events/65 documents; Lee 147 events/150 documents). These scopes differ; neither verifies complete live filing collection. Portal cap/readiness and the still-open O#13 DeAngelus result remain unresolved. |
+| E07 | `src/features/{docket_worker,_docket_documents,_docket_files,_docket_store}.py`; `src/container/docket_worker.py`, builder/main injection; `src/ui/screens/docket.py`, schedule exclusion, MainWindow lifecycle. Current writer layout: `<destination>/Case No. <case>/Docket/`, `Case Events/`, `Hearings/Notices & Orders/`, and root `.prose-case-files.json` (O#24). | Filing/worker contracts; `tests/test_docket_documents.py`, `test_docket_file_store.py`, `test_docket_worker_production.py`, `test_ui_docket_worker.py`; UI rendering checks. The shared versioned file store provides atomic saves. Production worker creates/closes auth/case/docket/Playwright resources on its thread; Tk polls tagged events and handles prompts. Tests use disposable DBs, loopback server and fresh headless contexts, not the authenticated user browser. The pre-#24 `Cases/CaseNo…/CaseFiles/` evidence in E09 is historical only. |
 | E08 | No workbook service/contract/dependency found; `CaseSettings` merely stores `original_ledger_path`/`working_ledger_path`; O#16 defines required behavior | Source/dependency search plus read-only template/destination inspection below. JSON download manifests and normalization CSV are operational ledgers with different semantics. They do not populate `File_Inventory`, `Doc_Inventory`, `Doc_Proposals`, `Vocabulary`, `Decision_Log`, `Settings` or `Excerpt_Map` in Excel. |
-| E09 | Existing `D:/TestDant/Cases/CaseNo*/CaseFiles/.prose-case-files.json` and saved files, read-only | Fresh aggregate size/hash checks and one PDF readability/page-count check below. Disk verification establishes actual local outputs, not live rediscovery or an expected complete document total. |
-| E10 | `src/features/{schedule,notify}.py`; `src/container/notifying.py`; Schedule screen | Schedule/notify contract and production tests; notifying-decorator tests in `test_wiring.py`. No production recurring caller of `run_due` found; schedule actions call directly on Tk. Notifier exists in `Services` but main never passes it to UI; no SMTP configuration screen. No email was sent. |
-| E11 | `src/features/{mail,forms}.py`; corresponding contracts/screens; production builder | Mail/forms contract and production tests use fake mailbox/site transports. Gmail read-only OAuth scope, message-PDF and attachment import, forms listing/detail fetches are implemented. They do not prove current external-service behavior or the old full-original-email/header/event-linkage requirements. |
+| E09 | Initial-audit read-only snapshot, 2026-10-15: `D:/TestDant/Cases/CaseNo*/CaseFiles/.prose-case-files.json` and saved files (pre-#24 layout) | The recorded aggregate size/hash and PDF readability checks establish only the files present in that dated snapshot. PR #24 changed the writer to `<destination>/Case No. <case>/...`; no post-migration disk count or new-layout live collection was performed here. Do not treat the historical 17 originals/21 dockets as current totals. |
+| E10 | `src/features/{schedule,notify}.py`; `src/container/notifying.py`; `src/ui/screens/schedule.py`; `MainWindow` scheduler wiring | Schedule/notify contract and production tests; notifying-decorator tests in `test_wiring.py`. Since [4f663f2](https://github.com/henslewm/pro-se-engine-oop/commit/4f663f289fcd35d9b2b2284c6fbdc058a6bf6713) and [d6beba3](https://github.com/henslewm/pro-se-engine-oop/commit/d6beba3dcc00accad9d4bc61b834d77e1fbaea07), Schedule arms a 60-second poll and calls `run_due` across cases. This is a Tk-thread synchronous call with no stop callback. Notifier encryption/decorator exist, but no SMTP settings/test UI or live email acceptance; MainWindow does not receive a notifier. |
+| E11 | `src/features/{mail,forms}.py`; corresponding contracts/screens; production builder | Mail/forms contract and production tests use fake mailbox/site transports. Gmail read-only OAuth scope, message-PDF and attachment import, forms listing/detail fetches are implemented. Dead-token recovery is regression-tested; re-import and saved-search persistence still need contract work. No current external-service behavior or old full-original-email/header/event-linkage requirements are proven. |
 | E12 | `src/features/diagnostics.py`; Setup screen; selected log path through main/builder; README/pyproject | Diagnostics contracts, `test_diagnostics_production.py`, default/custom-log builder checks. L-only commands/templates/packaging have no native OOP equivalents merely because they are present nearby. O's inherited tooling has pytest plus its AST boundary checker, with no configured Ruff/ty/basedpyright gates. No toolchain migration is part of this audit. |
 
 `src/ui/mocks.py` and the implementation tables in `tests/conftest.py` cover the
@@ -638,7 +692,7 @@ therefore describes the same application text reviewed here, with its stated
 skip/warnings and synthetic/live limits. The audit adds documentation only;
 it does not claim to have executed those 790 tests itself.
 
-### Fresh on-disk and tool observations
+### On-disk and tool observations at initial audit (2026-10-15/16)
 
 - Original template exists at
   `D:/case_backup_2026-08-15/1. WESLEY WHITE/0. Chronological_Ledger.xlsx`:
@@ -652,7 +706,7 @@ it does not claim to have executed those 790 tests itself.
   unavailable now. The accessible D: backup is a verified candidate source,
   not an invented replacement. Selection/configuration and the authoritative
   working-copy relationship still belong to R005/R007-R009.
-- `D:/TestDant` exists and contains **zero `.xlsx` outputs**, **22 case folders**,
+- At the initial audit, `D:/TestDant` contained **zero `.xlsx` outputs**, **22 case folders**,
   **21 docket PDFs**, **17 original PDFs**, and **22 per-case manifests** at this
   inspection. All 17 saved originals match manifest byte sizes and SHA-256;
   two document records report failure. All 22 discovery statuses are
@@ -669,17 +723,17 @@ it does not claim to have executed those 790 tests itself.
   no current portal DOM/selector or live download was verified. No restriction
   was bypassed and no alternative authenticated browser access was attempted.
 
-### Current issue states and scope
+### Issue states at the initial audit (2026-10-15/16)
 
-All eight application issues returned by the current GitHub issue query are
-OPEN: O#9 complete workflow/docs; O#10 additional states; O#11 federal
+At the initial audit, all eight application issues returned by the GitHub issue
+query were OPEN: O#9 complete workflow/docs; O#10 additional states; O#11 federal
 assessment; O#12 originals; O#13 counts/paging; O#14 worker/user acceptance;
 O#15 missed Consent Order/live cause/rerun; O#16 populated Excel master.
-Their bodies were read, including implementation-status amendments. None was
-closed or edited based on historical test counts or this audit.
+Their bodies were read, including implementation-status amendments. Their
+statuses below are historical and are not presented as current.
 
-All 31 legacy issue bodies returned by the query were also read. Current OPEN
-issues: L#3 settings; #4 scaffold; #7 retire old classification paths; #8 ledger
+All 31 legacy issue bodies returned by that query were also read. OPEN at that
+time: L#3 settings; #4 scaffold; #7 retire old classification paths; #8 ledger
 and first gated run; #9 vocabulary unification; #10 parked event-tagger decision;
 #13 cap/date splitting; #21 DOB modes; #22 installer acceptance; #23 live portal
 checks; #25 local permission configuration; #26 operator errors/docs; #27
@@ -687,24 +741,48 @@ content-blind intake/sensitivity; #28 backfill; #29 template/command reconciliat
 #31 pause contradiction. Their scope is mapped above; legacy-only cleanup does
 not authorize modifying L from this application audit.
 
-Legacy CLOSED issues: L#1 credential cleanup; #2 design gate; #5 initial registry;
+Legacy issues CLOSED at that initial query: L#1 credential cleanup; #2 design gate; #5 initial registry;
 #6 classifier; #11 API-secret handling; #12 nested paging; #14 search readiness;
 #15 logs; #16 validation messages; #17 closed browser/orphan runs; #18 Chrome
 profile; #19 duplicate saved-search cleanup; #20 duplicate submit button; #24
 installer decisions; #30 earlier spec contradictions. Closure is attributed to
-L only. Several bodies retain earlier problem statements or approval conditions;
-no new permission for data deletion, history rewriting or deployment follows.
+L only. Several bodies retain earlier problem statements or approval conditions.
 
 The only L branch-only commit is the parked event-tagger PoC
 `2478dd4d36d4467856d987ebe0c7727323c8d301`. L#10 requires a decision whether to
 promote or archive it. It is not adopted chronological-event extraction.
 
+### Later O issue evidence (queried 2026-10-21)
+
+GitHub returned every issue #44–#57 as OPEN. These links attach the 2026-10-20
+owner issues to the stable requirement IDs; an open issue records requested or
+proposed work, not delivered behavior. O#57 is this document-maintenance request,
+not a new product requirement.
+
+| Issue | Requirement IDs / historical design | Scope/status at query |
+|---|---|---|
+| [O#44](https://github.com/henslewm/pro-se-engine-oop/issues/44) | R010, R021, R023, H004 | Explore content-reading intake; no code change and no reversal of retired auto-learning. |
+| [O#45](https://github.com/henslewm/pro-se-engine-oop/issues/45) | R016, R021 | Human click-to-draft rule authoring; missing operator workflow. |
+| [O#46](https://github.com/henslewm/pro-se-engine-oop/issues/46) | R005 | Case settings editor; backend fields exist, production UI missing. |
+| [O#47](https://github.com/henslewm/pro-se-engine-oop/issues/47) | R014, R015, R017, R022, R031 | Confirm owner-approved catalog seeds/schema and batch decisions against current data. |
+| [O#48](https://github.com/henslewm/pro-se-engine-oop/issues/48) | R031 | Dry-run-first legacy corpus backfill; script and corpus acceptance missing. |
+| [O#49](https://github.com/henslewm/pro-se-engine-oop/issues/49) | R033, R034, R040 | Check/port portal search safeguards; not yet confirmed in OOP. |
+| [O#50](https://github.com/henslewm/pro-se-engine-oop/issues/50) | R044 | Dead-token recovery is implemented/tested; re-import and saved-search persistence remain unimplemented and need contract changes. |
+| [O#51](https://github.com/henslewm/pro-se-engine-oop/issues/51) | R013 | Remaining normalizer portability/progress checks; several fixes already merged separately. |
+| [O#52](https://github.com/henslewm/pro-se-engine-oop/issues/52) | R049, R059 | Inspect branch-only multi-span event-tagger PoC before adoption. |
+| [O#53](https://github.com/henslewm/pro-se-engine-oop/issues/53) | R057 | Current OOP security review requested; review/fixes remain separate work. |
+| [O#54](https://github.com/henslewm/pro-se-engine-oop/issues/54) | R043, R057 | Fixed-offset decrypt is already present and covered by merged regression tests; SMTP screen remains missing. |
+| [O#55](https://github.com/henslewm/pro-se-engine-oop/issues/55) | R020 | Persisted pause payload and restart resolution path missing. |
+| [O#56](https://github.com/henslewm/pro-se-engine-oop/issues/56) | R023, R025, R030 | Deferred grouped review, recatalog/undo and audit sampling. |
+| [O#57](https://github.com/henslewm/pro-se-engine-oop/issues/57) | Document-wide maintenance | Refresh this baseline only; no new product requirement. |
+
 ## Largest gaps and ranked next-session queue
 
 The most consequential omissions are the populated authoritative Excel master,
 usable case/settings and rule-authoring controls, current live discovery
-completeness, cluster review/reversibility, and automatic schedule/notification
-configuration. Backend contracts and passing offline tests do not close them.
+completeness, cluster review/reversibility, and usable notification settings.
+Schedule polling now exists, but its synchronous UI path and cancellation remain
+limitations. Backend contracts and passing offline tests do not close them.
 
 | Rank | Bounded next outcome | Requirement IDs / existing issue | Acceptance boundary |
 |---|---|---|---|
@@ -712,12 +790,13 @@ configuration. Backend contracts and passing offline tests do not close them.
 | 2 | Resolve actual portal section-readiness/discovery failures using authorized live evidence, then demonstrate the attorney download/rerun. | R032-R040; O#12/#13/#15, O#14 user acceptance | Preserve existing files/browser; inspect only when an authorized surface is available. Verify advertised originals, partial diagnostics and resume; do not weaken completeness checks or reprint dockets as substitutes. |
 | 3 | Make a fresh user's governed catalog loop usable through case settings and existing rule service controls. | R005/R016-R023/R058; O#9 | Populate eight variables, author a human draft, preview/dry-run, activate, reload/backfill, review a matched proposal and reopen durable state. Resolve YAML/SQL policy; preserve the current history. Click-input feature can follow as its own requested slice. |
 | 4 | Complete cluster/subgroup review and reversible decision history with workbook semantics. | R023-R025; O#9/#16, L#8 | Representative excerpts/rates, subset decisions, logged updates and preview/undo; no automatic classifications or event-sheet edits. |
-| 5 | Complete automatic polling/SMTP configuration through existing services and safe portal ownership. | R039/R042/R043; O#9 | An enabled due schedule runs without a manual button, avoids an active docket job, exposes secure settings/test delivery and retains partial history. External email acceptance separately authorized/reported. |
+| 5 | Complete nonblocking automatic scheduling and SMTP configuration through existing services and safe portal ownership. | R039/R042/R043; O#9, O#54 | Preserve the 60-second all-case due poll and active-job exclusion while making long runs cancellable/nonblocking; add secure settings/test delivery and retain partial history. External portal/email acceptance is reported separately. |
 | 6 | Decide deferred scope: legacy command/templates and migration, installer, additional states, federal assessment. | R031/R047/R049-R056; L#28/#29/#22, O#10/#11 | Separate bounded requests; retain source authority and NC behavior. Federal assessment verifies current primary-source facts before provider work or spending. |
 
 This ranking follows the explicit ledger and complete-document priorities in
 U01/O#16/O#12. It is a recommendation, not authorization to implement an arbitrary
-backlog feature. No specific implementation task accompanied this audit request.
+backlog feature. At the initial audit, no specific implementation task accompanied
+the audit request.
 
 For a later requested feature: name the selected IDs and observable acceptance;
 inspect ownership; change contracts first only when public behavior requires it;
@@ -737,16 +816,16 @@ The full historical audit is established here once. Future sessions compare
 new evidence with the recorded refs/revisions, including newly discovered
 branches, and reuse verification only when its tested source remains unchanged.
 These engineering rules do not change R001-R059 or resolve the open product
-questions. The agreed stopping point remains this completed requirements
-document; the next session selects a usable feature, led by the Excel master
-ledger recommendation.
+questions. At the initial audit closeout, the agreed stopping point was this
+requirements document and a feature recommendation led by the Excel master
+ledger. O#57 subsequently requested the targeted mainline refresh recorded here.
 
-The checks performed for this document include full reachable-document history
-inventory and per-parent comparison, current issue-body/state retrieval,
+The initial audit checks included full reachable-document history inventory and
+per-parent comparison, issue-body/state retrieval,
 production/UI/composition/test-source inspection, checkpoint-text comparison,
 template metadata/hash inspection, aggregate destination/manifest checks, and
-read-only Computer Use inventory. Final boundary/diff/link/preservation checks
-are recorded below after the generated ref/history registers.
+read-only Computer Use inventory. Its original validation results are preserved
+below; the current refresh has a separate closeout record.
 
 ## Audited refs and complete document-change register
 
@@ -895,6 +974,7 @@ The source register explains substantive changes; matching aliases below have id
 | [e840197](https://github.com/henslewm/pro-se-engine-oop/commit/e840197b056cf2ad9ca633d12d5c474ce858ab7e) | `README.md` | O07 |
 | [1729678](https://github.com/henslewm/pro-se-engine-oop/commit/172967881fad167d5da9121bc325ff6b74866e0b) | `README.md`; `docs/docket-case-files.md`; `docs/docket-download-recovery.md`; `docs/docket-pagination.md`; `docs/docket-worker-foundation.md`; `docs/docket-workspaces.md`; `docs/issues/case-file-downloads.md`; `docs/issues/human-readable-master-ledger.md`; `docs/issues/missed-consent-order-21CVS002048-910.md`; `docs/issues/pagination-counts.md`; `docs/issues/worker-integration.md`; `docs/prompts/claude-pacer-assessment.txt` | O08 |
 | `8c51fb662eab49e3b0806e50bf126a8dbcc9e846` (local branch) | `AGENTS.md`; `docs/template-adoption/README.md`; `docs/template-adoption/VERIFICATION.md`; `workflow/requirements-work-packets.txt` | O09 |
+| [dcdc01d](https://github.com/henslewm/pro-se-engine-oop/commit/dcdc01d3191cfb711aab5858cc8438fa801e9ce3) and requirement-relevant post-baseline mainline changes | `src/features/docket.py`; `src/features/_docket_{api,documents,files,pagination}.py`; `src/features/normalize.py`; `src/features/notify.py`; `src/ui/screens/schedule.py`; `docs/docket-case-files.md` | O10 |
 
 ### Initial audit verification results
 
@@ -940,3 +1020,23 @@ checkpoint O08. The audit refs, working-tree observations and verification
 statements above describe their recorded snapshots before this separate Git
 delivery. Publication does not complete the missing product features or their
 live acceptance.
+
+### Incremental refresh verification (2026-10-21)
+
+This refresh changes only `REQUIREMENTS.md`. The recorded main baseline is an
+ancestor of the fetched `origin/main` tip in O10; the relevant merged changes,
+later issue states, stable requirement links, current case-tree path and distinct
+live-result scopes were checked against GitHub and repository source. The older
+on-disk counts remain dated initial-audit evidence; no current disk or live
+portal/email acceptance is claimed.
+
+- `python tools/validate_boundaries.py`: **Boundaries OK**.
+- `python -m pytest`: collection stopped with six environment errors because
+  `playwright` and `tkinter` are unavailable in this runner. `pytest` itself was
+  installed from the existing `pytest>=8` dev requirement; no project dependency
+  files changed, and no test assertions ran.
+- `git diff --check` passed. A document consistency check confirmed all 59
+  checklist IDs have history entries, issues #44–#57 are mapped, local links and
+  anchors resolve, and post-baseline commit citations resolve. The earlier O08
+  backup commit link was separately verified through GitHub because it is not
+  reachable in this checkout.

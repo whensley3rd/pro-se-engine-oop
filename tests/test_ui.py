@@ -31,6 +31,7 @@ from contracts import (
     IncompleteCollectionError,
     Medium,
     MissingTemplateVariablesError,
+    NotificationSettings,
     OcrQualityStatus,
     PausePayload,
     PauseReason,
@@ -41,6 +42,7 @@ from contracts import (
     StorageError,
     RuleDiagnostic,
     RunStartError,
+    RunStatus,
     SessionExpiredError,
     ToolUnavailableError,
 )
@@ -61,11 +63,14 @@ from src.testing.mocks import (
     MockMailbox,
     MockMailImporter,
     MockNormalizer,
+    MockNotifier,
+    MockOutbox,
     MockPortal,
     MockSetupChecker,
     build_mock_catalog,
 )
 from src.ui.pause_dialog import PauseDialog
+from src.ui.screens.classify import ClassifyScreen
 from src.ui.screens.docket import _parse_search_date
 from tests.catalog_helpers import FILLED
 
@@ -138,6 +143,7 @@ def harness(tmp_path: Path) -> Harness:
             scheduler=MockDocketScheduler(auth, cases, docket, clock),
             forms=MockFormsDownloader(auth, cases, site),
             setup=MockSetupChecker(env),
+            notifier=MockNotifier(auth, MockOutbox()),
         )
     except tk.TclError as exc:  # no display
         pytest.skip(f"Tk unavailable: {exc}")
@@ -188,7 +194,8 @@ def test_login_logout_flow(window):
     _login(window)
     assert "Welcome" in window._status.get()
     assert [window._tabs.tab(t, "text") for t in window._tabs.tabs()] == [
-        "Intake", "Normalize", "Classify", "Review", "Docket", "Mail", "Schedule", "Forms", "Setup", "Case settings",
+        "Intake", "Normalize", "Classify", "Review", "Docket", "Mail", "Schedule", "Forms", "Setup", "Notifications",
+        "Case settings",
     ]
     window._on_logout()
     assert window._session is None
@@ -219,6 +226,90 @@ def test_bad_login_stays_on_login_screen(window):
     window._on_login()
     assert window._session is None
     assert "incorrect" in window._status.get()
+
+
+def test_notification_settings_save_keep_clear_and_test_without_a_case(window, monkeypatch):
+    _login(window)
+    assert window.case_id is None
+    screen = window._notify_screen
+    notifier = screen._notifier
+    calls = []
+    configure = notifier.configure
+
+    def record(session, settings, **kwargs):
+        calls.append(kwargs.get("password"))
+        return configure(session, settings, **kwargs)
+
+    monkeypatch.setattr(notifier, "configure", record)
+    screen._host.set("smtp.example.com")
+    screen._port.set("465")
+    screen._user.set("me@example.com")
+    screen._recipients.set("one@example.com, two@example.com")
+    screen._password.set(" test password ")
+    assert screen._password.entry.cget("show") == "*"
+    screen._on_configure()
+    assert calls == [" test password "]
+    assert notifier.settings(window.session) == NotificationSettings(
+        smtp_host="smtp.example.com", smtp_port=465, smtp_user="me@example.com",
+        recipients=("one@example.com", "two@example.com"), has_password=True,
+    )
+    assert screen._password.entry.get() == ""
+    assert screen._has_password.cget("text") == "Password stored."
+    screen.refresh()
+    assert screen._password.entry.get() == ""
+    screen._on_configure()
+    assert calls == [" test password ", None]
+    assert notifier.settings(window.session).has_password
+    screen._on_send_test()
+    assert "Test notification sent to one@example.com, two@example.com" in window._status.get()
+    assert len(notifier._outbox.sent) == 1
+    screen._clear_password.set(True)
+    screen._on_configure()
+    assert calls[-1] == ""
+    assert not notifier.settings(window.session).has_password
+    assert screen._has_password.cget("text") == "No password stored."
+
+
+@pytest.mark.parametrize("failure", ["not_configured", "delivery", "master_key"])
+def test_notification_test_errors_are_displayed(window, failure):
+    _login(window)
+    screen = window._notify_screen
+    notifier = screen._notifier
+    if failure != "not_configured":
+        notifier.configure(
+            window.session, NotificationSettings(smtp_user="me@example.com", recipients=("me@example.com",)),
+            "test-only",
+        )
+    if failure == "delivery":
+        notifier._outbox.offline = True
+    elif failure == "master_key":
+        notifier._outbox.master_key_present = False
+    screen._on_send_test()
+    fragment = {"not_configured": "SMTP", "delivery": "could not be delivered", "master_key": "master key"}[failure]
+    assert fragment in window._status.get()
+    assert notifier._outbox.sent == []
+
+
+@pytest.mark.parametrize("port,recipients", [("invalid", "me@example.com"), ("0", "me@example.com"), ("587", "invalid")])
+def test_invalid_notification_settings_are_not_saved(window, port, recipients):
+    _login(window)
+    screen = window._notify_screen
+    before = screen._notifier.settings(window.session)
+    screen._port.set(port)
+    screen._recipients.set(recipients)
+    screen._on_configure()
+    assert screen._notifier.settings(window.session) == before
+    assert "saved" not in window._status.get()
+
+
+def test_notification_save_missing_key_clears_password_and_displays_error(window):
+    _login(window)
+    screen = window._notify_screen
+    screen._notifier._outbox.master_key_present = False
+    screen._password.set("test-only")
+    screen._on_configure()
+    assert "master key" in window._status.get()
+    assert screen._password.entry.get() == ""
 
 
 def test_selecting_a_tab_refreshes_it_once(window):
@@ -593,6 +684,39 @@ def test_classify_abort_and_resume(harness: Harness):
     assert "paused at F000001" in window._status.get()
 
 
+@pytest.mark.parametrize("resolution", list(Resolution))
+def test_reopened_classify_screen_fetches_pause_before_resolving(harness: Harness, resolution: Resolution):
+    window = harness.window
+    _ready_to_classify(harness, **{"f1.txt": "unfamiliar text\n"})
+    original = window._classify_screen
+    original._present_pause = lambda: None
+    original._on_start()
+    original._on_step()
+    payload = original._pending
+
+    screen = ClassifyScreen(window._tabs, window, original._classifier)
+    presented = []
+    screen._present_pause = lambda: presented.append(screen._pending)
+    screen.refresh()
+    screen._runs.select_where(lambda r: r.run_id == original._run_id)
+    screen._on_run_selected()
+    assert screen._pending is None
+    assert presented == [], "reopening never continues or presents a pause automatically"
+    screen._on_resolve_pause()
+    assert presented == [payload]
+    assert screen._pending == payload
+
+    following = screen._resolve(resolution)
+    (run,) = screen._classifier.runs(window.session, window.case_id)
+    expected = {
+        Resolution.SKIP: RunStatus.COMPLETE,
+        Resolution.RELOAD: RunStatus.PAUSED,
+        Resolution.ABORT: RunStatus.ABORTED,
+    }
+    assert run.status is expected[resolution]
+    assert following == (payload if resolution is Resolution.RELOAD else None)
+
+
 def _payload(file_id: str = "F000001", reason: PauseReason = PauseReason.NO_RULE_MATCHED) -> PausePayload:
     return PausePayload(
         file_id=file_id,
@@ -962,8 +1086,30 @@ def test_mail_connect_search_import(harness: Harness):
 
     screen._on_import()
     assert "0 imported, 1 skipped" in window._status.get()
+
+    screen._on_prune()
+    assert "still has its files" in window._status.get()
+    for f in (dest / "m1").iterdir():
+        f.unlink()
+    screen._on_prune()
+    assert "Forgot 1 import(s)" in window._status.get()
+    assert screen._imported.rows() == []
+
+    screen._case_number.set("")
+    screen.refresh()
+    assert screen._case_number.get() == "20-CVD-6144"
+    assert screen._after.get() == datetime.now(timezone.utc).date().isoformat()
     screen._on_disconnect()
     assert "Disconnected" in window._status.get()
+
+
+def test_progress_time_left_from_bytes():
+    from src.ui.screens.base import _time_left
+
+    assert _time_left(10.0, 0, 0) == ""
+    assert _time_left(10.0, 0, 100) == ""
+    assert _time_left(10.0, 100, 100) == ""
+    assert _time_left(30.0, 25, 100) == " (~1m 30s remaining)"
 
 
 # --------------------------------------------------------------------------- #

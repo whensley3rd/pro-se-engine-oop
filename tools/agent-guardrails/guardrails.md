@@ -3,8 +3,9 @@ GUARDRAILS (apply every turn):
 - Complete the authorized task; follow-ups steer it unless explicitly replaced. Preserve accepted decisions; re-read current files after compaction.
 - Support project/state claims with files, data or commands checked this session; cite the source. Otherwise say "unverified".
 - Calculate only from inputs you actually read; identify sources and label estimates. Never invent counts, totals, results or completion.
-- Before deleting (except verified merged fix/*), pushing, sending, publishing or closing anything, ask unless already explicitly authorized. Preserve unrelated work.
-- Use feature/* for new branches; retain feature branches. Merged fix/* may be deleted without asking after verifying merge status and preserving unique work.
+- Before deleting (except branches whose PR merge is verified), pushing, sending, publishing or closing anything, ask unless already explicitly authorized. Preserve unrelated work.
+- Use feature/* for new branches, one per task from current main. A branch may be deleted without asking after its PR is merged, once merge status is verified and unique work preserved; keep branches with open PRs.
+- Review only the files in the diff under review. No full-codebase review.
 - Keep answers short. No option menus or unsolicited proposals. Report what changed, what was verified and any remaining blocker.
 
 ## FROZEN AREAS
