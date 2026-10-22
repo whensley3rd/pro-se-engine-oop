@@ -91,6 +91,7 @@ from contracts import (
     Normalizer,
     ProposalReview,
     RuleLibrary,
+    RuleAuthoring,
     UserAuthenticator,
     Vocabulary,
 )
@@ -109,6 +110,7 @@ from src.features import (
     ProductionNotifier,
     ProductionProposalReview,
     ProductionRuleLibrary,
+    ProductionRuleAuthoring,
     ProductionSetupChecker,
     ProductionVocabulary,
 )
@@ -130,6 +132,7 @@ from src.testing.mocks import (
     MockNotifier,
     MockOutbox,
     MockPortal,
+    MockRuleAuthoring,
     MockSetupChecker,
     build_mock_catalog,
 )
@@ -159,6 +162,7 @@ class CatalogHarness:
     classifier: Classifier
     review: ProposalReview
     doc_type: DocType
+    authoring: RuleAuthoring
 
 
 # --------------------------------------------------------------------------- #
@@ -228,7 +232,8 @@ def _mock_normalize(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, Normali
 def _mock_catalog(tmp: Path) -> CatalogHarness:
     auth, cases, intake = _mock_intake(tmp)
     registry, vocabulary, rules, classifier, review = build_mock_catalog(auth, cases, intake)
-    return CatalogHarness(auth, cases, intake, registry, vocabulary, rules, classifier, review, HARNESS_DOC_TYPE)
+    authoring = MockRuleAuthoring(auth, cases, intake, registry, vocabulary, rules, classifier)
+    return CatalogHarness(auth, cases, intake, registry, vocabulary, rules, classifier, review, HARNESS_DOC_TYPE, authoring)
 
 
 def _production_catalog(tmp: Path) -> CatalogHarness:
@@ -242,7 +247,8 @@ def _production_catalog(tmp: Path) -> CatalogHarness:
     classifier = ProductionClassifier(db, auth, cases, intake, registry, rules, vocabulary)
     review = ProductionProposalReview(db, auth, cases, intake, registry, vocabulary)
     doc_type = load_registry(DOC_TYPES_DIR, VOCABULARY_CSV)[HARNESS_DOC_TYPE.name].doc_type
-    return CatalogHarness(auth, cases, intake, registry, vocabulary, rules, classifier, review, doc_type)
+    authoring = ProductionRuleAuthoring(auth, cases, intake, registry, vocabulary, rules, classifier)
+    return CatalogHarness(auth, cases, intake, registry, vocabulary, rules, classifier, review, doc_type, authoring)
 
 
 def _mock_docket(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, DocketSearcher, MockPortal]:

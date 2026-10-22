@@ -35,9 +35,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from abc import ABC, abstractmethod
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
+from threading import Event, Lock
 from typing import Any
 
 from contracts import (
@@ -593,36 +595,28 @@ class ProductionDocketSearcher(DocketSearcher):
         saved = failed = present = 0
         failures: list[DocketPrintFailure] = []
         cases_found = 0
-        filings = _FilingBatch(_CaseFileIndex(dest / CASE_FILE_INDEX))
+        index = _CaseFileIndex(dest / CASE_FILE_INDEX)
+        filings = _FilingBatch(index)
         collection = _Collection()
         today = datetime.now().strftime("%Y-%m-%d")  # local date: a file name for the human, not a timestamp
         try:
             _check_stop(stop)
             collection = portal.search(search.params, on_progress, stop)
             total = cases_found = len(collection.rows)
-            for i, row in enumerate(collection.rows):
-                number = row.case_number
-                _check_stop(stop)
-                _tick(on_progress, DOCKET_PHASE_DOWNLOAD, i, total, number)
-                clean = _sanitize(number)
-                folder = dest / f"Case No. {clean}"  # the original engine's case tree
-                case = _CaseInfo(row.location, row.style, row.data_url)
-                if _has_docket_pdf(folder / "Docket"):
-                    present += 1
-                else:
-                    try:
-                        data = portal.print_docket(number)
-                        docket = _save_versioned(folder / "Docket", f"{today} Case No. {clean} Docket.pdf",
-                                                 _DOCKET_PDF_GLOB, data)
-                        if docket is not None:
-                            saved += 1
-                            filings.index_docket(number, case, docket, _VersionedFileStore.digest(data))
-                    except (PortalError, BrowserUnavailableError) as exc:
-                        _log.exception("Docket print failed for case %s", number)
-                        failed += 1
-                        failures.append(DocketPrintFailure(number, str(exc) or type(exc).__name__))
-                # Independent resume: existing dockets never suppress discovery.
-                filings.process(portal, number, folder, on_progress, stop, case)
+            error = None
+            for outcome in self._print_cases(portal, collection.rows, dest, today, index,
+                                             on_progress, stop, on_captcha):
+                case_saved, case_present, case_failures, batch, case_error = outcome
+                saved += case_saved
+                present += case_present
+                failed += len(case_failures)
+                failures.extend(case_failures)
+                filings.results.update(batch.results)
+                filings.issues.extend(batch.issues)
+                filings.pagination_error = filings.pagination_error or batch.pagination_error
+                error = error or case_error
+            if error:
+                raise error
             _tick(on_progress, DOCKET_PHASE_DOWNLOAD, total, total)
             _check_stop(stop)
         except DocketError as exc:
@@ -649,6 +643,107 @@ class ProductionDocketSearcher(DocketSearcher):
             first = filings.issues[0]
             raise IncompleteCollectionError(first.scope or "documents", first.page, first.reason, print_result=result)
         return result
+
+    _CASE_WORKERS = 3
+
+    @staticmethod
+    def _print_case(portal, row, dest, today, index, on_progress, stop, on_captcha, owned=False):
+        filings = _FilingBatch(index)
+        saved = present = 0
+        failures = []
+        error = None
+        try:
+            _check_stop(stop)
+            if owned:
+                portal.connect(on_captcha)
+            _check_stop(stop)
+            number = row.case_number
+            clean = _sanitize(number)
+            folder = dest / f"Case No. {clean}"
+            case = _CaseInfo(row.location, row.style, row.data_url)
+            if _has_docket_pdf(folder / "Docket"):
+                present = 1
+            else:
+                try:
+                    data = portal.print_docket(number)
+                    docket = _save_versioned(folder / "Docket", f"{today} Case No. {clean} Docket.pdf",
+                                             _DOCKET_PDF_GLOB, data)
+                    if docket is not None:
+                        saved = 1
+                        filings.index_docket(number, case, docket, _VersionedFileStore.digest(data))
+                except (PortalError, BrowserUnavailableError) as exc:
+                    _log.exception("Docket print failed for case %s", number)
+                    failures.append(DocketPrintFailure(number, str(exc) or type(exc).__name__))
+            # Independent resume: existing dockets never suppress discovery.
+            filings.process(portal, number, folder, on_progress, stop, case)
+        except BaseException as exc:
+            error = exc
+        finally:
+            if owned:
+                portal.close()
+        return saved, present, failures, filings, error
+
+    def _print_cases(self, portal, rows, dest, today, index, on_progress, stop, on_captcha):
+        factory = getattr(portal, "_case_portal", None)
+        if factory is None:
+            for i, row in enumerate(rows):
+                _check_stop(stop)
+                _tick(on_progress, DOCKET_PHASE_DOWNLOAD, i, len(rows), row.case_number)
+                outcome = self._print_case(portal, row, dest, today, index, on_progress, stop, on_captcha)
+                yield outcome
+                if outcome[-1]:
+                    return
+            return
+
+        cancelled = Event()
+        captcha_lock, progress_lock = Lock(), Lock()
+
+        def stopped():
+            return cancelled.is_set() or bool(stop and stop())
+
+        def progress(tick):
+            if on_progress:
+                with progress_lock:
+                    on_progress(tick)
+
+        def captcha():
+            with captcha_lock:
+                _check_stop(stopped)
+                on_captcha()
+                _check_stop(stopped)
+
+        remaining = iter(rows)
+        with ThreadPoolExecutor(max_workers=self._CASE_WORKERS) as pool:
+            pending = set()
+
+            def submit():
+                if stopped():
+                    return
+                row = next(remaining, None)
+                if row is None:
+                    return
+                pending.add(pool.submit(self._print_case, factory(row), row, dest, today, index,
+                                        progress, stopped, captcha if on_captcha else None, True))
+
+            for _ in range(self._CASE_WORKERS):
+                submit()
+            completed = 0
+            while pending:
+                ready, pending = wait(pending, return_when=FIRST_COMPLETED)
+                for future in ready:
+                    outcome = future.result()
+                    if outcome[-1]:
+                        cancelled.set()
+                    yield outcome
+                    completed += 1
+                if not cancelled.is_set():
+                    try:
+                        _tick(progress, DOCKET_PHASE_DOWNLOAD, completed, len(rows))
+                    except BaseException as exc:
+                        cancelled.set()
+                        yield 0, 0, [], _FilingBatch(index), exc
+                    for _ in ready:
+                        submit()
 
     # ------------------------------------------------------------------ #
     # Private: lookups
@@ -1173,6 +1268,14 @@ class _PlaywrightPortal(_Portal):
         self._rows: dict[str, _ResultRow] = {}
         self._pages_opened = 0
         self._case_settled = True
+        self._owns_page = False
+
+    def _case_portal(self, row):
+        """A worker connects and owns its tab; no Playwright object crosses threads."""
+        portal = _PlaywrightPortal(self._cdp_url, self._delay_range, self._launch_wait_s)
+        portal._rows = {row.case_number: row}
+        portal._owns_page = True
+        return portal
 
     # ------------------------------------------------------------------ #
     # _Portal
@@ -1191,15 +1294,23 @@ class _PlaywrightPortal(_Portal):
             self._browser = self._pw.chromium.connect_over_cdp(self._cdp_url)
             contexts = self._browser.contexts
             self._ctx = contexts[0] if contexts else self._browser.new_context()
-            pages = self._ctx.pages
-            portal_pages = [p for p in pages if "tylertech" in (p.url or "")]  # prefer the portal tab
-            self._page = portal_pages[0] if portal_pages else (pages[0] if pages else self._ctx.new_page())
+            if self._owns_page:
+                self._page = self._ctx.new_page()
+            else:
+                pages = self._ctx.pages
+                portal_pages = [p for p in pages if "tylertech" in (p.url or "")]  # prefer the portal tab
+                self._page = portal_pages[0] if portal_pages else (pages[0] if pages else self._ctx.new_page())
         except Exception as exc:
             self.close()
             raise BrowserUnavailableError(str(exc)) from exc
 
     def close(self) -> None:
         pw, self._pw = self._pw, None
+        if self._owns_page and self._page is not None:
+            try:
+                self._page.close()
+            except Exception:
+                pass
         self._browser = self._ctx = self._page = None
         if pw is not None:
             try:
@@ -1624,7 +1735,7 @@ class _PlaywrightPortal(_Portal):
             return self._pdf_via_cdp(page)
         popup = None
         try:
-            with self._ctx.expect_page(timeout=8_000) as pop_info:
+            with page.expect_popup(timeout=8_000) as pop_info:
                 handle.click()
             popup = pop_info.value
             popup.evaluate(_NEUTER_PRINT_JS)

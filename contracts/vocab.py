@@ -167,6 +167,7 @@ class LogAction(str, Enum):
     RELEVANCE_CHANGE = "relevance_change"
     PRIVILEGE_CHANGE = "privilege_change"
     RULE_AUTHORED = "rule_authored"
+    RULE_AUTHORED_CLICK = "rule_authored_click"
     RULE_MODIFIED = "rule_modified"
     RULE_RETIRED = "rule_retired"
     DOCTYPE_AUTHORED = "doctype_authored"

@@ -225,10 +225,13 @@ class RuleLibrary(ABC):
     @abstractmethod
     def activate(self, session: Session, case_id: int, rule_id: str, actor: str) -> Rule:
         """Promote the current ``DRAFT`` version to ``ACTIVE``; any previously
-        active version of the same rule becomes ``RETIRED``. Logged.
+        active version of the same rule becomes ``RETIRED``. Logged. Versions
+        created by ``RuleAuthoring`` require that service's confirmed,
+        exact-version dry-run prerequisite; calling this method cannot bypass it.
 
         Raises:
-            RuleStateError: The current version is not a draft.
+            RuleStateError: The current version is not a draft, or its
+                click-authoring prerequisite has not been met.
             UnknownRuleError: No such rule.
             CaseNotFoundError: No such case.
             SessionExpiredError: ``session`` is not valid.

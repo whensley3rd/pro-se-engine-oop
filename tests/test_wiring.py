@@ -31,6 +31,7 @@ from contracts import (
     PromotionOverrides,
     ProposalReview,
     Resolution,
+    RuleAuthoring,
     RunStatus,
     ScheduleAbortedError,
     ScheduledRunStatus,
@@ -71,6 +72,27 @@ def test_build_mock_leaves_nothing_none():
     missing = [f.name for f in dataclasses.fields(Services) if getattr(services, f.name) is None]
     assert missing == []
     assert isinstance(services.scheduler, _NotifyingScheduler), "the demo notifies like production will"
+    assert isinstance(services.rule_authoring, RuleAuthoring)
+
+
+def test_entry_point_injects_notifier(monkeypatch):
+    import main
+
+    services = build_mock()
+    received = {}
+
+    class Window:
+        def __init__(self, **kwargs):
+            received.update(kwargs)
+
+        def start(self):
+            received["started"] = True
+
+    monkeypatch.setattr(main, "build_mock", lambda: services)
+    monkeypatch.setattr(main, "MainWindow", Window)
+    main.main(["--mock"])
+    assert received["notifier"] is services.notifier
+    assert received["started"]
 
 
 def test_entry_point_injects_notifier(monkeypatch):
@@ -109,6 +131,7 @@ def test_build_production_wires_all_services(tmp_path: Path):
     assert isinstance(services.mail, MailImporter)
     assert isinstance(services.notifier, Notifier)
     assert isinstance(services.classifier, Classifier)
+    assert isinstance(services.rule_authoring, RuleAuthoring)
     assert isinstance(services.review, ProposalReview)
     assert isinstance(services.scheduler, DocketScheduler)
     assert isinstance(services.forms, FormsDownloader)

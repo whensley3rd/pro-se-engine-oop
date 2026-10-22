@@ -225,6 +225,14 @@ from contracts.schedule import (
     ScheduleSettings,
     ScheduleState,
 )
+from contracts.rule_authoring import (
+    ClickRuleDraft,
+    ClickTarget,
+    ExtractorSelfTest,
+    PdfRulePage,
+    RuleAuthoring,
+    RuleAuthoringError,
+)
 from contracts.rules import (
     MAX_REQUIRED_TERMS,
     MIN_REQUIRED_TERMS,
@@ -259,6 +267,12 @@ from contracts.vocab import (
 )
 
 __all__ = [
+    "ClickRuleDraft",
+    "ClickTarget",
+    "ExtractorSelfTest",
+    "PdfRulePage",
+    "RuleAuthoring",
+    "RuleAuthoringError",
     # errors
     "AppError",
     "StorageError",
