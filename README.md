@@ -9,12 +9,48 @@ The app is a Tk window with login, a shared case picker and one tab per
 subsystem: intake (Phase 1), normalize (Phase 0), classify (Phase 3, with
 the pause dialog), review (promotion, inventory, decision log), docket
 searches, mail import, the docket schedule, court-form downloads and the
-setup checks. Every tab runs against contract-complete mocks
+setup checks, plus SMTP notification settings and test delivery and a shared
+case-settings editor. Every tab runs against contract-complete mocks
 (`python main.py --mock`). All tabs also have production implementations
 wired in `python main.py`, including classification and review, scheduling,
 forms and setup diagnostics. Scheduled docket changes use the notifier.
 The production catalog loads its starter registry and vocabulary from
 `data/`; setup diagnostics read the application log selected by `--log`.
+
+## Catalog spec-gate confirmation (#47)
+
+The catalog port in `2876671` preserves the following owner decisions.
+Reference provenance is recorded in `REQUIREMENTS.md` (L07, L08, L15, L17);
+the reference commits were not independently accessible during this check.
+`tests/test_catalog_spec_gate.py` checks the shipped OOP data and behavior:
+
+- Reference `9ca5d3f` / `840b1ca`, owner decisions 2026-10-04:
+  `text_doc` is active (`text_export` is deprecated);
+  `scheduled_for` and `proceeding_date` are event-date bases; party values
+  are lower_snake_case and `party_ref` comparisons are case-insensitive.
+  `.msg` routes to `native_export`; its seed definition now says so too.
+- `direction` belongs in each applicable type's `fields` as `kind: enum`
+  with that type's `enum_values`, not in a global vocabulary dimension.
+  The loader supports this; none of the four approved starter types needs
+  direction. No correspondence registry types are invented by this check.
+- `motion_filed` requires `filed_stamp_anchor`; `motion_draft.author` is
+  optional and `motion_draft.motion_type` uses
+  `enum_ref: motion_filed.motion_type`. The draft requires `draft_marker`.
+- `Doc_Inventory` (`catalog_inventory` in SQLite) and `DocRecord` carry
+  `parent_doc_id`. The default confidence threshold is **0.85**.
+- Blank forms are excluded from the catalog (reference-only downloads);
+  `public_record` and `discovery_production` are folded into content-based
+  types, `case_event` is dropped, and W-2 type authoring is deferred to the
+  human pause. These are not additional seed types.
+- Reference `c30bafc` drafted **15 `issue_tag`** and **10 `custodian`**
+  values from the ledger's event sheets. Those counts are present in the
+  OOP seed. It has **142 data rows**, plus the header, matching the
+  reference baseline reported at `840b1ca`; this is not 142 registry types.
+
+Owner decision 2026-08-15 (`f3096e4`): the first run uses the **730-file
+all-PDF tree (728 PDF, 2 CSV)**. The **4,284-file organized tree** is a
+second batch with its own `batch_id`. These are recorded corpus counts,
+not a measurement or a claim that either tree has been processed here.
 
 ## Layout
 
@@ -37,7 +73,7 @@ contracts/            The Contract. ABCs, frozen dataclasses, exceptions. One mo
 src/
   ui/                 The Shell. Layout, events, state. No business logic.
     main_window.py    MainWindow(authenticator, cases, intake, normalizer=, classifier=, ..., setup=).start()
-    screens/          One module per tab (intake, normalize, classify, review, docket, mail, schedule, forms, setup) + shared base
+    screens/          One module per tab (intake, normalize, classify, review, docket, mail, schedule, forms, setup, notify, settings) + shared base
     pause_dialog.py   The classifier pause: payload in SCANNER section 3 order; Skip / Reload / Abort only
     widgets.py        Table, Field and the display formatters shared by screens and dialogs
     errors.py         The only exception -> human text table
@@ -83,6 +119,32 @@ Requires Python 3.11+ with `tkinter` (included in the standard installers)
 and `pymupdf` (`pip install -e .`), which file intake uses for the OCR
 quality gate. `pytest` is the only dev dependency.
 
+## Notification settings
+
+Open **Notifications** after logging in; no case selection is required. Enter
+the SMTP host, port, user and comma-separated recipients, then **Save settings**.
+The password is stored encrypted using `PRO_SE_ENGINE_MASTER_KEY`; set this
+environment variable before launching production mode. A blank password keeps
+the stored value; **Clear stored password** removes it when saved. Only whether
+a password is stored is shown, never the saved password itself.
+
+**Send test** uses the saved settings and displays any delivery error. Scheduled
+notification failures are logged without failing a completed search batch.
+
+## Case settings
+
+Select or create a case, then open **Case settings**. Enter all eight template
+variables using display-order names (first name, then last name). Blank fields
+show examples only; placeholders are never saved as case data. Classification
+cannot start while any required variable is empty or whitespace.
+
+The same tab edits the confidence threshold (0–1), three non-negative OCR text
+thresholds, the first-pages OCR window (at least 1), and the original and working
+ledger paths. **Save settings** persists through the case registry; **Reload
+settings** discards unsaved edits. Changing cases loads that case's saved values.
+Saving leaves the configured workspace path unchanged. Ledger paths are stored
+as settings only; this editor does not open, copy or modify either workbook.
+
 ## Docket searches and downloads
 
 1. Log in and open **Docket**. At the top, select an existing **Workspace**, or
@@ -102,31 +164,38 @@ quality gate. `pytest` is the only dev dependency.
    search**. Solve any CAPTCHA in Chrome when prompted. The completed run
    opens under **Runs**; cases and detected changes have their own panes.
 5. Choose a **Downloads folder** with **Browse...**, then click **Download
-   dockets + case files**. Docket PDFs keep their location under
-   `Cases/CaseNo<case number>/`. Original filings and attachments go in its
-   `CaseFiles/` directory, retaining their original formats. Attorney searches
-   collect case numbers automatically from the saved bar number.
+   dockets + case files**. Each case is saved under
+   `<destination>/Case No. <case number>/`: docket PDFs in `Docket/`, original
+   filings and attachments in `Case Events/` or `Hearings/Notices & Orders/`,
+   retaining their original formats. `Case File Index.csv` is at the destination
+   root. Attorney searches collect case numbers automatically from the saved bar
+   number.
 
 Existing docket PDFs skip printing while filings are always checked. The
 per-case `.prose-case-files.json` manifest records document identity, original
 and saved names, size and SHA-256. Reruns verify existing downloads, discover
 new links and retry missing/failed/corrupt files without overwriting user files.
-Names include an identity hash to distinguish identical displayed filenames.
+Names use event dates and descriptions when available; collisions get a ` vNN`
+suffix without overwriting existing files.
 Deleting a docket PDF permits a reprint independently of filing downloads.
 
 Searches and downloads run through the background DocketWorker. Tk handles
 progress, CAPTCHA prompts and completion; **Cancel**, logout and window closing
 request cooperative cancellation and preserve completed files. An in-flight
 browser operation must return before its next stop check. Scheduled portal
-actions are blocked while the Docket job owns the browser.
+actions are blocked while the Docket job owns the browser. While a scheduled
+run is active, Docket search/download, browser-open and search-deletion actions
+are blocked too, including while the CAPTCHA prompt is open.
 
 Results show separate docket and filing counts, including verified files,
 unavailable/restricted files and failures. Incomplete discovery/pagination
 retains partial files and cannot report an unqualified successful collection.
-Current live portal verification is pending: Computer Use could not reliably
-identify the open Chrome URL. The adapter uses document controls documented in
-the legacy scraper; unsupported paging or missing stable identity is reported
-as incomplete. See [the implementation handoff](docs/docket-case-files.md).
+The owner has reported successful original downloads in
+[issue #12](https://github.com/henslewm/pro-se-engine-oop/issues/12#issuecomment-6298072596);
+full live acceptance remains pending. Automated browser tests use synthetic
+markup, not live-verified selectors. Unsupported paging or missing stable
+identity is reported as incomplete. See
+[the implementation handoff](docs/docket-case-files.md).
 
 Filing dates are optional for attorney, case-number and party-name searches.
 Either bound can be supplied alone; the **Filing date range** mode needs at
@@ -143,6 +212,32 @@ unverified. The portal fields are
 Chrome, run and download actions stay visible as the window resizes; the
 new-search form and wide result tables scroll independently. Mock mode
 simulates Chrome and the portal instead of launching a browser.
+
+## Gmail mail import setup
+
+`sample.credentials.json` shows the shape of an OAuth client file, using
+placeholders only. It cannot authenticate. Create and download a real client
+file from Google Cloud Console instead:
+
+1. Create or select a Google Cloud project, then enable the **Gmail API**.
+2. Configure the OAuth consent screen (Google Auth Platform): enter the app
+   name and support email, choose the intended audience, and add
+   `https://www.googleapis.com/auth/gmail.readonly` under **Data Access**.
+   While the app is in testing, add each account under **Test users**.
+3. Under **Clients**, create an OAuth client with application type **Desktop
+   app**. Download its JSON file. Google supplies the `client_id`,
+   `client_secret`, `project_id`, auth/token URLs, certificate URL and local
+   redirect URI; do not copy values from the sample or commit the downloaded
+   file.
+4. In the Mail tab, choose the downloaded OAuth client file and click
+   **Connect**. The app stores its cached token separately, under the default
+   user configuration directory or the path supplied with `--mail-token`.
+   Never commit either the client file or the cached token.
+
+Google's verification requirements for public apps using Gmail read-only
+access depend on Google's current policies and this app's configuration; they
+have not been verified here. Check the current Google Cloud Console guidance
+before distributing a shared OAuth client.
 
 ## How the pattern works
 

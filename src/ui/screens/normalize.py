@@ -89,7 +89,8 @@ class NormalizeScreen(Screen):
         self._report.configure(text=self._format_report(report))
         self._status(
             f"Normalized: {report.files_copied} copied, {report.files_converted} converted, "
-            f"{report.files_ocred} OCRed, {report.files_skipped} skipped, {report.files_unsupported} unsupported, "
+            f"{report.files_ocred} OCRed, {report.files_passed_through} kept as-is, {report.files_skipped} skipped, "
+            f"{report.files_unsupported} unsupported, "
             f"{len(report.failed_sources)} failed."
         )
         self._refresh_manifest()
@@ -113,7 +114,8 @@ class NormalizeScreen(Screen):
         failed = f"  Failed: {', '.join(r.failed_sources)}" if r.failed_sources else ""
         return (
             f"Run finished {fmt_dt(r.finished_at)}: {r.files_copied} copied, {r.archives_extracted} archive(s) extracted, "
-            f"{r.files_converted} converted, {r.files_ocred} OCRed, {r.files_skipped} skipped, "
+            f"{r.files_converted} converted, {r.files_ocred} OCRed, "
+            f"{r.files_passed_through} office/e-mail file(s) kept as-is, {r.files_skipped} skipped, "
             f"{r.files_unsupported} unsupported.  "
             f"Output: {r.normalized_root}{failed}"
         )

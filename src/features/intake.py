@@ -20,6 +20,7 @@ from contracts import (
     INTAKE_PHASE_HASH,
     INTAKE_PHASE_OCR_GATE,
     INTAKE_PHASE_WALK,
+    PASS_THROUGH_EXTENSIONS,
     CaseRegistry,
     CaseSettings,
     FileIntake,
@@ -44,11 +45,11 @@ _QUEUED_MEDIA = (Medium.PDF_TEXT, Medium.PDF_SCANNED, Medium.TEXT_DOC)
 _OCR_PROBLEM_STATUSES = (OcrQualityStatus.EMPTY_TEXT, OcrQualityStatus.OCR_ERROR)
 
 _EXTENSION_MEDIA: dict[str, Medium] = {
-    **dict.fromkeys((".txt", ".md", ".rtf", ".doc", ".docx"), Medium.TEXT_DOC),
+    **dict.fromkeys((".txt", ".md", ".rtf", ".doc", *PASS_THROUGH_EXTENSIONS), Medium.TEXT_DOC),
     **dict.fromkeys((".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic"), Medium.IMAGE),
     **dict.fromkeys((".mp4", ".mov", ".avi", ".mkv", ".m4v", ".wmv"), Medium.VIDEO),
     **dict.fromkeys((".mp3", ".m4a", ".wav", ".aac", ".ogg", ".amr", ".flac"), Medium.AUDIO),
-    **dict.fromkeys((".csv", ".vcf", ".ics", ".eml", ".msg", ".json"), Medium.NATIVE_EXPORT),
+    **dict.fromkeys((".csv", ".vcf", ".ics", ".msg", ".json"), Medium.NATIVE_EXPORT),
 }
 _PDF_MAGIC = b"%PDF"
 _PDF_TEXT_MARKER = b"/Font"          # fallback text/scanned signal when the PDF cannot be parsed
