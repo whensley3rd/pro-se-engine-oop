@@ -9,6 +9,7 @@ from src.ui.screens.forms import FormsScreen
 from src.ui.screens.intake import IntakeScreen
 from src.ui.screens.mail import MailScreen
 from src.ui.screens.normalize import NormalizeScreen
+from src.ui.screens.notify import NotifyScreen
 from src.ui.screens.review import ReviewScreen
 from src.ui.screens.schedule import ScheduleScreen
 from src.ui.screens.settings import SettingsScreen
@@ -19,6 +20,7 @@ __all__ = [
     "Shell",
     "IntakeScreen",
     "NormalizeScreen",
+    "NotifyScreen",
     "ClassifyScreen",
     "ReviewScreen",
     "DocketScreen",

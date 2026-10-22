@@ -31,6 +31,7 @@ from contracts import (
     IncompleteCollectionError,
     Medium,
     MissingTemplateVariablesError,
+    NotificationSettings,
     OcrQualityStatus,
     PausePayload,
     PauseReason,
@@ -62,6 +63,8 @@ from src.testing.mocks import (
     MockMailbox,
     MockMailImporter,
     MockNormalizer,
+    MockNotifier,
+    MockOutbox,
     MockPortal,
     MockSetupChecker,
     build_mock_catalog,
@@ -140,6 +143,7 @@ def harness(tmp_path: Path) -> Harness:
             scheduler=MockDocketScheduler(auth, cases, docket, clock),
             forms=MockFormsDownloader(auth, cases, site),
             setup=MockSetupChecker(env),
+            notifier=MockNotifier(auth, MockOutbox()),
         )
     except tk.TclError as exc:  # no display
         pytest.skip(f"Tk unavailable: {exc}")
@@ -190,7 +194,8 @@ def test_login_logout_flow(window):
     _login(window)
     assert "Welcome" in window._status.get()
     assert [window._tabs.tab(t, "text") for t in window._tabs.tabs()] == [
-        "Intake", "Normalize", "Classify", "Review", "Docket", "Mail", "Schedule", "Forms", "Setup", "Case settings",
+        "Intake", "Normalize", "Classify", "Review", "Docket", "Mail", "Schedule", "Forms", "Setup", "Notifications",
+        "Case settings",
     ]
     window._on_logout()
     assert window._session is None
@@ -221,6 +226,90 @@ def test_bad_login_stays_on_login_screen(window):
     window._on_login()
     assert window._session is None
     assert "incorrect" in window._status.get()
+
+
+def test_notification_settings_save_keep_clear_and_test_without_a_case(window, monkeypatch):
+    _login(window)
+    assert window.case_id is None
+    screen = window._notify_screen
+    notifier = screen._notifier
+    calls = []
+    configure = notifier.configure
+
+    def record(session, settings, **kwargs):
+        calls.append(kwargs.get("password"))
+        return configure(session, settings, **kwargs)
+
+    monkeypatch.setattr(notifier, "configure", record)
+    screen._host.set("smtp.example.com")
+    screen._port.set("465")
+    screen._user.set("me@example.com")
+    screen._recipients.set("one@example.com, two@example.com")
+    screen._password.set(" test password ")
+    assert screen._password.entry.cget("show") == "*"
+    screen._on_configure()
+    assert calls == [" test password "]
+    assert notifier.settings(window.session) == NotificationSettings(
+        smtp_host="smtp.example.com", smtp_port=465, smtp_user="me@example.com",
+        recipients=("one@example.com", "two@example.com"), has_password=True,
+    )
+    assert screen._password.entry.get() == ""
+    assert screen._has_password.cget("text") == "Password stored."
+    screen.refresh()
+    assert screen._password.entry.get() == ""
+    screen._on_configure()
+    assert calls == [" test password ", None]
+    assert notifier.settings(window.session).has_password
+    screen._on_send_test()
+    assert "Test notification sent to one@example.com, two@example.com" in window._status.get()
+    assert len(notifier._outbox.sent) == 1
+    screen._clear_password.set(True)
+    screen._on_configure()
+    assert calls[-1] == ""
+    assert not notifier.settings(window.session).has_password
+    assert screen._has_password.cget("text") == "No password stored."
+
+
+@pytest.mark.parametrize("failure", ["not_configured", "delivery", "master_key"])
+def test_notification_test_errors_are_displayed(window, failure):
+    _login(window)
+    screen = window._notify_screen
+    notifier = screen._notifier
+    if failure != "not_configured":
+        notifier.configure(
+            window.session, NotificationSettings(smtp_user="me@example.com", recipients=("me@example.com",)),
+            "test-only",
+        )
+    if failure == "delivery":
+        notifier._outbox.offline = True
+    elif failure == "master_key":
+        notifier._outbox.master_key_present = False
+    screen._on_send_test()
+    fragment = {"not_configured": "SMTP", "delivery": "could not be delivered", "master_key": "master key"}[failure]
+    assert fragment in window._status.get()
+    assert notifier._outbox.sent == []
+
+
+@pytest.mark.parametrize("port,recipients", [("invalid", "me@example.com"), ("0", "me@example.com"), ("587", "invalid")])
+def test_invalid_notification_settings_are_not_saved(window, port, recipients):
+    _login(window)
+    screen = window._notify_screen
+    before = screen._notifier.settings(window.session)
+    screen._port.set(port)
+    screen._recipients.set(recipients)
+    screen._on_configure()
+    assert screen._notifier.settings(window.session) == before
+    assert "saved" not in window._status.get()
+
+
+def test_notification_save_missing_key_clears_password_and_displays_error(window):
+    _login(window)
+    screen = window._notify_screen
+    screen._notifier._outbox.master_key_present = False
+    screen._password.set("test-only")
+    screen._on_configure()
+    assert "master key" in window._status.get()
+    assert screen._password.entry.get() == ""
 
 
 def test_selecting_a_tab_refreshes_it_once(window):

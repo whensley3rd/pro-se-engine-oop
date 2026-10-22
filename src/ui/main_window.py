@@ -28,6 +28,7 @@ from contracts import (
     FormsDownloader,
     MailImporter,
     Normalizer,
+    Notifier,
     ProposalReview,
     Session,
     SessionExpiredError,
@@ -43,6 +44,7 @@ from src.ui.screens import (
     IntakeScreen,
     MailScreen,
     NormalizeScreen,
+    NotifyScreen,
     ReviewScreen,
     ScheduleScreen,
     Screen,
@@ -58,7 +60,7 @@ class MainWindow:
         authenticator: Any ``UserAuthenticator`` implementation.
         cases: Any ``CaseRegistry`` implementation.
         intake: Any ``FileIntake`` implementation.
-        normalizer, classifier, review, docket, mail, scheduler, forms, setup:
+        normalizer, classifier, review, docket, mail, scheduler, forms, setup, notifier:
             Optional services; a tab appears for each one supplied.
         title: Window title.
         session: Start signed in with this session instead of showing the
@@ -81,6 +83,7 @@ class MainWindow:
         title: str = "Pro Se Engine",
         docket_worker: DocketWorker | None = None,
         session: Session | None = None,
+        notifier: Notifier | None = None,
     ) -> None:
         self._auth = authenticator
         self._cases = cases
@@ -96,6 +99,7 @@ class MainWindow:
             "scheduler": scheduler,
             "forms": forms,
             "setup": setup,
+            "notifier": notifier,
         }
         self._session: Session | None = None
         self._case_id: int | None = None
@@ -242,6 +246,7 @@ class MainWindow:
         self._schedule_screen = self._optional(ScheduleScreen, "scheduler")
         self._forms_screen = self._optional(FormsScreen, "forms")
         self._setup_screen = self._optional(SetupScreen, "setup")
+        self._notify_screen = self._optional(NotifyScreen, "notifier")
         self._settings_screen = self._add_screen(SettingsScreen(self._tabs, self, self._cases))
 
     def _optional(self, screen_type: type, key: str) -> Screen | None:

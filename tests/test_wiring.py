@@ -73,6 +73,26 @@ def test_build_mock_leaves_nothing_none():
     assert isinstance(services.scheduler, _NotifyingScheduler), "the demo notifies like production will"
 
 
+def test_entry_point_injects_notifier(monkeypatch):
+    import main
+
+    services = build_mock()
+    received = {}
+
+    class Window:
+        def __init__(self, **kwargs):
+            received.update(kwargs)
+
+        def start(self):
+            received["started"] = True
+
+    monkeypatch.setattr(main, "build_mock", lambda: services)
+    monkeypatch.setattr(main, "MainWindow", Window)
+    main.main(["--mock"])
+    assert received["notifier"] is services.notifier
+    assert received["started"]
+
+
 def _production(tmp_path: Path) -> Services:
     return build_production(
         tmp_path / "app.db",
@@ -277,14 +297,17 @@ def test_production_window_shows_all_tabs(tmp_path: Path):
             scheduler=services.scheduler,
             forms=services.forms,
             setup=services.setup,
+            notifier=services.notifier,
         )
     except tk.TclError as exc:  # no display
         pytest.skip(f"Tk unavailable: {exc}")
     try:
         win._root.withdraw()
         assert [win._tabs.tab(t, "text") for t in win._tabs.tabs()] == [
-            "Intake", "Normalize", "Classify", "Review", "Docket", "Mail", "Schedule", "Forms", "Setup", "Case settings",
+            "Intake", "Normalize", "Classify", "Review", "Docket", "Mail", "Schedule", "Forms", "Setup", "Notifications",
+            "Case settings",
         ]
+        assert win._notify_screen._notifier is services.notifier
     finally:
         win.destroy()
 

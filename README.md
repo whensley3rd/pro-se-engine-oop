@@ -9,8 +9,8 @@ The app is a Tk window with login, a shared case picker and one tab per
 subsystem: intake (Phase 1), normalize (Phase 0), classify (Phase 3, with
 the pause dialog), review (promotion, inventory, decision log), docket
 searches, mail import, the docket schedule, court-form downloads and the
-setup checks, plus a shared case-settings editor. Every tab runs against
-contract-complete mocks
+setup checks, plus SMTP notification settings and test delivery and a shared
+case-settings editor. Every tab runs against contract-complete mocks
 (`python main.py --mock`). All tabs also have production implementations
 wired in `python main.py`, including classification and review, scheduling,
 forms and setup diagnostics. Scheduled docket changes use the notifier.
@@ -73,7 +73,7 @@ contracts/            The Contract. ABCs, frozen dataclasses, exceptions. One mo
 src/
   ui/                 The Shell. Layout, events, state. No business logic.
     main_window.py    MainWindow(authenticator, cases, intake, normalizer=, classifier=, ..., setup=).start()
-    screens/          One module per tab (intake, normalize, classify, review, docket, mail, schedule, forms, setup, settings) + shared base
+    screens/          One module per tab (intake, normalize, classify, review, docket, mail, schedule, forms, setup, notify, settings) + shared base
     pause_dialog.py   The classifier pause: payload in SCANNER section 3 order; Skip / Reload / Abort only
     widgets.py        Table, Field and the display formatters shared by screens and dialogs
     errors.py         The only exception -> human text table
@@ -118,6 +118,18 @@ python tools/validate_boundaries.py
 Requires Python 3.11+ with `tkinter` (included in the standard installers)
 and `pymupdf` (`pip install -e .`), which file intake uses for the OCR
 quality gate. `pytest` is the only dev dependency.
+
+## Notification settings
+
+Open **Notifications** after logging in; no case selection is required. Enter
+the SMTP host, port, user and comma-separated recipients, then **Save settings**.
+The password is stored encrypted using `PRO_SE_ENGINE_MASTER_KEY`; set this
+environment variable before launching production mode. A blank password keeps
+the stored value; **Clear stored password** removes it when saved. Only whether
+a password is stored is shown, never the saved password itself.
+
+**Send test** uses the saved settings and displays any delivery error. Scheduled
+notification failures are logged without failing a completed search batch.
 
 ## Case settings
 
