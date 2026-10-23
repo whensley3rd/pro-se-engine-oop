@@ -31,7 +31,7 @@ def test_merged_branch_with_nothing_unique_is_removable(tmp_path):
     work = make_repo(tmp_path)
     git(work, "branch", "feature/done")
     ok, reason = cm.verdict("feature/done", str(work), str(work),
-                            lambda b, r: [{"number": 1, "state": "MERGED"}])
+                            lambda b, r: [{"number": 1, "state": "MERGED"}], lambda r: set())
     assert ok, reason
 
 
@@ -41,7 +41,7 @@ def test_open_closed_or_missing_pr_keeps_branch(tmp_path):
     for prs, why in (([{"number": 1, "state": "OPEN"}], "open PR"),
                      ([{"number": 1, "state": "CLOSED"}], "PR closed unmerged"),
                      ([], "no PR"), (None, "gh could not list PRs")):
-        ok, reason = cm.verdict("feature/x", str(work), str(work), lambda b, r, p=prs: p)
+        ok, reason = cm.verdict("feature/x", str(work), str(work), lambda b, r, p=prs: p, lambda r: set())
         assert (ok, reason) == (False, why)
 
 
@@ -53,5 +53,30 @@ def test_unique_commit_keeps_merged_branch(tmp_path):
     git(work, "commit", "-m", "unique")
     git(work, "checkout", "main")
     ok, reason = cm.verdict("feature/y", str(work), str(work),
-                            lambda b, r: [{"number": 2, "state": "MERGED"}])
+                            lambda b, r: [{"number": 2, "state": "MERGED"}], lambda r: set())
+    assert (ok, reason) == (False, "unique unmerged commits")
+
+
+def test_active_session_or_unreadable_registry_keeps_branch(tmp_path):
+    work = make_repo(tmp_path)
+    git(work, "branch", "feature/z")
+    merged = lambda b, r: [{"number": 3, "state": "MERGED"}]  # noqa: E731
+    assert cm.verdict("feature/z", str(work), str(work), merged,
+                      lambda r: {"feature/z"}) == (False, "owned by an active session")
+    assert cm.verdict("feature/z", str(work), str(work), merged,
+                      lambda r: None) == (False, "session registry unreadable")
+
+
+def test_remote_only_commit_keeps_branch(tmp_path):
+    work = make_repo(tmp_path)
+    git(work, "checkout", "-b", "feature/w")
+    git(work, "push", "origin", "feature/w")
+    (work / "c.txt").write_text("c")
+    git(work, "add", ".")
+    git(work, "commit", "-m", "remote only")
+    git(work, "push", "origin", "feature/w")
+    git(work, "reset", "--hard", "HEAD~1")  # local branch is behind the remote
+    git(work, "checkout", "main")
+    ok, reason = cm.verdict("feature/w", str(work), str(work),
+                            lambda b, r: [{"number": 4, "state": "MERGED"}], lambda r: set())
     assert (ok, reason) == (False, "unique unmerged commits")

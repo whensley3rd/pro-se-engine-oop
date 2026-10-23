@@ -43,7 +43,19 @@ def pr_states(branch, root):
     return json.loads(out or "[]") if code == 0 else None
 
 
-def verdict(branch, root, main_path, prs_of=pr_states):
+def active_branches(root):
+    """Branches owned by a registered session that is neither closed nor stale; None if unknown."""
+    code, out = run([sys.executable, "tools/session_coordination.py", "status"], root)
+    if code != 0:
+        return None
+    try:
+        sessions = json.loads(out).get("sessions", [])
+    except ValueError:
+        return None
+    return {s["branch"] for s in sessions if not s["closed"] and not s["stale"]}
+
+
+def verdict(branch, root, main_path, prs_of=pr_states, active_of=active_branches):
     """Return (ok, reason) for removing `branch`."""
     prs = prs_of(branch, root)
     if prs is None:
@@ -54,9 +66,17 @@ def verdict(branch, root, main_path, prs_of=pr_states):
         return False, "open PR"
     if not any(p["state"] == "MERGED" for p in prs):
         return False, "PR closed unmerged"
-    code, out = run(["git", "cherry", "origin/main", branch], root)
-    if code != 0 or any(line.startswith("+") for line in out.splitlines()):
-        return False, "unique unmerged commits"
+    active = active_of(root)
+    if active is None:
+        return False, "session registry unreadable"
+    if branch in active:
+        return False, "owned by an active session"
+    for ref in (branch, f"origin/{branch}"):
+        code, out = run(["git", "cherry", "origin/main", ref], root)
+        if ref != branch and code != 0:
+            continue  # no remote branch to protect
+        if code != 0 or any(line.startswith("+") for line in out.splitlines()):
+            return False, "unique unmerged commits"
     wt = worktrees(root).get(branch)
     if wt and wt != main_path:
         _, dirty = run(["git", "status", "--porcelain", "--ignored"], wt)
@@ -90,7 +110,11 @@ def main(argv=None):
         wt = worktrees(root).get(branch)
         if wt:
             run(["git", "worktree", "remove", wt], root)
-        run(["git", "branch", "-d", branch], root)
+        code, _ = run(["git", "branch", "-d", branch], root)
+        if code != 0:
+            kept += 1
+            print(f"keep   {branch}: git branch -d refused")
+            continue
         run(["git", "push", "origin", "--delete", branch], root)
         print(f"removed {branch}")
     return 1 if kept else 0
