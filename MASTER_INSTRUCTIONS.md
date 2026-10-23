@@ -59,6 +59,7 @@ Before ending a meaningful session:
 
 Owner direction, 2026-10-21: branches are not retained forever. Use one `feature/*` branch per task, made from current `main`, and delete it after its PR merges. Follow-up work gets a new branch from the latest `main`.
 
+- `python tools/cleanup_merged.py` applies every check below to each local `feature/*` branch and prints what it would remove; `--apply` removes the worktree, the local branch and the `origin` branch for those that pass and keeps (and reports) the rest. Run it at closeout.
 - Decide "merged" from the PR (`gh pr view <n> --json state,mergedAt`), not from `git branch --merged`; rebase merges rewrite SHAs.
 - Before deleting a branch, confirm it has no open PR (deleting a PR's head branch closes the PR), no unique unmerged commits (`git cherry origin/main <branch>`) and no worktree. Remove its worktree first, then `git branch -d` and `git push origin --delete`.
 - Close out once the PR is verified merged: remove the task's worktree and then delete the branch, locally and on `origin`. Only the session that owns the worktree does this, or the integrator after the owning session has finished; never remove a worktree an active session is using. A worktree left behind keeps its merged branch undeletable (`git branch -d` refuses a checked-out branch).
