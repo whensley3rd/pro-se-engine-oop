@@ -43,16 +43,29 @@ def pr_states(branch, root):
     return json.loads(out or "[]") if code == 0 else None
 
 
+def protected_branches(sessions):
+    """Branches of every registered session that is not closed; a stale one is protected too,
+    because the coordinator keeps it open until `recover` proves the old process stopped."""
+    return {s["branch"] for s in sessions if not s["closed"]}
+
+
 def active_branches(root):
-    """Branches owned by a registered session that is neither closed nor stale; None if unknown."""
+    """Branches owned by an unclosed registered session; None if the registry is unreadable."""
     code, out = run([sys.executable, "tools/session_coordination.py", "status"], root)
     if code != 0:
         return None
     try:
-        sessions = json.loads(out).get("sessions", [])
-    except ValueError:
+        return protected_branches(json.loads(out).get("sessions", []))
+    except (ValueError, KeyError, TypeError):
         return None
-    return {s["branch"] for s in sessions if not s["closed"] and not s["stale"]}
+
+
+def remote_head(branch, root):
+    """SHA of origin's `branch`, "" when origin has no such branch, None when origin is unreachable."""
+    code, out = run(["git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}"], root)
+    if code != 0:
+        return None
+    return out.split()[0] if out else ""
 
 
 def verdict(branch, root, main_path, prs_of=pr_states, active_of=active_branches):
@@ -71,10 +84,18 @@ def verdict(branch, root, main_path, prs_of=pr_states, active_of=active_branches
         return False, "session registry unreadable"
     if branch in active:
         return False, "owned by an active session"
-    for ref in (branch, f"origin/{branch}"):
+    remote = remote_head(branch, root)
+    if remote is None:
+        return False, "origin unreachable"
+    refs = [branch]
+    if remote:
+        code, _ = run(["git", "fetch", "origin",
+                       f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], root)
+        if code != 0:
+            return False, "could not fetch the origin branch"
+        refs.append(f"origin/{branch}")
+    for ref in refs:
         code, out = run(["git", "cherry", "origin/main", ref], root)
-        if ref != branch and code != 0:
-            continue  # no remote branch to protect
         if code != 0 or any(line.startswith("+") for line in out.splitlines()):
             return False, "unique unmerged commits"
     wt = worktrees(root).get(branch)
@@ -93,7 +114,10 @@ def main(argv=None):
     ap.add_argument("--root", default=".", help="any checkout of the repository")
     args = ap.parse_args(argv)
     root = args.root
-    run(["git", "fetch", "origin"], root)
+    code, _ = run(["git", "fetch", "origin"], root)
+    if code != 0:
+        print("refused: git fetch origin failed, remote state is unknown")
+        return 1
     _, main_path = run(["git", "rev-parse", "--show-toplevel"], root)
     _, branches = run(["git", "for-each-ref", "--format=%(refname:short)",
                        f"refs/heads/{PREFIX}"], root)
@@ -115,7 +139,16 @@ def main(argv=None):
             kept += 1
             print(f"keep   {branch}: git branch -d refused")
             continue
-        run(["git", "push", "origin", "--delete", branch], root)
+        inspected = remote_head(branch, root)
+        if inspected:
+            _, fetched = run(["git", "rev-parse", f"origin/{branch}"], root)
+            code = 1 if fetched != inspected else run(
+                ["git", "push", f"--force-with-lease=refs/heads/{branch}:{inspected}",
+                 "origin", f":refs/heads/{branch}"], root)[0]
+            if code != 0:
+                kept += 1
+                print(f"keep   {branch}: origin branch changed or could not be deleted")
+                continue
         print(f"removed {branch}")
     return 1 if kept else 0
 

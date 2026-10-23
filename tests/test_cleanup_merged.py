@@ -80,3 +80,32 @@ def test_remote_only_commit_keeps_branch(tmp_path):
     ok, reason = cm.verdict("feature/w", str(work), str(work),
                             lambda b, r: [{"number": 4, "state": "MERGED"}], lambda r: set())
     assert (ok, reason) == (False, "unique unmerged commits")
+
+
+def test_stale_unclosed_session_still_protects_its_branch():
+    sessions = [{"branch": "feature/a", "closed": 0, "stale": True},
+                {"branch": "feature/b", "closed": 1, "stale": True},
+                {"branch": "feature/c", "closed": 0, "stale": False}]
+    assert cm.protected_branches(sessions) == {"feature/a", "feature/c"}
+
+
+def test_remote_head_reports_sha_absence_and_unreachable_origin(tmp_path):
+    work = make_repo(tmp_path)
+    git(work, "checkout", "-b", "feature/r")
+    git(work, "push", "origin", "feature/r")
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=work, capture_output=True,
+                         text=True, check=True).stdout.strip()
+    assert cm.remote_head("feature/r", str(work)) == sha
+    assert cm.remote_head("feature/none", str(work)) == ""
+    git(work, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    assert cm.remote_head("feature/r", str(work)) is None
+    ok, reason = cm.verdict("feature/r", str(work), str(work),
+                            lambda b, r: [{"number": 5, "state": "MERGED"}], lambda r: set())
+    assert (ok, reason) == (False, "origin unreachable")
+
+
+def test_failed_fetch_refuses_the_whole_run(tmp_path, capsys):
+    work = make_repo(tmp_path)
+    git(work, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    assert cm.main(["--root", str(work), "--apply"]) == 1
+    assert "refused" in capsys.readouterr().out
