@@ -1,0 +1,62 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+
+# Office lock files
+~$*
+
+# Claude Code local state
+.claude/local/
+.claude/cache/
+.claude/*.lock
+
+# Sensitive
+*.priv
+*.secret
+.env
+.env.*
+credentials.json
+gmail_token.json
+token.json
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Virtualenvs (both common names)
+venv/
+.venv/
+env/
+.env/
+
+# Logs
+*.log
+debug.log
+
+# Temp + archived run data
+*.tmp
+old/runs/
+
+# Stray nested clone (legacy)
+pro-se-litigation-engine/
+
+# Packaging build output
+build/
+dist/
+
+# Case data guardrail — real case artifacts must never be committed.
+# Only allow template/placeholder files under cases/.
+*.xlsx
+cases/*/correspondence/**
+cases/*/discovery/**
+cases/*/exhibits/**
+cases/*/rules/**/*.local.yaml
+reference/portal/captures/
+!cases/*/.gitkeep
+!cases/*/README.md
+!cases/*/CLAUDE.md

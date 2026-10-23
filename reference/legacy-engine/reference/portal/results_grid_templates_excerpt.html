@@ -1,0 +1,116 @@
+<!--
+Saved NC eCourts Portal page source — Search Results page (SmartSearchResults), captured 2026-10-04
+from page_content.zip pasted by the owner. Verbatim slices of js/inline_scripts.js, templates only:
+no case data from the saved results were kept (that page listed a private individual's cases).
+
+ 1. KendoPartyCardTemplate_Nested  — the per-person card; its grid lives in
+    <div class="kendo-party-card-grid-container" id="gridContainer_#=EncryptedPartyId#">.
+ 2. The Cases section of the per-person template: <div id="CaseResultsGrid_#=PartyId#"> with its
+    pager markup and its kendoGrid(...) config ("pageable":{"pageSizes":[10,25,50,200]},
+    "dataSource":{"pageSize":10,"serverPaging":true,...}).
+
+OMITTED: the Judgments / Protection Order / Warrant grids of the same template, the large
+status/case-type datasets, and all result rows.
+-->
+
+<!-- ===== 1. party card ===== -->
+<!-- [KendoPartyCardTemplate_Nested] -->
+
+
+
+
+<div class="party-card"
+     data-party-id="#=EncryptedPartyId#"  
+     data-search-types="case"     
+     id="grid_#=PartyId#">
+  <div class="party-card-columns">
+
+    
+    #=odyPortal.kendoUtils.generatePartyCard(data)#
+
+    <div class="party-card-column">
+
+      
+
+              <div class="party-card-row"
+             data-count="#=data.CaseResultCount#"
+             data-ctype="case">
+          Cases
+        </div>
+                </div>
+  </div>
+  <div class="kendo-party-card-grid-container"
+       id="gridContainer_#=EncryptedPartyId#">
+  </div>
+</div>
+
+<!-- /[KendoPartyCardTemplate_Nested] -->
+
+<!-- ===== 2. cases grid ===== -->
+<div id="caseContainer_#=PartyId#" class="party-results-container cases-container">
+    <div class="heading">
+      Cases
+    </div>
+    <div class="k-widget k-grid can-morph-to-card" id="CaseResultsGrid_#=PartyId#"><table cellspacing="0"><colgroup><col /><col /><col /><col /><col /><col /></colgroup><thead class="k-grid-header"><tr><th class="k-header" data-configurable-grid="True" data-field="CaseNumber" data-title="Case Number" scope="col"><a class="k-link" href="/Portal/SmartSearch/SmartSearchResults?_=1791166211556&amp;CaseResultsGrid_%23%3DPartyId%23-sort=CaseNumber-asc">Case Number</a></th><th class="k-header" data-configurable-grid="True" data-field="Style" data-title="Style / Defendant" scope="col"><a class="k-link" href="/Portal/SmartSearch/SmartSearchResults?_=1791166211556&amp;CaseResultsGrid_%23%3DPartyId%23-sort=Style-asc">Style / Defendant</a></th><th class="k-header" data-configurable-grid="True" data-field="FileDate" data-title="File Date" scope="col" style="display:none"><a class="k-link" href="/Portal/SmartSearch/SmartSearchResults?_=1791166211556&amp;CaseResultsGrid_%23%3DPartyId%23-sort=FileDate-asc">File Date</a></th><th class="k-header" data-configurable-grid="True" data-field="CaseTypeId.Description" data-title="Type" scope="col" style="display:none"><a class="k-link" href="/Portal/SmartSearch/SmartSearchResults?_=1791166211556&amp;CaseResultsGrid_%23%3DPartyId%23-sort=CaseTypeId.Description-asc">Type</a></th><th class="k-header" data-configurable-grid="True" data-field="CaseStatusId.Description" data-title="Status" scope="col"><a class="k-link" href="/Portal/SmartSearch/SmartSearchResults?_=1791166211556&amp;CaseResultsGrid_%23%3DPartyId%23-sort=CaseStatusId.Description-asc">Status</a></th><th class="k-header" data-configurable-grid="True" data-field="LocationName" data-title="Location" scope="col"><a class="k-link" href="/Portal/SmartSearch/SmartSearchResults?_=1791166211556&amp;CaseResultsGrid_%23%3DPartyId%23-sort=LocationName-asc">Location</a></th><th class="k-header" data-configurable-grid="True" data-field="DefendantName" data-title="Party Name" scope="col"><a class="k-link" href="/Portal/SmartSearch/SmartSearchResults?_=1791166211556&amp;CaseResultsGrid_%23%3DPartyId%23-sort=DefendantName-asc">Party Name</a></th><th class="k-header" data-configurable-grid="True" data-field="DoBSortKey" data-title="Date of Birth" scope="col" style="display:none"><a class="k-link" href="/Portal/SmartSearch/SmartSearchResults?_=1791166211556&amp;CaseResultsGrid_%23%3DPartyId%23-sort=DoBSortKey-asc">Date of Birth</a></th><th class="k-header" data-configurable-grid="True" data-field="PartyTypeKey" data-title="Party Type" scope="col"><a class="k-link" href="/Portal/SmartSearch/SmartSearchResults?_=1791166211556&amp;CaseResultsGrid_%23%3DPartyId%23-sort=PartyTypeKey-asc">Party Type</a></th></tr></thead><tbody><tr class="t-no-data"><td colspan="6"></td></tr></tbody></table><div class="k-pager-wrap k-grid-pager"><a class="k-link k-state-disabled" data-page="1" href="\#" title="Go to the first page"><span class="k-icon k-i-seek-w">seek-w</span></a><a class="k-link k-state-disabled" data-page="0" href="\#" title="Go to the previous page"><span class="k-icon k-i-arrow-w">arrow-w</span></a><ul class="k-pager-numbers k-reset"><li><span class="k-state-selected" data-page="1">1</span></li></ul><a class="k-link k-state-disabled" data-page="2" href="\#" title="Go to the next page"><span class="k-icon k-i-arrow-e">arrow-e</span></a><a class="k-link k-state-disabled" data-page="1" href="\#" title="Go to the last page"><span class="k-icon k-i-seek-e">seek-e</span></a><span class="k-pager-sizes k-label"><select><option>10</option><option>25</option><option>50</option><option>200</option></select>items per page</span><span class="k-pager-info k-label">0 - 0 of 0 items</span></div></div><script>
+	jQuery(function(){jQuery("\#CaseResultsGrid_#=PartyId#").kendoGrid({"dataBound":smartSearchGridResultsObj.casesGridDataBound,"columnHide":
+        function (e) {
+            if (e !== null && e !== undefined &&
+            e.sender !== null && e.sender !== undefined &&
+            e.sender.columns !== null && e.sender.columns !== undefined) {
+
+            var responseObj = $.Enumerable.From(e.sender.columns)
+              .Select(function (e) {
+                return {
+                  'Name': e.field,
+                  'Visible': !((e.hidden !== null && e.hidden !== undefined) ? e.hidden : false)
+                };
+              })
+              .ToArray();
+            if (responseObj !== null && responseObj !== undefined && responseObj.length > 0) {
+              jQuery.ajax({
+                type: 'post',
+                url: '/Portal/Base/ConfigureGridColumns',
+                dataType: 'json',
+                data: JSON.stringify({ 'Key': 'Case', 'ConfigurationObject': { 'Columns': responseObj } }),
+                contentType: 'application/json',
+              });
+            }
+          }
+          },"columnShow":
+        function (e) {
+            if (e !== null && e !== undefined &&
+            e.sender !== null && e.sender !== undefined &&
+            e.sender.columns !== null && e.sender.columns !== undefined) {
+
+            var responseObj = $.Enumerable.From(e.sender.columns)
+              .Select(function (e) {
+                return {
+                  'Name': e.field,
+                  'Visible': !((e.hidden !== null && e.hidden !== undefined) ? e.hidden : false)
+                };
+              })
+              .ToArray();
+            if (responseObj !== null && responseObj !== undefined && responseObj.length > 0) {
+              jQuery.ajax({
+                type: 'post',
+                url: '/Portal/Base/ConfigureGridColumns',
+                dataType: 'json',
+                data: JSON.stringify({ 'Key': 'Case', 'ConfigurationObject': { 'Columns': responseObj } }),
+                contentType: 'application/json',
+              });
+            }
+          }
+          },"columns":[{"title":"Case Number","attributes":{"class":"card-heading party-case-caseid owa-break-all"},"menu":false,"template":"\\# if (CaseId \u003e -1) { \\#\u003ca href=\u0027\u0027 class=\u0027caseLink\u0027 data-caseid=\"\\#=EncryptedCaseId\\#\" data-url=\u0027\\#=CaseLoadUrl\\#\u0027\u003e\\#=CaseNumber\\#\u003c/a\u003e\\# } else { \\#\\#=CaseNumber\\#\\# } \\#","field":"CaseNumber","encoded":true},{"title":"Style / Defendant","attributes":{"class":"card-subheading party-case-style"},"template":"\\# if (CaseCategoryKey \u0026\u0026 CaseCategoryKey === \u0027CR\u0027 \u0026\u0026 DefendantName ) { \\#\u003cdiv class=\u0027big-search-type\u0027 title=\u0027\\#=DefendantName\\#\u0027\u003e\\#=DefendantName\\#\u003c/div\u003e\\# } else if (Style) { \\#\u003cdiv class=\u0027big-search-type\u0027 title=\u0027\\#=Style\\#\u0027\u003e\\#=Style\\#\u003c/div\u003e\\# } \\#","field":"Style","encoded":true},{"title":"File Date","attributes":{"class":"card-data party-case-filedate","data-label":"File Date"},"hidden":true,"template":"\\#= (FileDateText||\u0027\u0027) \\#","field":"FileDate","encoded":true},{"title":"Type","attributes":{"class":"card-data party-case-type","data-label":"Type"},"hidden":true,"field":"CaseTypeId.Description","encoded":true},{"title":"Status","attributes":{"class":"card-data party-case-status","data-label":"Status"},"field":"CaseStatusId.Description","encoded":true},{"title":"Location","attributes":{"class":"card-data party-case-location","data-label":"Location"},"field":"LocationName","encoded":true},{"title":"Party Name","attributes":{"class":"card-data party-case-partyname","data-label":"Party Name"},"field":"DefendantName","encoded":true},{"title":"Date of Birth","attributes":{"class":"card-data party-case-dob","data-label":"Date of Birth"},"hidden":true,"template":"\\#= (DateOfBirth||\u0027\u0027) \\#","field":"DoBSortKey","encoded":true},{"title":"Party Type","attributes":{"class":"card-data","data-label":"Party Type"},"field":"PartyTypeKey","encoded":true}],"pageable":{"autoBind":false,"pageSizes":[10,25,50,200],"buttonCount":10},"sortable":true,"filterable":true,"columnMenu":true,"scrollable":false,"autoBind":false,"dataSource":{"transport":{"prefix":"CaseResultsGrid_#=PartyId#-","read":{"url":""}},"pageSize":10,"page":1,"total":0,"serverPaging":true,"serverSorting":true,"serverFiltering":true,"serverGrouping":true,"serverAggregates":true,"type":"aspnetmvc-server","filter":[],"schema":{"data":"Data","total":"Total","errors":"Errors","model":{"fields":{"NodeID":{"type":"string"},"LocationName":{"type":"string"},"CaseId":{"type":"number","defaultValue":null},"EncryptedCaseId":{"type":"string"},"Charges":{"type":"object"},"CaseLoadUrl":{"type":"string"},"CaseNumber":{"type":"string"},"Style":{"type":"string"},"FileDate":{"type":"date"},"FileDateText":{"type":"string"},"CaseTypeId":{"type":"object"},"CaseStatusId":{"type":"object"},"DefendantName":{"type":"string"},"CaseCategoryKey":{"type":"string"},"DateOfBirth":{"type":"string"},"PartyTypeKey":{"type":"string"},"DoBSortKey":{"editable":false,"type":"date"}}}}},"detailTemplate":kendo.template($('\#KendoChargeAndDispositionTemplate').html())});});
+<\/script>
+    <script>
+      jQuery(function () {
+        kendoCaseGridTemplateInitializer(#=JSON.stringify(data)#);
+      });
+    
+
+
+  <div id="disposition-#=EncryptedCaseId#" class="kendo-charge-and-disposition-template"></div>
+
+
+
+  

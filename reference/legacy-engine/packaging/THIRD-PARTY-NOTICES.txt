@@ -1,0 +1,39 @@
+ProSe Engine - third-party software shipped with this installer
+===============================================================
+
+ProSe Engine runs the programs below as separate executables (it does not link them into
+its own code). Each keeps its own license. Google Chrome is NOT included: ProSe Engine
+uses the Chrome you already have installed.
+
+1. Ghostscript {{GS_VERSION}}                      (vendor\gs)
+   Copyright (C) Artifex Software, Inc.
+   License: GNU Affero General Public License, version 3 (AGPL-3.0). Full text:
+   vendor\gs\COPYING-AGPL-3.0.txt
+
+   SOURCE CODE OFFER. Ghostscript is distributed here unmodified, in the form installed by
+   the official Windows build. You may obtain the complete corresponding source code for
+   Ghostscript {{GS_VERSION}} from Artifex at no charge:
+     https://ghostscript.com/releases/gsdnld.html
+     https://github.com/ArtifexSoftware/ghostpdl-downloads/releases
+   This offer is valid for at least three years from the date you received this installer.
+   If you cannot reach those addresses, contact the person who gave you this installer and
+   they will provide the source for the version named above.
+
+2. Tesseract OCR ({{TESSERACT_VERSION}})           (vendor\tesseract)
+   Copyright (C) Tesseract authors.
+   License: Apache License 2.0. Full text: vendor\tesseract\Tesseract-LICENSE-Apache-2.0.txt
+   Source: https://github.com/tesseract-ocr/tesseract
+   Includes English and orientation/script detection language data (tessdata, Apache 2.0).
+   The DLLs next to tesseract.exe (Leptonica, ICU, libpng, zlib, and others) are the
+   libraries from the official Windows build; each is under its own permissive license,
+   published by its upstream project.
+
+3. Python and Python libraries inside the application (PySide6/Qt, PyMuPDF, ocrmypdf,
+   Playwright, openpyxl, PyYAML and others) are included under their own licenses.
+   PyMuPDF is licensed by Artifex under AGPL-3.0 (https://github.com/pymupdf/PyMuPDF);
+   Qt for Python (PySide6) under LGPL-3.0 (https://www.qt.io/qt-for-python).
+
+4. IBM Plex Sans and IBM Plex Mono                   (app\assets\fonts)
+   Copyright 2019 IBM Corp. All rights reserved.
+   License: SIL Open Font License 1.1. Full text: app\assets\fonts\OFL.txt
+   Source: https://github.com/IBM/plex

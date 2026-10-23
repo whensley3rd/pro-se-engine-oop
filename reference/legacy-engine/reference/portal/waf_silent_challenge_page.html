@@ -1,0 +1,54 @@
+<!--
+  REFERENCE EXCERPT — NOT A RUNNABLE PAGE. DO NOT GUESS at anything not shown here.
+  Source: the AWS WAF automatic ("silent") challenge page that the NC eCourts Portal (tylertech.cloud) served,
+          pasted by the repo owner in a Claude Code session on 2026-10-04. It has an EMPTY <title></title>
+          and no visible CAPTCHA: its script gets a token, then reloads the page by itself.
+  Markup is VERBATIM except the three per-session values in window.gokuProps ("key", "iv", "context"), which are
+  replaced with [ELIDED-PER-SESSION-VALUE].
+  How to recognise this page in code: empty <title>, <div id="challenge-container">, no #captcha-container.
+  Contrast with waf_human_verification_page.html (title "Human Verification", needs a human to solve a puzzle).
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title></title>
+    <style>
+        body {
+            font-family: "Arial";
+        }
+    </style>
+    <script type="text/javascript">
+    window.awsWafCookieDomainList = ['tylertech.cloud'];
+    window.gokuProps = {
+"key":"[ELIDED-PER-SESSION-VALUE]",
+          "iv":"[ELIDED-PER-SESSION-VALUE]",
+          "context":"[ELIDED-PER-SESSION-VALUE]"
+};
+    </script>
+    <script src="https://e9b10f157f38.9a96e8b4.us-gov-west-1.token.awswaf.com/e9b10f157f38/6082afcd5143/bd1ef86d885e/challenge.js"></script>
+</head>
+<body>
+    <div id="challenge-container"></div>
+    <script type="text/javascript">
+        AwsWafIntegration.saveReferrer();
+        AwsWafIntegration.checkForceRefresh().then((forceRefresh) => {
+            if (forceRefresh) {
+                AwsWafIntegration.forceRefreshToken().then(() => {
+                    window.location.reload(true);
+                });
+            } else {
+                AwsWafIntegration.getToken().then(() => {
+                    window.location.reload(true);
+                });
+            }
+        });
+    </script>
+    <noscript>
+        <h1>JavaScript is disabled</h1>
+        In order to continue, we need to verify that you're not a robot.
+        This requires JavaScript. Enable JavaScript and then reload the page.
+    </noscript>
+</body>
+</html>

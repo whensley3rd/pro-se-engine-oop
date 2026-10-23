@@ -1,0 +1,50 @@
+<!--
+  REFERENCE EXCERPT — NOT A RUNNABLE PAGE. DO NOT GUESS at anything not shown here.
+  Source: the AWS WAF "Human Verification" CAPTCHA interstitial that the NC eCourts Portal (tylertech.cloud) served,
+          pasted by the repo owner in a Claude Code session on 2026-10-04. The owner described it as "the captcha stopper".
+  Markup is VERBATIM except the three per-session values in window.gokuProps ("key", "iv", "context"), which are
+  replaced with [ELIDED-PER-SESSION-VALUE]. They are session tokens and have no reference value.
+  How to recognise this page in code: <title>Human Verification</title> and an empty <div id="captcha-container">.
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Human Verification</title>
+    <style>
+        body {
+            font-family: "Arial";
+        }
+    </style>
+    <script type="text/javascript">
+    window.awsWafCookieDomainList = ['tylertech.cloud'];
+    window.gokuProps = {
+"key":"[ELIDED-PER-SESSION-VALUE]",
+          "iv":"[ELIDED-PER-SESSION-VALUE]",
+          "context":"[ELIDED-PER-SESSION-VALUE]"
+};
+    </script>
+    <script src="https://e9b10f157f38.9a96e8b4.us-gov-west-1.token.awswaf.com/e9b10f157f38/6082afcd5143/bd1ef86d885e/challenge.js"></script>
+    <script src="https://e9b10f157f38.9a96e8b4.us-gov-west-1.captcha.awswaf.com/e9b10f157f38/6082afcd5143/bd1ef86d885e/captcha.js"></script>
+</head>
+<body>
+    <div id="captcha-container"></div>
+    <script type="text/javascript">
+        AwsWafIntegration.saveReferrer();
+        window.addEventListener("load", function() {
+          const container = document.querySelector("#captcha-container");
+          CaptchaScript.renderCaptcha(container, async (voucher) => {
+              await ChallengeScript.submitCaptcha(voucher);
+              window.location.reload(true);
+          }
+      );
+    });
+    </script>
+    <noscript>
+        <h1>JavaScript is disabled</h1>
+        In order to continue, you need to verify that you're not a robot by solving a CAPTCHA puzzle.
+         The CAPTCHA puzzle requires JavaScript. Enable JavaScript and then reload the page.
+    </noscript>
+</body>
+</html>

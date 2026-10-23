@@ -1,0 +1,50 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pro-se-litigation-engine"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6>=6.7",
+    "playwright>=1.44",
+    "cryptography>=42",
+    "anthropic>=0.25",
+    "openai>=1.30",
+    "google-auth>=2.29",
+    "google-auth-oauthlib>=1.2",
+    "google-api-python-client>=2.127",
+    "twilio>=9.0",
+    "pymupdf>=1.24",
+    "ocrmypdf>=16.0",
+    "Pillow>=10.3",
+    "pillow-heif>=0.18",
+    "python-docx>=1.1",
+    "python-pptx>=0.6",
+    "py7zr>=0.22",
+    "fpdf2>=2.7",
+    "pandas>=2.2",
+    "openpyxl>=3.1",
+    "PyYAML>=6.0",
+    "PyYAML>=6.0",
+    "requests>=2.31",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+pro-se-engine = "app.gui:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "app"]
+# --doctest-modules picks up the existing doctests in app/intake.py.
+# app/gui.py is excluded: it calls _patch_system_paths() at module level
+# (mutates PATH) and its main() is 200ms from a pip-install dialog.
+addopts = "--doctest-modules --ignore=app/gui.py"

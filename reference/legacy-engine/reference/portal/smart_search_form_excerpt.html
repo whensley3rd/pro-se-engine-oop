@@ -1,0 +1,437 @@
+<!--
+  REFERENCE EXCERPT — NOT A RUNNABLE PAGE. DO NOT GUESS at anything not shown here.
+  Source: NC eCourts Portal "Smart Search - Portal" page, Odyssey Portal, "Version: 2017.1.65.0",
+          page source pasted by the repo owner in a Claude Code session on 2026-10-04.
+          Portal base seen in source: https://portal-nc.tylertech.cloud/Portal/
+          Form action seen in source: /Portal/SmartSearch/SmartSearch/SmartSearch  (id="frmSS", method="post")
+
+  This file keeps the form markup VERBATIM except where a marker says OMITTED. Omissions:
+    [OMITTED-HEAD]      site chrome: <head> CSS/JS links, omnibar/navbar, sign-in menu, footer, session-timeout dialog.
+    [OMITTED-DATASET]   very large JSON datasets (see reference/portal/README.md for what each contains).
+    [OMITTED-REGEX]     the long data-val-regex-pattern value on the four date inputs (MM/DD/YYYY validators).
+    [OMITTED-LOCATIONS] 97 of the 101 location checkboxes; every one has the identical markup shown below, differing only
+                        in data-display-index and the county name (full ordered list is in README.md).
+  If you need something that is not in this file, ask the owner to paste it. Do not infer it.
+-->
+
+<!-- [OMITTED-HEAD] -->
+<title>Smart Search - Portal</title>
+<!-- (verbatim) <script src="/Portal/Scripts/ePortal/portlets/smartSearchPortlet.js?v=g5lxHIStv_bS3GMyVmrzZJV78sfAZz7rjhr4QxaX5Pk1"></script> -->
+<!-- (verbatim) <script src='https://www.google.com/recaptcha/api.js'></script>  — loaded on this page; see settings below -->
+
+<script type="text/javascript">
+  var performSoundsLikeSearchByDefault='False' == "True" ? true : false;
+</script>
+<script id="settingsViewModelJSON" type="application/json">
+  {"CaptchaEnabled":false,"CaptchaDisabledForAuthenticated":false,"DefaultLocation":"All Locations","SearchCasesEnabled":true,"SearchJudgmentsEnabled":false,"SearchWarrantsEnabled":false,"SearchProtectionOrdersEnabled":false,"DisableAnonymousWildcardSearches":false,"DisableWildcardCaseOrCitationNum":false,"PerformSoundsLikeSearchByDefault":false,"SearchMultipleLocationsEnabled":true,"DisableJudicialOfficerSearch":true,"DisableSmartSearchAndHearingSearchForAnon":false,"isHearingSearchEnabledForAnonRole":false,"isSmartSearchEnabledForAnonRole":false}
+</script>
+
+<script>
+  var smartSearchObj = odyPortal.smartSearchPortlet;
+  $(function () {
+    smartSearchObj.init([ /* [OMITTED-DATASET]: array of {"ParentItem":"<County or All Locations>","Id":-1,"Selected":false,"Text":"<case type>","Value":"<case type>"} */ ], "All Locations");
+    TabControl.TabRenderComplete($("#frmSS"), true);
+
+  });
+
+
+  $(document).ready(function () {
+    var advOptionsNav = function () {
+
+      /*This line makes sure that the state of the advanced options (open/closed) persists in the model*/
+      $("#caseCriteria_AdvancedSearchOptionsOpen").click();
+
+      if ($('#AdvOptionsMask').hasClass('tyler-hide')) {
+        $('#AdvOptionsMask').removeClass('tyler-hide');
+        $('#SideNav').removeClass('tyler-hide');
+        $('#SideNavPadding').removeClass('tyler-hide');
+        $('#SSColumn').removeClass('col-md-12');
+        $('#SSColumn').addClass('col-md-9');
+      }
+      else {
+        $('#AdvOptionsMask').addClass('tyler-hide');
+        $('#SideNav').addClass('tyler-hide');
+        $('#SideNavPadding').addClass('tyler-hide');
+        $('#SSColumn').removeClass('col-md-9');
+        $('#SSColumn').addClass('col-md-12');
+      }
+    }
+
+    //OWA-1896: Ensure floating labels don't "sink" (even if AdvancedSearchOptions is closed.)
+    var ensureFloatingLabel = function (selector) {
+      if (selector && selector.val() && selector.val().length > 0) {
+        selector.parent().parent().next().next().addClass("stay");
+      }
+    }
+    $(function () {
+      //Party Search Criteria
+      ensureFloatingLabel($("input[name='caseCriteria.Gender_input']"));
+      ensureFloatingLabel($("input[name='caseCriteria.Race_input']"));
+      ensureFloatingLabel($("input[name='caseCriteria.DLState_input']"));
+
+      //Case Search Criteria
+      ensureFloatingLabel($("input[name='caseCriteria.CaseType_input']"));
+      ensureFloatingLabel($("input[name='caseCriteria.CaseStatus_input']"));
+      ensureFloatingLabel($("input[name='caseCriteria.JudicialOfficer_input']"));
+
+      //Judgment Search Criteria
+      ensureFloatingLabel($("input[name='caseCriteria.JudgmentType_input']"));
+
+      //Warrant Search Criteria
+      ensureFloatingLabel($("input[name='caseCriteria.WarrantType_input']"));
+      ensureFloatingLabel($("input[name='caseCriteria.WarrantStatus_input']"));
+
+      //Protection Order Filters
+      ensureFloatingLabel($("input[name='caseCriteria.ProtectionOrderType_input']"));
+      ensureFloatingLabel($("input[name='caseCriteria.ProtectionOrderStatus_input']"));
+    });
+
+    $('#AdvOptions').click(advOptionsNav);
+  })
+</script>
+
+
+<form action="/Portal/SmartSearch/SmartSearch/SmartSearch" id="frmSS" method="post"><input data-val="true" data-val-required="The Captcha Enabled field is required." id="Settings_CaptchaEnabled" name="Settings.CaptchaEnabled" type="hidden" value="False" /><input data-val="true" data-val-required="The Captcha Disabled For Authenticated field is required." id="Settings_CaptchaDisabledForAuthenticated" name="Settings.CaptchaDisabledForAuthenticated" type="hidden" value="False" />    <div class="row">
+      <div id="SSColumn" class="col-md-12">
+
+        <div class="section">
+          <a id="SmartSearchSS" class="anchor"></a>
+          <div class="panel panel-default">
+            <div class="panel-body">
+              <div class="row">
+                <h1 class="col-sm-6">Smart Search</h1>
+                <h3 class="col-sm-6" style="text-align: right;">*Required</h3>
+              </div>
+
+              <div class="row"><div class="validation-summary-valid col-md-12" data-valmsg-summary="true"><span>One or more fields was completed incorrectly:</span><ul style="text-indent: 2.5em;"></ul></div></div>
+              <div class="row">
+                <h2 class="col-sm-12">
+                  <span id="SearchCriteriaLabel">Search Criteria</span>
+                  <a href="javascript:void(0)" class="help fa fa-question click-icon pull-right" style="color:black;" id="sshelpicon"></a>
+                </h2>
+              </div>
+              <script type='text/javascript'>$(function () {SiteHelper.activateHelpTextIcon('SSHelpIcon', 'SmartSearchHelpText','false', '/Portal/Base/StoreHelpInSession');});</script>
+<div class="SmartSearchHelpText tyler-nodisplay tyler-helpText tyler-rounded-5">Type the record number in the search criteria field.<br><br>To perform a wildcard search using a case number, enter at least four characters.<br>To perform a wildcard search for a business name or nickname, use a minimum of four characters followed by an asterisk.<br>You can also type a name in Last, First Middle Suffix format. To perform a wildcard search, type a minimum of three characters followed by an asterisk for the last name, and a minimum of one character followed by an asterisk for the first name.<br><br>For a precision search, click Advanced Filtering Options to expand additional search fields.<br><br>To search for a case by a business name, click Advanced Filtering Options, navigate to the General Options section, and select "Business Name" from the Filter by Search Type drop-down list. Type the business name in the search field above, and click Submit. Or use the Smart Search; if the business name includes a comma use a wildcard search by adding an * in place of the comma. Do not add anything after the *.</div><p></p>
+              <div class="row row-buff">
+                <div id="SearchCriteriaContainer" class="col-md-12">
+                  <fieldset><input autofocus="" class="form-control" data-val="true" data-val-length="Please enter a value for search criteria 100 characters or less." data-val-length-max="100" data-val-required="Please enter a value for search criteria." id="caseCriteria_SearchCriteria" maxLength="100" name="caseCriteria.SearchCriteria" placeholder="" type="text" value="" /><label for="caseCriteria_SearchCriteria">* Enter a Record Number or Name in Last, First Middle Suffix Format</label></fieldset>
+                </div>
+              </div>
+              <div class="row row-buff">
+                <div id="JudicialOfficerSearchByContainer" style="display:none; margin-bottom: 20px;" class="col-md-12">
+                  <p>
+                    <input data-val-kendocombobox="Please select a valid Judicial Officer." data-val-kendocombobox-required="True" id="caseCriteria_JudicialOfficerSearchBy" name="caseCriteria.JudicialOfficerSearchBy" type="text" /><script>
+    jQuery(function(){jQuery("#caseCriteria_JudicialOfficerSearchBy").kendoComboBox({"dataBound":smartSearchObj.ComboBoxInit,"dataSource":[ /* [OMITTED-DATASET]: judicial officers, [{"Text":"LAST, FIRST","Value":"<id>"}, ...] */ ],"dataTextField":"Text","dataValueField":"Value","filter":"contains","placeholder":" * Select a Judicial Officer"});});
+</script>
+                  </p>
+                </div>
+              </div>
+              <div id="SearchByNameContainer" style="display:none; margin-bottom:20px;">
+                <div class="row row-buff">
+                  <div class="col-md-6"><fieldset><input class="form-control" data-val="true" data-val-length="Please enter a Last Name that is 100 characters or less." data-val-length-max="100" data-val-required="Please enter a last name." disabled="disabled" id="caseCriteria_NameLast" maxLength="100" name="caseCriteria.NameLast" placeholder="" type="text" value="" /><label for="caseCriteria_NameLast">* Enter a Last Name</label></fieldset></div>
+                  <div class="col-md-6"><fieldset><input class="form-control" data-val="true" data-val-length="Please enter a First Name that is 100 characters or less." data-val-length-max="100" data-val-required="Please enter a first name." disabled="disabled" id="caseCriteria_NameFirst" maxLength="100" name="caseCriteria.NameFirst" placeholder="" type="text" value="" /><label for="caseCriteria_NameFirst">* Enter a First Name</label></fieldset></div>
+                </div>
+
+                <div class="row row-buff">
+                  <div class="col-md-6" style="margin-top:4px;">
+                    <fieldset><input class="form-control" data-val="true" data-val-length="Please enter a Middle Name that is 100 characters or less." data-val-length-max="100" id="caseCriteria_NameMiddle" maxLength="100" name="caseCriteria.NameMiddle" placeholder="" type="text" value="" /><label for="caseCriteria_NameMiddle">Enter a Middle Name</label></fieldset>
+                  </div>
+
+                  <div class="col-md-6">
+                    <fieldset><input data-val-kendocombobox="" disabled="disabled" id="caseCriteria_NameSuffix" name="caseCriteria.NameSuffix" type="text" /><script>
+    jQuery(function(){jQuery("#caseCriteria_NameSuffix").kendoComboBox({"dataBound":smartSearchObj.ComboBoxInit,"dataSource":[{"Text":"Esq","Value":"ESQ"},{"Text":"Esq.","Value":"EQ "},{"Text":"II","Value":"II "},{"Text":"III","Value":"III"},{"Text":"IV","Value":"IV "},{"Text":"JD, M Tox","Value":"JMT"},{"Text":"JD, PHD","Value":"JPD"},{"Text":"Jr.","Value":"JR "},{"Text":"Jr., MD","Value":"JMD"},{"Text":"JRX","Value":"JR2"},{"Text":"M.B.A.","Value":"MBA"},{"Text":"MD","Value":"MD "},{"Text":"Ph.D.","Value":"PHD"},{"Text":"Sr.","Value":"SR "},{"Text":"SRX","Value":"SR2"},{"Text":"V","Value":"V  "},{"Text":"V2X","Value":"V2 "},{"Text":"VI","Value":"VI "},{"Text":"VII","Value":"VII"},{"Text":"VIII","Value":"8  "},{"Text":"VIII","Value":"8TH"}],"dataTextField":"Text","dataValueField":"Value","filter":"contains"});});
+</script><label id="caseCriteria_NameSuffix_listbox_label" class="comboBoxLabelNoInput ClickThroughIE" for="caseCriteria_NameSuffix_listbox" style="position: absolute;">Please select a valid name Suffix</label></fieldset>
+                  </div>
+                </div>
+              </div>
+
+
+
+
+              <input class="tyler-hide" data-val="true" data-val-required="The AdvancedSearchOptionsOpen field is required." id="caseCriteria_AdvancedSearchOptionsOpen" name="caseCriteria.AdvancedSearchOptionsOpen" type="checkbox" value="true" /><input name="caseCriteria.AdvancedSearchOptionsOpen" type="hidden" value="false" />
+              <p class="col-sm-12" style="margin-bottom: 40px">
+                <input class="btn btn-primary pull-left"
+                       id="btnSSClear"
+                       name="Clear"
+                       type="button"
+                       value="Clear"
+                       data-refresh-uri="/Portal/Home/Dashboard/29"
+                       />
+                <input name="Search" id="btnSSSubmit" class="btn btn-primary pull-right" value="Submit" type="submit" />
+              </p>
+              <p class="col-sm-12">
+                <a href="#" id="AdvOptions">Advanced Filtering Options</a><span class="caret"></span>
+              </p>
+            </div>
+          </div>
+        </div>
+        <div id="AdvOptionsMask" class="tyler-toggle-container tyler-padding-15 tyler-hide">
+
+          <div class="section">
+            <a class="anchor" id="GeneralOptionsSS"></a>
+            <div class="panel panel-default">
+              <div class="panel-body">
+                <h1>General Options</h1>
+
+
+                  <div class="row smart-search-locations">
+                    <div class="col-sm-12">
+                      <h2>Filter by Location</h2>
+                      <div>
+
+                        <div class="overflow-container"
+                             data-location-count="101">
+                              <div class="new-form-checkbox"
+
+                                   data-display-index="0">
+                                <label title="Alamance County">
+                                  <input checked="checked"
+                                         class="smartsearch-location-checkbox"
+                                         data-title="Alamance County"
+                                         data-val="Alamance County"
+                                         data-val-required="A search location field is required."
+
+                                         title="Alamance County"
+                                         type="checkbox"
+                                         value="Alamance County">
+                                  Alamance County</label>
+                              </div>
+                              <div class="new-form-checkbox"
+
+                                   data-display-index="1">
+                                <label title="Alexander County">
+                                  <input checked="checked"
+                                         class="smartsearch-location-checkbox"
+                                         data-title="Alexander County"
+                                         data-val="Alexander County"
+                                         data-val-required="A search location field is required."
+
+                                         title="Alexander County"
+                                         type="checkbox"
+                                         value="Alexander County">
+                                  Alexander County</label>
+                              </div>
+                              <div class="new-form-checkbox"
+                                   data-is-default=1
+                                   data-display-index="2">
+                                <label title="All Locations (default)">
+                                  <input checked="checked"
+                                         class="smartsearch-location-checkbox"
+                                         data-title="All Locations"
+                                         data-val="All Locations"
+                                         data-val-required="A search location field is required."
+                                         data-is-default=1
+                                         title="All Locations (default)"
+                                         type="checkbox"
+                                         value="All Locations">
+                                  All Locations</label>
+                              </div>
+                              <!-- [OMITTED-LOCATIONS] display-index 3..59 -->
+                              <div class="new-form-checkbox"
+
+                                   data-display-index="60">
+                                <label title="Mecklenburg County">
+                                  <input checked="checked"
+                                         class="smartsearch-location-checkbox"
+                                         data-title="Mecklenburg County"
+                                         data-val="Mecklenburg County"
+                                         data-val-required="A search location field is required."
+
+                                         title="Mecklenburg County"
+                                         type="checkbox"
+                                         value="Mecklenburg County">
+                                  Mecklenburg County</label>
+                              </div>
+                              <!-- [OMITTED-LOCATIONS] display-index 61..100 -->
+
+                        </div>
+                        <button aria-label="toggle full or partial list display"
+                                class="btn btn-default btn-xs more-less-toggle-button"
+                                type="button">
+                          <span class="show-more-button-text"
+                                title="Expand List">
+                            Show More Locations <i class="fa fa-chevron-down"></i>
+                          </span>
+                          <span class="show-less-button-text"
+                                title="Contract List">
+                            Show Fewer Locations <i class="fa fa-chevron-up"></i>
+                          </span>
+                        </button>
+                        <div class="validation-summary-errors"
+                             style="display: none">
+                          <ul>
+                            <li>Please select at least one location.</li>
+                          </ul>
+                        </div>
+                      </div>
+                      <input class="smartsearch-location-input"
+                             aria-disabled="false"
+                             aria-readonly="false"
+                             data-val-kendocombobox="Please select a valid Court Location"
+                             data-val-kendocombobox-required="True"
+                             id="caseCriteria_CourtLocation"
+                             name="caseCriteria.CourtLocation"
+                             value="All Locations"
+                             style="display: none;"
+                             type="text">
+                    </div>
+                  </div>
+
+
+                <div class="row">
+                  <div class="col-sm-12">
+                    <h2>Filter by Search Type</h2>
+                    <input data-val="true" data-val-barNumberWildcard="Wildcards can not be used with Attorney Bar Number" data-val-kendocombobox="Please select a valid Search By option" data-val-kendocombobox-required="True" data-val-required="The SearchBy field is required." id="caseCriteria_SearchBy" name="caseCriteria.SearchBy" type="text" value="SmartSearch" /><script>
+    jQuery(function(){jQuery("#caseCriteria_SearchBy").kendoComboBox({"change":smartSearchObj.SearchByChange,"dataBound":smartSearchObj.ComboBoxInit,"dataSource":[{"Text":"Smart Search","Value":"SmartSearch"},{"Text":"Attorney Bar Number","Value":"AttorneyBarNumber"},{"Text":"Attorney Name","Value":"AttorneyName"},{"Text":"Business Name","Value":"BusinessName"},{"Text":"Case Cross-Reference Number","Value":"CaseCrossReferenceNumber"},{"Text":"Case Number","Value":"CaseNumber"},{"Text":"Citation Number","Value":"CitationNumber"},{"Text":"Nickname","Value":"Nickname"},{"Text":"Party Name","Value":"PartyName"}],"dataTextField":"Text","dataValueField":"Value","filter":"contains"});});
+</script>
+                  </div>
+                </div>
+
+
+                <div class="row">
+                  <div class="col-sm-6">
+                    <h2>Include</h2>
+                    <ul class="list-unstyled">
+                        <li>
+                          <div class="form-check-box"><input checked="checked" class="SearchTypeSelector" data-title="Enable or disable Searching for Cases" data-val="true" data-val-required="The SearchCases field is required." id="caseCriteria_SearchCases" name="caseCriteria.SearchCases" type="checkbox" value="true" /><input name="caseCriteria.SearchCases" type="hidden" value="false" /><span class="ClickThroughIE"></span><label class="ClickThroughIE">Cases</label></div>
+                        </li>
+
+                    </ul>
+                  </div>
+                  <div class="col-sm-6">
+                    <h2>&nbsp;</h2>
+                    <ul class="list-unstyled">
+
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+
+          <div class="section">
+            <a class="anchor" id="PartySearchCriteriaSS"></a>
+            <div class="panel panel-default">
+              <div class="panel-body">
+                <div id="partysearchcriteria" class="tab-pane active">
+                  <h1>Party Search Criteria</h1>
+                  <h2>Search  by</h2>
+                  <div class="row">
+                    <div class="col-sm-6">
+                      <ul class="list-unstyled">
+                        <div class="form-check-box"><input class="PartySearchTypeSelector" data-val="true" data-val-required="The SearchByPartyName field is required." id="caseCriteria_SearchByPartyName" name="caseCriteria.SearchByPartyName" type="checkbox" value="true" /><input name="caseCriteria.SearchByPartyName" type="hidden" value="false" /><span class="ClickThroughIE"></span><label class="ClickThroughIE">Party Name</label></div>
+                        <div class="form-check-box"><input class="PartySearchTypeSelector" data-val="true" data-val-required="The SearchByNickName field is required." id="caseCriteria_SearchByNickName" name="caseCriteria.SearchByNickName" type="checkbox" value="true" /><input name="caseCriteria.SearchByNickName" type="hidden" value="false" /><span class="ClickThroughIE"></span><label class="ClickThroughIE">Nickname</label></div>
+                      </ul>
+                    </div>
+                    <div class="col-sm-6">
+                      <ul class="list-unstyled">
+                        <div class="form-check-box"><input class="PartySearchTypeSelector" data-val="true" data-val-required="The SearchByBusinessName field is required." id="caseCriteria_SearchByBusinessName" name="caseCriteria.SearchByBusinessName" type="checkbox" value="true" /><input name="caseCriteria.SearchByBusinessName" type="hidden" value="false" /><span class="ClickThroughIE"></span><label class="ClickThroughIE">Business Name</label></div>
+
+
+                      </ul>
+                    </div>
+                    <div class="col-sm-12">
+                      <ul class="list-unstyled">
+                        <div class="form-check-box"><input class="" data-val="true" data-val-required="The UseSoundex field is required." data-val-soundexwildcards="Wildcards can not be used with Sounds Like selected" id="caseCriteria_UseSoundex" name="caseCriteria.UseSoundex" type="checkbox" value="true" /><input name="caseCriteria.UseSoundex" type="hidden" value="false" /><span class="ClickThroughIE"></span><label class="ClickThroughIE">Sounds Like </label></div>
+                        <span class="field-validation-valid" data-valmsg-for="caseCriteria.UseSoundex" data-valmsg-replace="true"></span>
+                      </ul>
+                    </div>
+                  </div>
+
+                    <div class="row">
+                      <div class="col-md-6">
+                        <fieldset><input type="text" id="caseCriteria.DOBFrom" name="caseCriteria.DOBFrom" value="" class="tyler-datepicker form-control" autocomplete="off" data-val="true" data-val-regex="Please select a valid date. (MM/DD/YYYY)" data-val-regex-pattern="[OMITTED-REGEX]" < /><label for="caseCriteria.DOBFrom">Filter by Date of Birth From</label></fieldset>
+                      </div>
+                      <div class="col-md-6">
+                        <fieldset><input type="text" id="caseCriteria.DOBTo" name="caseCriteria.DOBTo" value="" class="tyler-datepicker form-control" autocomplete="off" data-val="true" data-val-regex="Please select a valid date. (MM/DD/YYYY)" data-val-regex-pattern="[OMITTED-REGEX]" < /><label for="caseCriteria.DOBTo">Filter by Date of Birth To</label></fieldset>
+                      </div>
+                    </div>
+
+<fieldset><input data-val-kendocombobox="Please select a valid gender." id="caseCriteria_Gender" name="caseCriteria.Gender" type="text" /><script>
+    jQuery(function(){jQuery("#caseCriteria_Gender").kendoComboBox({"dataBound":smartSearchObj.ComboBoxInit,"dataSource":[{"Text":"Female","Value":"F"},{"Text":"Male","Value":"M"},{"Text":"Unknown","Value":"U"}],"dataTextField":"Text","dataValueField":"Value","filter":"contains"});});
+</script><label id="caseCriteria_Gender_listbox_label" class="comboBoxLabelNoInput ClickThroughIE" for="caseCriteria_Gender_listbox" style="position: absolute;">Filter by Gender</label></fieldset><fieldset><input data-val-kendocombobox="Please select a valid race." id="caseCriteria_Race" name="caseCriteria.Race" type="text" /><script>
+    jQuery(function(){jQuery("#caseCriteria_Race").kendoComboBox({"dataBound":smartSearchObj.ComboBoxInit,"dataSource":[{"Text":"Asian","Value":"A"},{"Text":"Black","Value":"B"},{"Text":"Hispanic","Value":"S"},{"Text":"Indian","Value":"I"},{"Text":"Middle Eastern","Value":"E"},{"Text":"Multiracial","Value":"M"},{"Text":"Native Hawaiian or Other Pacific Islander","Value":"H"},{"Text":"Other","Value":"O"},{"Text":"Refused","Value":"R"},{"Text":"Unavailable","Value":"U"},{"Text":"White","Value":"W"}],"dataTextField":"Text","dataValueField":"Value","filter":"contains"});});
+</script><label id="caseCriteria_Race_listbox_label" class="comboBoxLabelNoInput ClickThroughIE" for="caseCriteria_Race_listbox" style="position: absolute;">Filter by Ethnicity</label></fieldset>
+                  <fieldset class="telephone-field">
+                    <input class="form-control"
+                           id="caseCriteria_PhoneNumber"
+                           maxlength="20"
+                           name="caseCriteria.PhoneNumber"
+                           tabindex="-1"
+                           type="text"
+                           />
+                    <label for="caseCriteria_PhoneNumber">Filter by Phone Number</label>
+                  </fieldset>
+
+
+                  <fieldset><input class="form-control" data-val="true" data-val-length="Please enter an FBI Number that is 10 characters or less." data-val-length-max="10" id="caseCriteria_FBINumber" maxLength="10" name="caseCriteria.FBINumber" placeholder="" type="text" value="" /><label for="caseCriteria_FBINumber">Filter by FBI Number</label></fieldset>
+
+                  <fieldset><input class="form-control" data-val="true" data-val-length="Please enter an SO Number that is 20 characters or less." data-val-length-max="20" id="caseCriteria_SONumber" maxLength="20" name="caseCriteria.SONumber" placeholder="" type="text" value="" /><label for="caseCriteria_SONumber">Filter by SO Number</label></fieldset>
+
+
+                  <fieldset><input class="form-control" data-val="true" data-val-length="Please enter an Booking Number value that is 20 characters or less." data-val-length-max="20" id="caseCriteria_BookingNumber" maxLength="20" name="caseCriteria.BookingNumber" placeholder="" type="text" value="" /><label for="caseCriteria_BookingNumber">Filter by Booking Number</label></fieldset>
+                </div>
+              </div>
+            </div>
+          </div>
+            <div class="section">
+              <a class="anchor" id="SearchCasesSS"></a>
+              <div class="panel panel-default">
+                <div class="panel-body">
+                  <div class="tab-pane" id="caseCriteria_SearchCases_Section">
+                    <h1 id="caseCriteria_SearchCases_Title">Case Search Criteria</h1>
+                    <fieldset><input data-val-kendocombobox="Please select a valid Case Type." id="caseCriteria_CaseType" name="caseCriteria.CaseType" type="text" /><script>
+    jQuery(function(){jQuery("#caseCriteria_CaseType").kendoComboBox({"dataBound":smartSearchObj.ComboBoxInit,"dataSource":[{"Text":"All Civil, Family, and Probate Public Case Types","Value":"All Civil, Family, and Probate Public Case Types"},{"Text":"All Public Records","Value":"All Public Records"},{"Text":"Bond Forfeiture","Value":"Bond Forfeiture"},{"Text":"Civil Actions","Value":"Civil Actions"},{"Text":"Civil Misc. Judgment ex:Lis Pendens,Claims of Lien","Value":"Civil Misc. Judgment ex:Lis Pendens,Claims of Lien"},{"Text":"Civil/Family/Probate(excluding Summary Ejectment)","Value":"Civil/Family/Probate(excluding Summary Ejectment)"},{"Text":"Criminal and Infraction","Value":"Criminal and Infraction"},{"Text":"Estates","Value":"Estates"},{"Text":"Family","Value":"Family"},{"Text":"Incompetency","Value":"Incompetency"},{"Text":"Registration","Value":"Registration"},{"Text":"Special Proceedings (non-confidential)","Value":"Special Proceedings (non-confidential)"},{"Text":"Wills Deposited for Safekeeping","Value":"Wills Deposited for Safekeeping"}],"dataTextField":"Text","dataValueField":"Value","filter":"contains"});});
+</script><label id="caseCriteria_CaseType_listbox_label" class="comboBoxLabelNoInput ClickThroughIE" for="caseCriteria_CaseType_listbox" style="position: absolute;">Filter by Case Type</label></fieldset>
+                    <fieldset><input data-val-kendocombobox="Please select a valid Case Status." id="caseCriteria_CaseStatus" name="caseCriteria.CaseStatus" type="text" /><script>
+    jQuery(function(){jQuery("#caseCriteria_CaseStatus").kendoComboBox({"dataBound":smartSearchObj.ComboBoxInit,"dataSource":[{"Text":"Active Reopened","Value":"AR"},{"Text":"Adjudicated Incompetent","Value":"AINC"},{"Text":"Administrative Closure","Value":"ADMC"},{"Text":"ADR - Alternative Dispute Resolution","Value":"ADR"},{"Text":"Appealed","Value":"APL"},{"Text":"Appealed - Appellate","Value":"APTAP"},{"Text":"Archived","Value":"ARCV"},{"Text":"Closed","Value":"CLO"},{"Text":"Competency Restored","Value":"CR"},{"Text":"Complete","Value":"CMP"},{"Text":"Completed","Value":"COMP"},{"Text":"Consolidated","Value":"CNSLD"},{"Text":"Disposed","Value":"DIS"},{"Text":"Disposed - Clerk of Superior Court","Value":"DCLER"},{"Text":"Disposed - Discontinued","Value":"DDISC"},{"Text":"Disposed - Dismissal on Order of the Court","Value":"DCTDS"},{"Text":"Disposed - Final Judgment No Trial","Value":"DFJNT"},{"Text":"Disposed - Other","Value":"DOTHR"},{"Text":"Disposed - Post Disposition Activity","Value":"DPOST"},{"Text":"Disposed - Trial by Judge","Value":"DTRJU"},{"Text":"Disposed - Trial by Jury","Value":"DTRJR"},{"Text":"Disposed - Trial by Magistrate","Value":"DTRMG"},{"Text":"Disposed - Voluntary Dismissal","Value":"DVOLD"},{"Text":"Filed","Value":"FIL"},{"Text":"Inactive","Value":"INA"},{"Text":"Incompetent to Stand Trial (Incapable to Proceed)","Value":"IST"},{"Text":"Inpatient Involuntarily Committed","Value":"IIC"},{"Text":"IVC: No Longer Meets Criteria","Value":"IVCNLMC"},{"Text":"IVC: Signed Voluntary","Value":"IVCSV"},{"Text":"Match","Value":"MATCH"},{"Text":"No Match","Value":"NM"},{"Text":"Not Complete","Value":"NC"},{"Text":"Not Guilty by Reason of Insanity","Value":"NGRI"},{"Text":"Outpatient Commitment Dangerous","Value":"OCD"},{"Text":"Pending","Value":"PEND"},{"Text":"Pending - Reported to DMV","Value":"PRTDMV"},{"Text":"Pending Expungement","Value":"PE"},{"Text":"Received","Value":"RCV"},{"Text":"Rejected","Value":"RJCT"},{"Text":"Remanded","Value":"REM"},{"Text":"Removal of Mental Health Bar","Value":"RMHB"},{"Text":"Reopened","Value":"REOP"},{"Text":"Return to SBI","Value":"RTSBI"},{"Text":"Small Claims Appeal","Value":"SCA"},{"Text":"SPC Index Conversion","Value":"SIC"},{"Text":"Stayed","Value":"STAY"},{"Text":"Substance Abuse Commitment","Value":"SAC"},{"Text":"Transfer of SPC File","Value":"TSPC"},{"Text":"Transfer to Another County","Value":"TTAC"},{"Text":"Transferred to Superior Court","Value":"TTSC"},{"Text":"Transferred to Superior Court - Juvenile","Value":"TTSCJ"},{"Text":"Transferred to US District Court","Value":"TTUSDC"},{"Text":"Trial De Novo","Value":"ATDN"},{"Text":"Unserved","Value":"US"},{"Text":"Verified","Value":"VRF"},{"Text":"Voluntarily Dismissed with Leave","Value":"VL"},{"Text":"Will/Codicil for Safekeeping Withdrawn","Value":"WCSW"}],"dataTextField":"Text","dataValueField":"Value","filter":"contains"});});
+</script><label id="caseCriteria_CaseStatus_listbox_label" class="comboBoxLabelNoInput ClickThroughIE" for="caseCriteria_CaseStatus_listbox" style="position: absolute;">Filter by Case Status</label></fieldset>
+
+                    <div class="row">
+                      <div class="col-md-6">
+                        <fieldset><input type="text" id="caseCriteria.FileDateStart" name="caseCriteria.FileDateStart" value="" class="tyler-datepicker form-control" autocomplete="off" data-val="true" data-val-regex="Please select a valid date. (MM/DD/YYYY)" data-val-regex-pattern="[OMITTED-REGEX]" < /><label for="caseCriteria.FileDateStart">Filter by File Date Start</label></fieldset>
+                      </div>
+                      <div class="col-md-6">
+                        <fieldset><input type="text" id="caseCriteria.FileDateEnd" name="caseCriteria.FileDateEnd" value="" class="tyler-datepicker form-control" autocomplete="off" data-val="true" data-val-regex="Please select a valid date. (MM/DD/YYYY)" data-val-regex-pattern="[OMITTED-REGEX]" < /><label for="caseCriteria.FileDateEnd">Filter by File Date End</label></fieldset>
+                      </div>
+                    </div>
+                    <div id="SearchCaseJudicialOfficerContainer">
+
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+
+
+
+
+          <input name="Search" id="btnSSSubmit" class="btn btn-primary pull-right" value="Submit" type="submit" />
+        </div>
+        <p id="SideNavPadding" style="height:500px;" class="tyler-hide"></p>
+      </div>
+      <div id="SideNav" class="col-md-3 hidden-sm hidden-xs tyler-hide">
+        <div class="sidebar affix" style="top: auto;">
+
+    <nav id="mysidebar" class="bs-docs-sidebar hidden-print hidden-xs hidden-sm">
+      <div>
+        <ul class="nav bs-docs-sidenav">
+            <li><a href="#SmartSearchSS">Smart Search</a></li>
+            <li><a href="#GeneralOptionsSS">General Options</a></li>
+            <li><a href="#PartySearchCriteriaSS">Party Search Criteria</a></li>
+            <li><a href="#SearchCasesSS">Case Search Criteria</a></li>
+        </ul>
+        <a id="BackToTop" class="back-to-top" href="#top">Back to top</a>
+      </div>
+    </nav>
+
+        </div>
+
+      </div>
+    </div>
+</form>
+<form action="/Portal/SmartSearch/SmartSearch/ResetSmartSearch" id="resetSmartSearchForm" method="get"></form>
+
+<!-- [OMITTED-HEAD] footer, session-timeout dialog -->
