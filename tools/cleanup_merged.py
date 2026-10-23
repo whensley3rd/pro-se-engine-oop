@@ -69,43 +69,52 @@ def remote_head(branch, root):
 
 
 def verdict(branch, root, main_path, prs_of=pr_states, active_of=active_branches):
-    """Return (ok, reason) for removing `branch`."""
+    """Return (ok, reason, remote_sha): whether `branch` may be removed, why, and the origin
+    commit that was checked ("" when origin has no such branch). Deleting the remote branch
+    must be leased on that exact commit."""
     prs = prs_of(branch, root)
     if prs is None:
-        return False, "gh could not list PRs"
+        return False, "gh could not list PRs", ""
     if not prs:
-        return False, "no PR"
+        return False, "no PR", ""
     if any(p["state"] == "OPEN" for p in prs):
-        return False, "open PR"
+        return False, "open PR", ""
     if not any(p["state"] == "MERGED" for p in prs):
-        return False, "PR closed unmerged"
+        return False, "PR closed unmerged", ""
     active = active_of(root)
     if active is None:
-        return False, "session registry unreadable"
+        return False, "session registry unreadable", ""
     if branch in active:
-        return False, "owned by an active session"
+        return False, "owned by an active session", ""
     remote = remote_head(branch, root)
     if remote is None:
-        return False, "origin unreachable"
+        return False, "origin unreachable", ""
     refs = [branch]
     if remote:
         code, _ = run(["git", "fetch", "origin",
                        f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], root)
-        if code != 0:
-            return False, "could not fetch the origin branch"
-        refs.append(f"origin/{branch}")
+        _, fetched = run(["git", "rev-parse", f"origin/{branch}"], root)
+        if code != 0 or fetched != remote:
+            return False, "could not fetch the origin branch it was checked against", ""
+        refs.append(remote)
     for ref in refs:
         code, out = run(["git", "cherry", "origin/main", ref], root)
         if code != 0 or any(line.startswith("+") for line in out.splitlines()):
-            return False, "unique unmerged commits"
+            return False, "unique unmerged commits", ""
+        # git cherry skips merge commits, so a conflict resolution could hide in one.
+        code, merges = run(["git", "rev-list", "--merges", f"origin/main..{ref}"], root)
+        if code != 0 or merges:
+            return False, "merge commits not on main", ""
     wt = worktrees(root).get(branch)
     if wt and wt != main_path:
-        _, dirty = run(["git", "status", "--porcelain", "--ignored"], wt)
+        code, dirty = run(["git", "status", "--porcelain", "--ignored"], wt)
+        if code != 0:
+            return False, "worktree status failed", ""
         if dirty:
-            return False, "worktree not clean"
+            return False, "worktree not clean", ""
     elif wt:
-        return False, "checked out in the main checkout"
-    return True, "merged"
+        return False, "checked out in the main checkout", ""
+    return True, "merged", remote
 
 
 def main(argv=None):
@@ -123,7 +132,7 @@ def main(argv=None):
                        f"refs/heads/{PREFIX}"], root)
     kept = 0
     for branch in branches.splitlines():
-        ok, reason = verdict(branch, root, main_path)
+        ok, reason, inspected = verdict(branch, root, main_path)
         if not ok:
             kept += 1
             print(f"keep   {branch}: {reason}")
@@ -139,12 +148,9 @@ def main(argv=None):
             kept += 1
             print(f"keep   {branch}: git branch -d refused")
             continue
-        inspected = remote_head(branch, root)
         if inspected:
-            _, fetched = run(["git", "rev-parse", f"origin/{branch}"], root)
-            code = 1 if fetched != inspected else run(
-                ["git", "push", f"--force-with-lease=refs/heads/{branch}:{inspected}",
-                 "origin", f":refs/heads/{branch}"], root)[0]
+            code, _ = run(["git", "push", f"--force-with-lease=refs/heads/{branch}:{inspected}",
+                           "origin", f":refs/heads/{branch}"], root)
             if code != 0:
                 kept += 1
                 print(f"keep   {branch}: origin branch changed or could not be deleted")

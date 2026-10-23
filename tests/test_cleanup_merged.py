@@ -30,7 +30,7 @@ def make_repo(tmp_path):
 def test_merged_branch_with_nothing_unique_is_removable(tmp_path):
     work = make_repo(tmp_path)
     git(work, "branch", "feature/done")
-    ok, reason = cm.verdict("feature/done", str(work), str(work),
+    ok, reason, _ = cm.verdict("feature/done", str(work), str(work),
                             lambda b, r: [{"number": 1, "state": "MERGED"}], lambda r: set())
     assert ok, reason
 
@@ -41,7 +41,7 @@ def test_open_closed_or_missing_pr_keeps_branch(tmp_path):
     for prs, why in (([{"number": 1, "state": "OPEN"}], "open PR"),
                      ([{"number": 1, "state": "CLOSED"}], "PR closed unmerged"),
                      ([], "no PR"), (None, "gh could not list PRs")):
-        ok, reason = cm.verdict("feature/x", str(work), str(work), lambda b, r, p=prs: p, lambda r: set())
+        ok, reason, _ = cm.verdict("feature/x", str(work), str(work), lambda b, r, p=prs: p, lambda r: set())
         assert (ok, reason) == (False, why)
 
 
@@ -52,7 +52,7 @@ def test_unique_commit_keeps_merged_branch(tmp_path):
     git(work, "add", ".")
     git(work, "commit", "-m", "unique")
     git(work, "checkout", "main")
-    ok, reason = cm.verdict("feature/y", str(work), str(work),
+    ok, reason, _ = cm.verdict("feature/y", str(work), str(work),
                             lambda b, r: [{"number": 2, "state": "MERGED"}], lambda r: set())
     assert (ok, reason) == (False, "unique unmerged commits")
 
@@ -62,9 +62,9 @@ def test_active_session_or_unreadable_registry_keeps_branch(tmp_path):
     git(work, "branch", "feature/z")
     merged = lambda b, r: [{"number": 3, "state": "MERGED"}]  # noqa: E731
     assert cm.verdict("feature/z", str(work), str(work), merged,
-                      lambda r: {"feature/z"}) == (False, "owned by an active session")
+                      lambda r: {"feature/z"})[:2] == (False, "owned by an active session")
     assert cm.verdict("feature/z", str(work), str(work), merged,
-                      lambda r: None) == (False, "session registry unreadable")
+                      lambda r: None)[:2] == (False, "session registry unreadable")
 
 
 def test_remote_only_commit_keeps_branch(tmp_path):
@@ -77,7 +77,7 @@ def test_remote_only_commit_keeps_branch(tmp_path):
     git(work, "push", "origin", "feature/w")
     git(work, "reset", "--hard", "HEAD~1")  # local branch is behind the remote
     git(work, "checkout", "main")
-    ok, reason = cm.verdict("feature/w", str(work), str(work),
+    ok, reason, _ = cm.verdict("feature/w", str(work), str(work),
                             lambda b, r: [{"number": 4, "state": "MERGED"}], lambda r: set())
     assert (ok, reason) == (False, "unique unmerged commits")
 
@@ -99,7 +99,7 @@ def test_remote_head_reports_sha_absence_and_unreachable_origin(tmp_path):
     assert cm.remote_head("feature/none", str(work)) == ""
     git(work, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
     assert cm.remote_head("feature/r", str(work)) is None
-    ok, reason = cm.verdict("feature/r", str(work), str(work),
+    ok, reason, _ = cm.verdict("feature/r", str(work), str(work),
                             lambda b, r: [{"number": 5, "state": "MERGED"}], lambda r: set())
     assert (ok, reason) == (False, "origin unreachable")
 
@@ -109,3 +109,37 @@ def test_failed_fetch_refuses_the_whole_run(tmp_path, capsys):
     git(work, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
     assert cm.main(["--root", str(work), "--apply"]) == 1
     assert "refused" in capsys.readouterr().out
+
+
+def test_merge_commit_not_on_main_keeps_branch(tmp_path):
+    work = make_repo(tmp_path)
+    git(work, "checkout", "-b", "feature/m")
+    (work / "m.txt").write_text("m")
+    git(work, "add", ".")
+    git(work, "commit", "-m", "side")
+    git(work, "checkout", "main")
+    (work / "n.txt").write_text("n")
+    git(work, "add", ".")
+    git(work, "commit", "-m", "main moves")
+    git(work, "push", "origin", "main")
+    git(work, "checkout", "feature/m")
+    git(work, "merge", "--no-ff", "-m", "merge main", "main")
+    git(work, "checkout", "main")
+    # Both non-merge commits could be patch-equal on main; the merge commit still is not.
+    ok, reason, _ = cm.verdict("feature/m", str(work), str(work),
+                               lambda b, r: [{"number": 6, "state": "MERGED"}], lambda r: set())
+    assert not ok and reason in ("unique unmerged commits", "merge commits not on main")
+
+
+def test_verdict_returns_the_checked_remote_sha_for_the_lease(tmp_path):
+    work = make_repo(tmp_path)
+    git(work, "checkout", "-b", "feature/l")
+    git(work, "push", "origin", "feature/l")
+    git(work, "checkout", "main")
+    sha = subprocess.run(["git", "rev-parse", "feature/l"], cwd=work, capture_output=True,
+                         text=True, check=True).stdout.strip()
+    ok, reason, remote = cm.verdict("feature/l", str(work), str(work),
+                                    lambda b, r: [{"number": 7, "state": "MERGED"}],
+                                    lambda r: set())
+    assert ok, reason
+    assert remote == sha
