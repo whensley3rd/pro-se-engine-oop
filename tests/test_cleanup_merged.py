@@ -143,3 +143,15 @@ def test_verdict_returns_the_checked_remote_sha_for_the_lease(tmp_path):
                                     lambda r: set())
     assert ok, reason
     assert remote == sha
+
+
+def test_pr_lookup_asks_gh_for_the_whole_history(monkeypatch):
+    seen = {}
+
+    def fake_run(args, cwd=None):
+        seen["args"] = args
+        return 0, "[]"
+
+    monkeypatch.setattr(cm, "run", fake_run)
+    assert cm.pr_states("feature/q", ".") == []
+    assert "--limit" in seen["args"] and int(seen["args"][seen["args"].index("--limit") + 1]) >= 1000

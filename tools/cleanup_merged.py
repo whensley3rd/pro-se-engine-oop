@@ -39,7 +39,7 @@ def worktrees(root):
 def pr_states(branch, root):
     """PRs whose head is `branch` as [{"number", "state"}]; None when gh fails."""
     code, out = run(["gh", "pr", "list", "--head", branch, "--state", "all",
-                     "--json", "number,state"], root)
+                     "--limit", "1000", "--json", "number,state"], root)
     return json.loads(out or "[]") if code == 0 else None
 
 
