@@ -185,3 +185,34 @@ def test_record_waits_for_another_writer(services, tmp_path, source):
     report = normalizer.normalize(session, case.id, str(source))
     other.close()
     assert report.failed_sources == () and len(normalizer.manifest(session, case.id)) == 1
+
+
+def test_ocr_named_copies_are_ignored(services, source):
+    normalizer, session, case = services
+    (source / "scan_OCR.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+    (source / "scan_ocr.txt").write_text("already extracted")
+    (source / "keep.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+
+    report = normalizer.normalize(session, case.id, str(source))
+
+    assert report.files_copied == 1
+    assert [Path(row.source_path).name for row in normalizer.manifest(session, case.id)] == ["keep.pdf"]
+
+
+def test_manifest_reuses_hash_computed_during_dedup_pass(services, source, monkeypatch):
+    normalizer, session, case = services
+    source_file = source / "source.pdf"
+    source_file.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    original_sha256 = mod._sha256
+    source_hashes = []
+
+    def record_source_hash(path):
+        if path.is_relative_to(source):
+            source_hashes.append(path)
+        return original_sha256(path)
+
+    monkeypatch.setattr(mod, "_sha256", record_source_hash)
+
+    normalizer.normalize(session, case.id, str(source))
+
+    assert source_hashes == [source_file]
