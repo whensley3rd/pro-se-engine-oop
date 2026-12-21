@@ -27,9 +27,9 @@ originals are moved into the ``01_Originals`` sub-folders. Images convert
 in parallel, one worker process per CPU, and on Windows the usual Ghostscript
 and Tesseract install folders are added to ``PATH`` when they are missing from
 it. The manifest connection waits up to 5 s on a locked database and syncs at
-``NORMAL``. Dropped: the
-``_OCR`` filename skip and the stem-already-normalized shortcut (idempotence
-is by sha256 only). Office and e-mail files (``PASS_THROUGH_EXTENSIONS``)
+``NORMAL``. Files whose stem ends in ``_ocr`` are OCR copies and are ignored;
+the stem-already-normalized shortcut is dropped (idempotence is by sha256
+only). Office and e-mail files (``PASS_THROUGH_EXTENSIONS``)
 are copied unchanged into ``02_Normalized``, as in the original; their text
 is read by the classifier. Audio and other non-convertible files are
 recorded with an empty ``output_path`` and counted as unsupported. Progress
@@ -664,6 +664,8 @@ def _walk(source: Path, workspace: Path) -> list[Path]:
             if not p.is_file() or p.is_symlink():
                 continue
             if p.name.lower() in _SKIP_NAMES or p.suffix.lower() in _SKIP_EXTS:
+                continue
+            if p.stem.lower().endswith("_ocr"):
                 continue
             if workspace in p.parents:
                 continue
