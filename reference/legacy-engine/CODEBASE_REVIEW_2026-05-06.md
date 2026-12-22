@@ -13,7 +13,7 @@ The single most important finding cascades into every other one: **the repo cont
 ### 1. `credentials.json` is committed to GitHub
 
 - File exists at `credentials.json`, contains a real Google OAuth client (`client_id` = `602061320068-q4bk06us88s110a2i2ct641e37q11nu7…`).
-- `git log --all --full-history -- credentials.json` returns commit `357a058 "dd"` — pushed to `https://github.com/henslewm/pro-se-litigation-engine`.
+- `git log --all --full-history -- credentials.json` returns commit `357a058 "dd"` — pushed to `https://github.com/whensley3rd/pro-se-litigation-engine`.
 - It is **not** in `.gitignore` (lines 17-21 list `*.priv`, `*.secret`, `.env`, `.env.*` only).
 - The pre-commit denylist in `scripts/pre-commit.ps1:57-68` does not block `credentials.json` either — so the next commit will silently include it again.
 - `REPO_MIGRATION_NOTES.md:114-130` flagged exactly this on 2026-05-04 with the action *"Rotate the credentials immediately. Then a separate session can purge git history with `git filter-repo` or BFG."* — never executed.

@@ -94,7 +94,7 @@ an in-flight browser operation must return before its next stop check.
 
 ## Verification and open issues
 
-Follow-up: [#15](https://github.com/henslewm/pro-se-engine-oop/issues/15) records
+Follow-up: [#15](https://github.com/whensley3rd/pro-se-engine-oop/issues/15) records
 the user's confirmed missed Consent Order PDF in 21CVS002048-910 (02/11/2021,
 Index # 1). Six inspected case folders held dockets but no originals/JSON
 ledgers. Only this one case's available filing is confirmed; availability in
@@ -148,6 +148,6 @@ implemented; live acceptance remains unverified.
 
 GitHub issues remain open for live acceptance:
 
-- [#12 Original filings and attachments](https://github.com/henslewm/pro-se-engine-oop/issues/12)
-- [#13 Scoped pagination mismatch](https://github.com/henslewm/pro-se-engine-oop/issues/13)
-- [#14 Worker GUI integration](https://github.com/henslewm/pro-se-engine-oop/issues/14)
+- [#12 Original filings and attachments](https://github.com/whensley3rd/pro-se-engine-oop/issues/12)
+- [#13 Scoped pagination mismatch](https://github.com/whensley3rd/pro-se-engine-oop/issues/13)
+- [#14 Worker GUI integration](https://github.com/whensley3rd/pro-se-engine-oop/issues/14)
