@@ -290,3 +290,124 @@ def test_results_survive_a_restart(tmp_path: Path):
     assert reopened.review.inventory(again, case.id) == [doc]
     assert reopened.review.decision_log(again, case.id) == log
     assert _sha(source / "memo.txt") == hashlib.sha256(UNKNOWN_TEXT).hexdigest()
+
+
+# --------------------------------------------------------------------------- #
+# Item 3: hashes and case identity agree across services
+# --------------------------------------------------------------------------- #
+
+from contracts import UnknownFileError  # noqa: E402
+
+
+def _text_pdf(path: Path, text: str) -> None:
+    import fitz
+
+    with fitz.open() as doc:
+        page = doc.new_page()
+        page.insert_textbox(fitz.Rect(40, 40, 550, 780), text, fontsize=11)
+        doc.save(path)
+
+
+def test_text_pdf_keeps_one_hash_from_source_to_inventory(tmp_path: Path):
+    services, session, case = _ready_case(tmp_path)
+    source = tmp_path / "originals"
+    source.mkdir()
+    pdf = source / "already_text.pdf"
+    _text_pdf(pdf, "A filed notice with a real text layer. " * 40)
+    digest = _sha(pdf)
+
+    report = services.normalizer.normalize(session, case.id, str(source))
+    assert (report.files_copied, report.files_ocred, report.files_converted) == (1, 0, 0), "a text PDF is copied, not OCRed"
+    (row,) = services.normalizer.manifest(session, case.id)
+    assert row.source_sha256 == row.output_sha256 == digest
+
+    services.intake.intake(session, case.id, report.normalized_root, SourceContext.LOCAL_DISK)
+    (record,) = services.intake.files(session, case.id)
+    assert record.sha256 == digest and record.case_id == case.id
+    assert record.original_path == str(Path(row.output_path).resolve())
+
+    run = services.classifier.start(session, case.id)
+    services.classifier.step(session, run.run_id)
+    services.classifier.resolve(session, run.run_id, Resolution.SKIP)
+    (proposal,) = services.review.proposals(session, case.id)
+    assert proposal.file_id == record.file_id
+    doc = services.review.promote(
+        session, case.id, proposal.proposal_id, "alice", overrides=PromotionOverrides(doc_type="bank_statement"),
+    )
+    assert doc.content_hash == digest and doc.parent_file_id == record.file_id
+    assert _sha(pdf) == digest, "source preserved"
+
+
+def test_identical_files_in_two_cases_stay_in_their_own_case(tmp_path: Path):
+    services, session, first = _ready_case(tmp_path)
+    second = services.cases.create_case(session, "21CVD000001-590")
+    services.cases.update_settings(session, second.id, FILLED)
+    source = _source(tmp_path, memo__txt=UNKNOWN_TEXT)
+    for case in (first, second):
+        _normalize_and_intake(services, session, case, source)
+
+    a, b = (services.intake.files(session, c.id)[0] for c in (first, second))
+    assert a.sha256 == b.sha256, "same content, same hash"
+    assert (a.case_id, b.case_id) == (first.id, second.id)
+    assert a.file_id != b.file_id
+    assert a.original_path != b.original_path, "each case normalizes into its own workspace folder"
+    with pytest.raises(UnknownFileError):
+        services.intake.get_file(session, second.id, a.file_id)
+
+    for case in (first, second):
+        run = services.classifier.start(session, case.id)
+        services.classifier.step(session, run.run_id)
+        services.classifier.resolve(session, run.run_id, Resolution.SKIP)
+    pa, pb = (services.review.proposals(session, c.id)[0] for c in (first, second))
+    doc = services.review.promote(
+        session, first.id, pa.proposal_id, "alice", overrides=PromotionOverrides(doc_type="bank_statement"),
+    )
+    assert services.review.inventory(session, first.id) == [doc]
+    assert services.review.inventory(session, second.id) == []
+    assert all(e.subject_id != pb.proposal_id for e in services.review.decision_log(session, first.id))
+
+
+def test_archive_members_keep_their_hashes_through_to_intake(tmp_path: Path):
+    import zipfile
+
+    services, session, case = _ready_case(tmp_path)
+    source = tmp_path / "originals"
+    source.mkdir()
+    archive = source / "bundle.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("inside.txt", UNKNOWN_TEXT)
+    archive_hash = _sha(archive)
+
+    report = services.normalizer.normalize(session, case.id, str(source))
+    assert report.archives_extracted == 1 and report.failed_sources == ()
+    rows = services.normalizer.manifest(session, case.id)
+    assert any(r.source_sha256 == archive_hash and r.output_path == "" for r in rows), "the archive itself has no output"
+    member = next(r for r in rows if r.output_path)
+    assert "bundle.zip" in member.notes
+
+    services.intake.intake(session, case.id, report.normalized_root, SourceContext.LOCAL_DISK)
+    (record,) = services.intake.files(session, case.id)
+    assert record.sha256 == member.output_sha256
+    assert _sha(archive) == archive_hash, "source preserved"
+
+
+def test_image_input_needs_tesseract_and_nothing_is_written_without_it(tmp_path: Path):
+    """Tesseract is not installed on the development machine; where it is
+    missing this asserts the explicit, side-effect-free failure rather than
+    pretending OCR ran. Where it is installed the OCR path has its own tests
+    (``tests/test_normalize_production.py``)."""
+    from PIL import Image
+
+    from contracts import ToolUnavailableError
+    from src.features import normalize as normalize_module
+
+    if normalize_module._find_tessdata() is not None:
+        pytest.skip("Tesseract is installed; OCR is exercised in test_normalize_production")
+    services, session, case = _ready_case(tmp_path)
+    source = tmp_path / "originals"
+    source.mkdir()
+    Image.new("RGB", (200, 80), "white").save(source / "scan.png")
+    with pytest.raises(ToolUnavailableError):
+        services.normalizer.normalize(session, case.id, str(source))
+    assert services.normalizer.manifest(session, case.id) == []
+    assert (source / "scan.png").is_file()
