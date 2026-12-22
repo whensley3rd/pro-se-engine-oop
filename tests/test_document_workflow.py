@@ -125,7 +125,7 @@ from contracts import (  # noqa: E402
 
 #: One required term per anchor class of the shipped ``bank_statement`` type.
 BANK_TEXT = (
-    b"Example Credit Union\nStatement Period 01/01/2024 to 01/31/2024\nAccount Holder: Erika Cione\n"
+    b"Example Credit Union\nStatement Period 01/01/2024 to 01/31/2024\nAccount Holder: Dana Defendant\n"
     + b"Ending balance and transaction detail follow for the period shown above. " * 8
     + b"\n"
 )
