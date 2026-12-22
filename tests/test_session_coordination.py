@@ -158,8 +158,8 @@ def test_clean_sync_and_acknowledgment(clients):
 
 def ready(first):
     head = sc.git(first.root, "rev-parse", "HEAD")
-    return {"repository": "henslewm/pro-se-engine-oop", "head_repository": "henslewm/pro-se-engine-oop",
-            "base_repository": "henslewm/pro-se-engine-oop", "head": head, "base": head,
+    return {"repository": "whensley3rd/pro-se-engine-oop", "head_repository": "whensley3rd/pro-se-engine-oop",
+            "base_repository": "whensley3rd/pro-se-engine-oop", "head": head, "base": head,
             "base_branch": "main", "branch": "feature/one", "remote_branches": {"feature/one": head, "main": head},
             "state": "open", "draft": False, "mergeable": True, "mergeable_state": "clean",
             "checks": [{"id": 1, "head_sha": head, "name": "validate", "app": {"id": 1},

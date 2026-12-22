@@ -6,7 +6,7 @@
 
 ---
 
-You are helping refine a working Python/PySide6 desktop application for NC pro-se litigation: document cataloging, Gmail intake, and NC eCourts docket monitoring. Repo: https://github.com/henslewm/pro-se-litigation-engine. The app exists and runs. Do not suggest rebuilding from scratch.
+You are helping refine a working Python/PySide6 desktop application for NC pro-se litigation: document cataloging, Gmail intake, and NC eCourts docket monitoring. Repo: https://github.com/whensley3rd/pro-se-litigation-engine. The app exists and runs. Do not suggest rebuilding from scratch.
 
 ## BINDING CONTRACT (the repo wins over this text if they ever differ)
 
