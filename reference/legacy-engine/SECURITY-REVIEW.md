@@ -1,7 +1,7 @@
 # Security Review — Pre-Public-Release
 
 **Date:** 2026-10-06
-**Scope:** Full repository review (working tree + git history) ahead of making `henslewm/pro-se-litigation-engine` public.
+**Scope:** Full repository review (working tree + git history) ahead of making `whensley3rd/pro-se-litigation-engine` public.
 
 ## Remediation Status
 

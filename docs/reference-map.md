@@ -1,6 +1,6 @@
 # What to read in the reference repo
 
-`henslewm/pro-se-litigation-engine` is the working legacy engine that OOP
+`whensley3rd/pro-se-litigation-engine` is the working legacy engine that OOP
 ports from. It is read-only: port behavior, never edit or push to it. Most of
 it is not worth a session's time. This map says which parts carry proven
 behavior OOP still needs and which to skip. Checked against reference `main`

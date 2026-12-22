@@ -136,7 +136,7 @@ At the previous inspection, the OOP app stored catalog data in SQLite and had
 ledger-path settings, but no Excel master-ledger generation. The download JSON
 manifests are operational tracking, not the user's requested master workbook.
 This missing functionality is tracked in
-https://github.com/henslewm/pro-se-engine-oop/issues/16.
+https://github.com/whensley3rd/pro-se-engine-oop/issues/16.
 
 Existing docket handoffs in `docs/` cover pagination, worker integration,
 original filing downloads, named workspaces and browser recovery. Treat them

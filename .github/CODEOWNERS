@@ -1,7 +1,7 @@
 # Default owner (optional)
-* @henslewm
+* @whensley3rd
 
 # Object/feature code requires focused review
-/object/** @henslewm
-/feature/** @henslewm
-/features/** @henslewm
+/object/** @whensley3rd
+/feature/** @whensley3rd
+/features/** @whensley3rd

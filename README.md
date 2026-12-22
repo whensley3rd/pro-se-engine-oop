@@ -196,7 +196,7 @@ Results show separate docket and filing counts, including verified files,
 unavailable/restricted files and failures. Incomplete discovery/pagination
 retains partial files and cannot report an unqualified successful collection.
 The owner has reported successful original downloads in
-[issue #12](https://github.com/henslewm/pro-se-engine-oop/issues/12#issuecomment-6298072596);
+[issue #12](https://github.com/whensley3rd/pro-se-engine-oop/issues/12#issuecomment-6298072596);
 full live acceptance remains pending. Automated browser tests use synthetic
 markup, not live-verified selectors. Unsupported paging or missing stable
 identity is reported as incomplete. See
