@@ -80,9 +80,14 @@ src/
     errors.py         The only exception -> human text table
     mocks.py          Contract-complete in-memory implementations of every contract
   features/           The Workers. Concrete implementations of contracts/.
-    auth.py           ProductionAuthenticator (SQLite, PBKDF2)
-    cases.py          ProductionCaseRegistry (SQLite)
-    intake.py         ProductionFileIntake (SQLite, PyMuPDF OCR gate)
+    auth.py cases.py            Authenticator (SQLite, PBKDF2) and case registry
+    normalize.py intake.py      Phase 0 normalizer; Phase 1 intake (PyMuPDF OCR quality gate)
+    registry.py vocabulary.py   Doc-type registry (data/doc_types/*.yaml) and vocabulary (data/vocabulary.csv)
+    rules.py rule_authoring.py  Versioned rule library; click-authoring drafts at a pause
+    classifier.py proposals.py  Phase 3 classifier (pause on unknown); human promotion, inventory, decision log
+    docket*.py schedule.py      Docket searches, background worker, scheduled runs
+    mail.py forms.py notify.py diagnostics.py   Gmail import, court forms, SMTP notices, setup checks
+  testing/mocks.py    In-memory implementations used by --mock
   container/          The Wire-Up. The only package importing both ui and features.
     wiring.py         build_mock(), build_production(db_path, workspace_root=, cdp_url=, token_path=)
     notifying.py      _NotifyingScheduler: wraps a DocketScheduler and emails a batch's changes via the Notifier
@@ -95,6 +100,7 @@ tests/
   test_contract_<feature>.py   Contract tests, one file per contracts module
   test_ui.py               Parsing, error text, window smoke tests
   test_wiring.py           The two builders and the notifying scheduler decorator
+  test_document_workflow.py   The document workflow through build_production (see "Document workflow")
   test_boundaries.py       Runs the linter
 PROMPTS.md            Prompts for each session type
 CLAUDE.md             Rules every session gets automatically
@@ -116,9 +122,86 @@ python -m pytest          # contracts x every registered implementation, UI, wir
 python tools/validate_boundaries.py
 ```
 
-Requires Python 3.11+ with `tkinter` (included in the standard installers)
-and `pymupdf` (`pip install -e .`), which file intake uses for the OCR
-quality gate. `pytest` is the only dev dependency.
+Requires Python 3.11+ with `tkinter` (included in the standard installers).
+`pip install -e .` installs the runtime dependencies listed in `pyproject.toml`
+(PyMuPDF, ocrmypdf, py7zr, Pillow, fpdf2, the Google API client, Playwright,
+cryptography, requests, PyYAML); `pytest` is the only dev dependency.
+Production mode also needs these programs, which pip does not install:
+
+- **Tesseract** (OCR of scanned PDFs and images). Without it, normalizing an
+  image or a scanned PDF stops with a tool-unavailable error before anything
+  is written; text PDFs and text files do not need it. Setup > Run checks
+  reports whether it is found (it is an optional check).
+- **Ghostscript** (optional; PDF repair before OCR) and **Chrome** (docket
+  searches only).
+
+## Document workflow
+
+The Normalize, Intake, Classify and Review tabs run one case's documents from
+originals to a human-approved inventory. Originals are only read; every derived
+file goes into the case workspace.
+
+1. **Register and log in** (production mode starts at the login screen), then
+   pick or create a case.
+2. **Case settings.** Fill all eight template variables (plaintiff, defendant,
+   both counsel and firms, judge, case number) and Save. A classifier run will
+   not start while any is blank; the run is refused with the names of the
+   missing variables.
+3. **Normalize.** Choose the source folder and click **Normalize**. Files are
+   flattened, archives unzipped, convertible types turned into PDFs and scanned
+   PDFs/images OCRed into `<workspace>/<case>/_Intake/02_Normalized`. The
+   manifest lists each source's SHA-256, its output and its output SHA-256.
+   Identical content is processed once; re-running adds nothing.
+4. **Intake.** Point **Originals folder** at the normalized folder (or any
+   folder) and click **Run intake**. Each file gets a hash, a medium and an
+   OCR-quality status. Files that cannot be read as text are not classified:
+   unknown media (for example video) are *deferred*, and PDFs with almost no
+   text (below the case's empty-text threshold, default 50 characters) are
+   *OCR problems*. Re-running intake over the same tree adds no rows.
+5. **Classify.** **Start** a run, then **Step**. When no active rule matches a
+   file (or rules conflict, or required fields cannot be extracted) the run
+   pauses and shows why. Choose **Skip** (record it as
+   `unknown_pending_review`), **Reload** (re-read the registry and rules and
+   re-check this file and every file skipped earlier in the run) or **Abort**
+   (stop; **Resume** later returns to the same pause, even after a restart).
+6. **Rules.** Rules are created only through **Create rule...** at a PDF pause
+   (see below). The matching vocabulary and document types are human-authored
+   files: `data/doc_types/*.yaml` and `data/vocabulary.csv`, located relative
+   to the application, not the working directory. Edit them in a text editor;
+   **Reload** applies the changes to the paused run.
+7. **Review.** **Proposals** lists what the classifier proposed, matched or not.
+   **Promote to inventory** (an unmatched proposal needs a document type) or
+   **Reject** with a reason. **Inventory** and **Decision log** show the
+   result; nothing reaches the inventory without this step, and every decision
+   is logged.
+
+Everything above is stored in the SQLite database (`--db`), so a restart keeps
+settings, manifest, files, runs, proposals, inventory and the decision log.
+
+**Scheduler notifications.** The Schedule tab re-runs saved docket searches on
+a random interval; when a batch finds changes, they are emailed through the
+settings on the Notifications tab (see below). A missing key or a delivery
+failure is logged and does not fail the batch.
+
+**Log diagnostics.** The application writes `debug.log` next to the database
+unless `--log` says otherwise. Setup > **Load diagnostics** shows that log's
+location and recent lines; Setup > **Run checks** reports Chrome, the debug
+browser, Tesseract, Ghostscript, the documents folder and the database.
+
+**Missing operator controls.** The UI cannot do the following; each needs a
+file edit or has no operator path today:
+
+- Author a rule by typing it, or list, edit, retire or dry-run existing rules
+  outside a pause (rule management is only exposed as click-authoring at a PDF
+  pause; the rule library itself is not shown in the UI).
+- Edit document types or the vocabulary (edit the YAML/CSV files above).
+- Write to the legacy original/working ledger workbooks. Their paths are stored
+  as settings only. Reconciliation with the legacy catalog/scanner
+  specification is not claimed here.
+
+Automated coverage of this workflow, including restart persistence, is in
+`tests/test_document_workflow.py`; OCR paths need Tesseract and are skipped or
+asserted as "tool unavailable" where it is not installed.
 
 ## Notification settings
 
