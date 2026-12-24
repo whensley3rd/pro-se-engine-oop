@@ -7,6 +7,7 @@ tree is empty folders: nothing is moved, copied or deleted.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -166,6 +167,7 @@ def _blocked(root: Path, paths: list[str]) -> tuple[str, ...]:
         folder = root
         for part in relative.split("/"):
             folder = folder / part
-            if folder.exists() and not folder.is_dir():
+            # lexists: a dangling link is in the way although exists() says it is not there.
+            if os.path.lexists(folder) and not folder.is_dir():
                 blocked.add(folder.relative_to(root).as_posix())
     return tuple(sorted(blocked))

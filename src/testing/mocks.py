@@ -1807,7 +1807,7 @@ class MockDocFiling(DocFiling):
         if not dest_folder.strip() or not root.is_dir():
             raise RootNotFoundError(dest_folder)
         needed = {root.joinpath(*p.split("/")[:n]) for p in paths for n in range(1, p.count("/") + 2)}
-        blocked = sorted(f.relative_to(root).as_posix() for f in needed if f.exists() and not f.is_dir())
+        blocked = sorted(f.relative_to(root).as_posix() for f in needed if os.path.lexists(f) and not f.is_dir())
         if blocked:
             raise FolderTreeError(tuple(blocked))
         existing = tuple(p for p in paths if (root / p).is_dir())
