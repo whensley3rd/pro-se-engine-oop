@@ -116,29 +116,11 @@ Gaps, stated plainly:
   passed with no skips.
 - **Not exercised:** docket searches, Gmail import, court forms, the scheduler
   and SMTP notifications, and the original/working ledger workbooks.
-- **Legacy catalog/scanner reconciliation was not performed.** The sibling
-  `pro-se-litigation-engine` specification was not checked, so the original
-  workflow is not claimed complete.
+- **Legacy catalog/scanner reconciliation** is recorded in
+  `legacy-reconciliation-2026-12-24.md`: the sibling spec was checked and the
+  gaps are listed there. The original workflow is still not claimed complete
+  (Excel authority, privilege detection, recatalog and audit sampling are open).
 
-## Legacy catalog/scanner reconciliation: not done
+## Legacy catalog/scanner reconciliation
 
-This verification covers the OOP catalog workflow only. The sibling
-`pro-se-litigation-engine` repository is not on this machine, and its
-specifications were **not** checked against this workflow here; only the
-snapshot under `reference/legacy-engine/` exists locally and it was not
-reconciled either. The original workflow is therefore not claimed complete.
-
-Outstanding work already recorded elsewhere (read this session, not
-re-audited):
-
-- `REQUIREMENTS.md` (2026-10-21 refresh) lists R001 (complete governed workflow),
-  R007 to R009 (Excel master ledger creation, catalog sheets and atomic updates),
-  R029 (ledger-driven naming and folder projections), R031 (dry-run backfill of
-  the legacy corpus) and R049 (event-ledger query, append and export) as
-  partial or missing.
-- Issue #16 carries the owner decision of 2026-10-20 that Excel is the main
-  record, with the current SQLite catalog tables to be rebuildable from it or
-  removed. A search of `src/`, `contracts/`, `main.py` and `pyproject.toml` for
-  `openpyxl` or `Chronological_Ledger` finds nothing, so no workbook is written
-  today and the catalog's source of truth is still SQLite. Issue #16 is closed;
-  a successor issue was not found and needs to be opened.
+See `legacy-reconciliation-2026-12-24.md` (issue #124).
