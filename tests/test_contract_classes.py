@@ -17,7 +17,6 @@ from contracts import (
     DocClassError,
     FolderTreeError,
     InvalidAssignmentError,
-    Resolution,
     RootNotFoundError,
     SessionExpiredError,
     SourceContext,
