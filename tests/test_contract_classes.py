@@ -134,6 +134,29 @@ def test_create_tree_stops_before_creating_when_blocked(signed_in, tmp_path: Pat
     assert [p.name for p in dest.iterdir()] == ["99_ARCHIVE"]
 
 
+def _dangling_link(link: Path, target: Path) -> None:
+    """A link to a folder that no longer exists: a symlink, or on Windows
+    without the symlink privilege, a junction."""
+    target.mkdir()
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        winapi = pytest.importorskip("_winapi")
+        winapi.CreateJunction(str(target), str(link))
+    target.rmdir()
+
+
+def test_create_tree_counts_a_dangling_link_as_blocking(signed_in, tmp_path: Path):
+    _, _, filing, session = signed_in
+    dest = tmp_path / "staging"
+    dest.mkdir()
+    _dangling_link(dest / "99_ARCHIVE", tmp_path / "gone")
+    with pytest.raises(FolderTreeError) as caught:
+        filing.create_tree(session, str(dest))
+    assert caught.value.blocked == ("99_ARCHIVE",)
+    assert [p.name for p in dest.iterdir()] == ["99_ARCHIVE"]
+
+
 # --------------------------------------------------------------------------- #
 # Assignment
 # --------------------------------------------------------------------------- #
