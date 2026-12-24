@@ -55,7 +55,8 @@ class CatalogSetupScreen(Screen):
         actions.columnconfigure(1, weight=1)
         self._why = Field(actions, 0, "Retirement reason")
         ttk.Button(actions, text="Dry-run", command=self._on_dry_run).grid(row=0, column=2, padx=(8, 0))
-        ttk.Button(actions, text="Retire", command=self._on_retire).grid(row=0, column=3, padx=(8, 0))
+        ttk.Button(actions, text="Activate", command=self._on_activate).grid(row=0, column=3, padx=(8, 0))
+        ttk.Button(actions, text="Retire", command=self._on_retire).grid(row=0, column=4, padx=(8, 0))
 
     def refresh(self) -> None:
         self._refresh_values()
@@ -135,6 +136,20 @@ class CatalogSetupScreen(Screen):
             f"{report.rule_id} v{report.version}: {len(report.matches)} of {report.files_checked} files match, "
             f"{report.new_conflicts} new conflicts."
         )
+
+    def _on_activate(self) -> None:
+        context = self._context()
+        chosen: Rule | None = self._list.first_selected()
+        if context is None or chosen is None:
+            self._status("Select a rule first.")
+            return
+        try:
+            rule = self._rules.activate(*context, chosen.rule_id, context[0].user.username)
+        except AppError as exc:
+            self._fail(exc)
+            return
+        self._refresh_rules()
+        self._status(f"Activated {rule.rule_id} v{rule.version}.")
 
     def _on_retire(self) -> None:
         context = self._context()

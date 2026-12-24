@@ -285,3 +285,28 @@ def test_a_rule_id_that_cannot_name_a_file_is_refused(logged_in, rule_id):
         return
     with pytest.raises(InvalidRuleError):
         catalog.rules.author(session, case.id, _definition(catalog, rule_id=rule_id), "alice")
+
+
+def test_a_stored_version_cannot_be_changed_by_editing_its_file(logged_in):
+    catalog, session, case = logged_in
+    if not isinstance(catalog.rules, ProductionRuleLibrary):
+        return
+    catalog.rules.author(session, case.id, _definition(catalog, rule_id="KEPT"), "alice")
+    path = _yaml_folder(catalog, case) / "KEPT.v1.yaml"
+    original = path.read_text(encoding="utf-8")
+
+    path.write_text(original.replace("status: draft", "status: active"), encoding="utf-8")
+    assert catalog.rules.get_rule(session, case.id, "KEPT").status is RuleStatus.DRAFT
+    assert "status: draft" in path.read_text(encoding="utf-8")
+
+    changed = yaml.safe_load(original)
+    changed["notes"] = "edited in place"
+    path.write_text(yaml.safe_dump(changed), encoding="utf-8")
+    with pytest.raises(StorageError):
+        catalog.rules.rules(session, case.id)
+
+    path.write_text(original, encoding="utf-8")
+    changed.update(version=2, status="active")
+    (path.parent / "KEPT.v2.yaml").write_text(yaml.safe_dump(changed), encoding="utf-8")
+    with pytest.raises(StorageError):
+        catalog.rules.rules(session, case.id)

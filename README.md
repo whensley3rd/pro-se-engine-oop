@@ -207,7 +207,8 @@ are. An original holding drawings, charts, pivot tables, macros or sheet
 extensions is refused, because saving would drop them.
 
 Edits you make in the catalog sheets are read back, and the workbook wins when
-both sides changed. `Decision_Log` edits are undone. Close the workbook in Excel
+both sides changed. Edits to `Intake_Batches`, `Runs`, `Rules` and
+`Decision_Log` are undone. Close the workbook in Excel
 before syncing. Intake, classification, review, recatalog, rule and vocabulary
 changes sync automatically when the paths are set; if the workbook cannot be
 written, **Ledger > Check** shows how many rows are waiting. The SQLite catalog
@@ -223,8 +224,8 @@ YAML files).
 - **Projection** copies reviewed originals into `by_type`, `by_date` and
   `by_custodian` folders using the name template in Case settings. Originals are
   not moved and nothing is overwritten.
-- **Catalog setup** adds or deprecates vocabulary values, and dry-runs or retires
-  rules.
+- **Catalog setup** adds or deprecates vocabulary values, and dry-runs, activates
+  or retires rules.
 
 A file that is moved or renamed and taken in again keeps its file id.
 

@@ -427,7 +427,7 @@ class ProductionClassifier(Classifier):
             )
         row.skipped = still
         outcome = self._classify(record, loaded)
-        if outcome.reason is not None:
+        if outcome.reason is not None and outcome.status is not MatchStatus.OCR_PROBLEM:
             return self._pause(row, record, outcome, len(loaded.active))
         self._paused.pop(row.id, None)
         self._write_proposal(row, record, outcome, ())

@@ -414,16 +414,27 @@ class ProductionRuleLibrary(RuleLibrary):
             for row in self._query(f"SELECT {_COLUMNS} FROM catalog_rules WHERE case_id = ?", (case_id,))
         }
         names = [name.strip() for name in _COLUMNS.split(",")]
-        updates = ", ".join(f"{name} = excluded.{name}" for name in names[2:])
         for key, row in files.items():
-            if indexed.get(key) != row:
-                self._write(
-                    f"INSERT INTO catalog_rules (case_id, {_COLUMNS}) VALUES ({', '.join('?' * (len(names) + 1))})"
-                    f" ON CONFLICT (case_id, rule_id, version) DO UPDATE SET {updates}",
-                    (case_id, *row),
-                )
+            known = indexed.get(key)
+            # definition_json is the only column a version may never change
+            if known is not None and known[3] != row[3]:
+                raise StorageError(f"rule file {key[0]}.v{key[1]}.yaml: a stored version was edited; add a new one")
+            if known is None and indexed and row[2] != RuleStatus.DRAFT.value:
+                raise StorageError(f"rule file {key[0]}.v{key[1]}.yaml: a new version must be a draft")
+        try:
+            with self._db:  # all or nothing: a rebuild must not stop half way
+                for key, row in files.items():
+                    if key not in indexed:
+                        self._db.execute(
+                            f"INSERT INTO catalog_rules (case_id, {_COLUMNS})"
+                            f" VALUES ({', '.join('?' * (len(names) + 1))})",
+                            (case_id, *row),
+                        )
+        except sqlite3.Error as exc:
+            raise StorageError(str(exc)) from exc
+        # the application sets the lifecycle: a file that disagrees is written back
         for key, row in indexed.items():
-            if key not in files:
+            if files.get(key) != row:
                 _write_file(folder / f"{key[0]}.v{key[1]}.yaml", _rule_yaml(_row_to_rule(row)))
 
     def _export(self, session: Session, case_id: int, rule_id: str) -> None:

@@ -69,7 +69,7 @@ class ClassifyScreen(Screen):
             ttk.Button(buttons, text=label, command=command).pack(side="left", padx=(0, 8))
         ttk.Label(
             self,
-            text="Start creates a run over every queued file. Step processes files until the classifier pauses or "
+            text="Start creates a run over every queued or OCR-problem file. Step processes files until the classifier pauses or "
             "finishes. A pause is yours to resolve: skip the file, reload after editing rules, or abort.",
             wraplength=820,
             justify="left",

@@ -2,10 +2,10 @@
 
 Branch `feature/requirements` from main `4b8d0fa`. Rows are from `REQUIREMENTS.md`
 (audit 2026-10-21, so some of its evidence is stale). `[x]` = written on this
-branch and covered by the passing local suite (1275 passed, 18 skipped:
-Tesseract not installed, intermittent Tk startup, mock-only workbook cases).
-`REQUIREMENTS.md` ticks only R025, R030 and R054; other rows have open
-acceptance.
+branch and covered by the local suite (some cases skip: Tesseract not
+installed, intermittent Tk startup, mock-only workbook cases). In
+`REQUIREMENTS.md` this branch ticks R012, R016, R018, R025, R030 and R054;
+other rows have open acceptance.
 
 Limits of what was written:
 

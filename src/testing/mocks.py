@@ -1598,7 +1598,7 @@ class MockClassifier(Classifier):
                 still_skipped.append(file_id)
         state.skipped = still_skipped
         outcome = self._classify(record, settings, active, types)
-        if outcome.reason is not None:
+        if outcome.reason is not None and outcome.status is not MatchStatus.OCR_PROBLEM:
             return self._pause(state, record, outcome, len(active))
         self._write(case_id, record, run_id, outcome)
         state.cursor += 1

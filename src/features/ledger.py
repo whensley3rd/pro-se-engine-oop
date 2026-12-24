@@ -81,6 +81,9 @@ _TABLES = (
 )
 #: The application's own records: an edit is written back, never read in.
 _APP_OWNED = ("Intake_Batches", "Runs", "Rules", "Decision_Log")
+#: Rows a feature can recreate under new ids before a sync: vocabulary is
+#: reseeded, rules are re-read from their files. Matched by these columns.
+_LOGICAL_KEYS = {"catalog_vocabulary": ("field_name", "value"), "catalog_rules": ("rule_id", "version")}
 _EXCERPT_HEADER = ("excerpt_id", "doc_id", "page_range", "notes")
 #: Machine paths are how the workbook is found, so they are not read from it.
 _LOCAL_SETTINGS = ("original_ledger_path", "working_ledger_path", "workspace_path")
@@ -416,8 +419,8 @@ class ProductionCaseLedger(CaseLedger):
             for r in self._db.execute(f"SELECT {', '.join(names)} FROM {table} WHERE case_id = ? ORDER BY id", (case_id,))
         }
         seen = self._digests(case_id, sheet_name)
-        if table == "catalog_vocabulary":
-            self._yield_to_workbook(case_id, sheet, columns, names, stored, seen, run)
+        if table in _LOGICAL_KEYS:
+            self._yield_to_workbook(table, case_id, sheet, columns, names, stored, seen, run)
         matched: set[int] = set()
         last = 1
         for row in range(2, sheet.max_row + 1):
@@ -460,25 +463,25 @@ class ProductionCaseLedger(CaseLedger):
             last += 1
             self._write_row(case_id, sheet_name, sheet, columns, last, names, current, run)
 
-    def _yield_to_workbook(self, case_id, sheet, columns, names, stored: dict, seen: dict, run: _Pass) -> None:
-        """A lost cache is reseeded with default vocabulary rows on first read,
-        before any sync. Those never-synced rows must not block the workbook's
-        own rows for the same value or id; defaults the workbook lacks are kept
-        under a new id."""
+    def _yield_to_workbook(self, table, case_id, sheet, columns, names, stored: dict, seen: dict, run: _Pass) -> None:
+        """Never-synced rows of a rebuilt cache must not block the workbook's own
+        rows for the same key or id; rows the workbook lacks are kept under a
+        new id."""
+        first, second = _LOGICAL_KEYS[table]
         ids, keys = {}, set()
         for row in range(2, sheet.max_row + 1):
             record = _canon(sheet.cell(row, columns["id"]).value)
-            key = (_canon(sheet.cell(row, columns["field_name"]).value), _canon(sheet.cell(row, columns["value"]).value))
+            key = (_canon(sheet.cell(row, columns[first]).value), _canon(sheet.cell(row, columns[second]).value))
             if record.isdigit():
                 ids[int(record)] = key
                 keys.add(key)
-        field, value = names.index("field_name"), names.index("value")
+        field, value = names.index(first), names.index(second)
         displaced = []
         for number, current in list(stored.items()):
             key = (_canon(current[field]), _canon(current[value]))
             if str(number) in seen or (number not in ids and key not in keys):
                 continue
-            self._db.execute("DELETE FROM catalog_vocabulary WHERE id = ? AND case_id = ?", (number, case_id))
+            self._db.execute(f"DELETE FROM {table} WHERE id = ? AND case_id = ?", (number, case_id))
             del stored[number]
             run.pending += 1
             if key not in keys:
@@ -491,7 +494,7 @@ class ProductionCaseLedger(CaseLedger):
         for number, current in enumerate(displaced, highest + 1):
             values = [v for n, v in zip(names, current) if n != "id"]
             self._db.execute(
-                f"INSERT INTO catalog_vocabulary (case_id, id, {', '.join(others)}) VALUES ({holes})",
+                f"INSERT INTO {table} (case_id, id, {', '.join(others)}) VALUES ({holes})",
                 (case_id, number, *values),
             )
             stored[number] = [number if n == "id" else v for n, v in zip(names, current)]

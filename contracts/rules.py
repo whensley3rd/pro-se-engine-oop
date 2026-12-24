@@ -9,9 +9,12 @@ ever called by the classifier to *create* a rule; the classifier only reads
 
 The production library is stored as YAML, one ``<rule_id>.v<n>.yaml`` file per
 version and one folder per case (owner decision, 2026-12-24). The files are
-the record and are re-read on every call, so a human may add a new version file
-by hand; the application changes only a file's lifecycle fields. A file that
-cannot be read makes the library raise ``StorageError`` naming it. A
+re-read on every call, so a human may add a new version file by hand, as a
+``draft``. A stored version's definition is never edited, and its lifecycle
+fields are set only by the application (a hand-changed one is written back).
+An unreadable file, an edited definition or a new non-draft version makes the
+library raise ``StorageError`` naming the file. When the index is empty (a lost
+database) the files are taken as they are. A
 ``rule_id`` must therefore be usable as a file name, and two ids may not differ
 only in letter case.
 

@@ -374,3 +374,24 @@ def test_a_reseeded_vocabulary_does_not_block_the_workbook(production, keep_sequ
     assert sorted(catalog.vocabulary.entries(session, case.id), key=repr) == sorted(before, key=repr)
     assert load_workbook(working)["Vocabulary"].max_row == len(before) + 1
     assert ledger.status(session, case.id).pending == 0
+
+
+@pytest.mark.parametrize("keep_sequence", [True, False])
+@pytest.mark.parametrize("keep_digests", [True, False])
+def test_rules_rebuilt_from_their_files_do_not_duplicate_in_the_workbook(production, keep_sequence, keep_digests):
+    catalog, ledger, session, case, _original_path, working = production
+    first = catalog.rules.rules(session, case.id)[0]
+    catalog.rules.author(session, case.id, dataclasses.replace(first.definition, rule_id="AAA_SECOND"), "alice")
+    ledger.sync(session, case.id)
+    rows = load_workbook(working)["Rules"].max_row
+    with sqlite3.connect(working.parent.parent / "cases.db") as db:
+        db.execute("DELETE FROM catalog_rules")
+        if not keep_digests:
+            db.execute("DELETE FROM ledger_sync WHERE sheet = 'Rules'")
+        if not keep_sequence:
+            db.execute("DELETE FROM sqlite_sequence WHERE name = 'catalog_rules'")
+    catalog.rules.rules(session, case.id)  # re-read from YAML under new ids
+    assert [i for i in ledger.sync(session, case.id).issues if i.sheet == "Rules"] == []
+    assert load_workbook(working)["Rules"].max_row == rows
+    assert len(catalog.rules.rules(session, case.id)) == 2
+    assert ledger.status(session, case.id).pending == 0
