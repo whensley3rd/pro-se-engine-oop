@@ -1778,8 +1778,13 @@ class MockDocClassRegistry(DocClassRegistry):
 
     def _read(self) -> list[DocClass]:
         """All or nothing, so ``create_tree`` never sees a path that leaves its folder."""
-        with self._csv.open(encoding="utf-8-sig", newline="") as handle:
-            rows = list(csv.DictReader(handle))
+        try:
+            with self._csv.open(encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+        except OSError as exc:
+            raise StorageError(str(exc)) from exc
+        except (UnicodeDecodeError, csv.Error) as exc:
+            raise ClassListLoadError((f"{self._csv.name}: {exc}",)) from exc
         problems: list[str] = []
         seen: set[tuple[str, str]] = set()
         for line, row in enumerate(rows, start=2):

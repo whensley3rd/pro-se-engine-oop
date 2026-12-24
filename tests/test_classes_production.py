@@ -51,10 +51,15 @@ def test_bad_table_loads_nothing(built, tmp_path: Path, text, expected, build):
         assert any(expected in problem for problem in caught.value.problems), caught.value.problems
 
 
-def test_missing_table_is_a_storage_error(built, tmp_path: Path):
+@pytest.mark.parametrize("build", [ProductionDocClassRegistry, MockDocClassRegistry])
+def test_unreadable_table_raises_contract_errors(built, tmp_path: Path, build):
     harness, _, _, session = built
     with pytest.raises(StorageError):
-        ProductionDocClassRegistry(harness.auth, tmp_path / "absent.csv").classes(session)
+        build(harness.auth, tmp_path / "absent.csv").classes(session)
+    garbled = tmp_path / "garbled.csv"
+    garbled.write_bytes(HEADER.encode() + b"C1,\xff,s\n")
+    with pytest.raises(ClassListLoadError):
+        build(harness.auth, garbled).classes(session)
 
 
 def test_blank_destination_creates_nothing(built, tmp_path: Path, monkeypatch):
