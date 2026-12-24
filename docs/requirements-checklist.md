@@ -2,7 +2,20 @@
 
 Branch `feature/requirements` from main `4b8d0fa`. Rows are from `REQUIREMENTS.md`
 (audit 2026-10-21, so some of its evidence is stale). `[x]` = written on this
-branch; it is not ticked in `REQUIREMENTS.md` until its tests have run.
+branch and covered by the passing local suite (1275 passed, 18 skipped:
+Tesseract not installed, intermittent Tk startup, mock-only workbook cases).
+`REQUIREMENTS.md` ticks only R025, R030 and R054; other rows have open
+acceptance.
+
+Limits of what was written:
+
+- R003: a county-less number blocks its county forms and the reverse; no alias picker.
+- R007: tested on synthetic workbooks only. An original with drawings, charts,
+  pivots, macros or sheet extensions is refused.
+- R008: the SQLite catalog tables remain as a cache the sync rebuilds. Removing
+  them is your call (#126). Click-authoring drafts and pauses are not mirrored.
+- R016: rules are listed, dry-run and retired; typed authoring is not added.
+- R059: only date fields a rule extracted are kept, with basis `unknown`.
 
 ## Build, in dependency order
 
