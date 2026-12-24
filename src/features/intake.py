@@ -196,7 +196,7 @@ class ProductionFileIntake(FileIntake):
                     raise IntakeAbortedError()
                 _tick(on_progress, INTAKE_PHASE_HASH, i, total, str(path))
                 sha = _sha256(path)
-                existing = self._existing(case_id, sha, str(path))
+                existing = self._existing(case_id, sha, str(path)) or self._moved(case_id, sha, path)
                 if existing is not None:
                     row_id, status = existing
                     self._write("UPDATE intake_files SET last_seen = ? WHERE id = ?", (_now().isoformat(), row_id))
@@ -272,6 +272,25 @@ class ProductionFileIntake(FileIntake):
             (case_id, sha, path),
         )
         return (int(rows[0][0]), Phase2Status(rows[0][1])) if rows else None
+
+    def _moved(self, case_id: int, sha: str, path: Path) -> tuple[int, Phase2Status] | None:
+        """The record of the same content whose file is gone from where it was:
+        the file was moved or renamed, so it keeps its id. The old path is
+        kept in ``notes``. A copy whose original still exists is a new record."""
+        rows = self._query(
+            "SELECT id, phase2_status, original_path, notes FROM intake_files WHERE case_id = ? AND sha256 = ? ORDER BY id",
+            (case_id, sha),
+        )
+        for row_id, status, old_path, notes in rows:
+            if Path(old_path).exists():
+                continue
+            history = f"{notes}\nmoved from {old_path}".strip()
+            self._write(
+                "UPDATE intake_files SET original_path = ?, original_filename = ?, notes = ? WHERE id = ?",
+                (str(path), path.name, history, row_id),
+            )
+            return int(row_id), Phase2Status(status)
+        return None
 
     def _record_new(
         self,

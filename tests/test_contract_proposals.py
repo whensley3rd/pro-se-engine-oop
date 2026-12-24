@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from contracts import (
     UNKNOWN_PENDING_REVIEW,
     AppError,
     DocRecord,
+    EventDateBasis,
     LogAction,
     MatchStatus,
     PromotionOverrides,
@@ -192,3 +194,15 @@ def test_logged_out_session_rejected(reviewed):
         catalog.review.proposals(session, case.id)
     with pytest.raises(SessionExpiredError):
         catalog.review.promote(session, case.id, matched.proposal_id, "alice")
+
+
+def test_promotion_keeps_the_other_dates(reviewed):
+    catalog, session, case, matched, _ = reviewed
+    dated = [f for f in catalog.doc_type.fields if f.kind == "date" and f.name != catalog.doc_type.event_date_field]
+    if not dated:
+        pytest.skip("the harness doc-type declares a single date")
+    doc = catalog.review.promote(
+        session, case.id, matched.proposal_id, "alice",
+        overrides=PromotionOverrides(fields=((dated[0].name, "2024-02-03"),)),
+    )
+    assert doc.secondary_dates == ((EventDateBasis.UNKNOWN, date(2024, 2, 3)),)

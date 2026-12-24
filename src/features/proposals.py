@@ -53,6 +53,7 @@ from src.features.catalog_engine import (
     load_pairs,
     load_strings,
     now,
+    other_dates,
     parse_id,
     validate_field_value,
 )
@@ -269,7 +270,7 @@ class ProductionProposalReview(ProposalReview):
         privilege = ov.privilege_class or p.privilege_class
         if not allowed("privilege_class", privilege.value):
             raise VocabularyError(privilege.value)
-        family, fields = self._resolve(session, p, doc_type, ov, allowed)
+        family, fields, secondary = self._resolve(session, p, doc_type, ov, allowed)
         stamp = now()
         try:
             with self._db:
@@ -281,7 +282,8 @@ class ProductionProposalReview(ProposalReview):
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         case_id, p.file_id, None, "", "not_split", doc_type, family,
-                        p.event_date.isoformat() if p.event_date else None, p.event_date_basis.value, "[]",
+                        p.event_date.isoformat() if p.event_date else None, p.event_date_basis.value,
+                        dump_json([[basis.value, day.isoformat()] for basis, day in secondary]),
                         ov.custodian, dump_json(fields),
                         self._intake.get_file(session, case_id, p.file_id).sha256, p.cluster_id, 1,
                         privilege.value, dump_json(list(ov.issue_tags)), None, "active", stamp.isoformat(), reviewer,
@@ -349,7 +351,7 @@ class ProductionProposalReview(ProposalReview):
 
     def _resolve(
         self, session: Session, p: Proposal, doc_type: str, ov: PromotionOverrides, allowed
-    ) -> tuple[str, list[tuple[str, str]]]:
+    ) -> tuple[str, list[tuple[str, str]], tuple]:
         """Document family of the promoted type and the merged field set:
         proposed values, then extracted, then the human's overrides, each
         category-kind override checked against the vocabulary."""
@@ -357,9 +359,11 @@ class ProductionProposalReview(ProposalReview):
             entry = self._registry.get(session, doc_type)
             family = entry.family
             specs = {f.name: f for f in entry.fields}
+            event_field = entry.event_date_field
         except (UnknownDocTypeError, RegistryLoadError):
             family = p.document_family if p.doc_type == doc_type else "unknown"
             specs = {}
+            event_field = None
         fields = {**dict(p.proposed_fields), **dict(p.extracted_fields)}
         for name, value in ov.fields:
             spec = specs.get(name)
@@ -369,7 +373,7 @@ class ProductionProposalReview(ProposalReview):
                     raise VocabularyError(f"{name}={value}")
                 value = norm
             fields[name] = value
-        return family, list(fields.items())
+        return family, list(fields.items()), other_dates(specs, event_field, fields)
 
     def _find(self, case_id: int, proposal_id: str) -> Proposal:
         row_id = parse_id(proposal_id, "P")

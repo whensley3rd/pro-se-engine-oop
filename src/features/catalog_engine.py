@@ -785,6 +785,23 @@ def _extractor_spec(ex: dict) -> str:
 # --------------------------------------------------------------------------- #
 
 
+def other_dates(
+    specs: dict[str, FieldSpec], event_field: str | None, fields: dict[str, str]
+) -> tuple[tuple[EventDateBasis, date], ...]:
+    """Every date field other than the event date. The registry declares a
+    basis only for the event date, so these are ``UNKNOWN``; the field name in
+    ``fields`` still says what each one is."""
+    found = []
+    for name, value in fields.items():
+        spec = specs.get(name)
+        if spec is None or spec.kind != "date" or name == event_field:
+            continue
+        parsed = parse_date(value)
+        if parsed:
+            found.append((EventDateBasis.UNKNOWN, parsed))
+    return tuple(found)
+
+
 def dump_json(value: object) -> str:
     return json.dumps(value, sort_keys=True, default=str)
 

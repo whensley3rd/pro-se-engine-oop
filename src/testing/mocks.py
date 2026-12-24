@@ -282,7 +282,7 @@ class MockAuthenticator(UserAuthenticator):
 
 # year, type letters, sequence, optional 3-digit county code; space/hyphen between parts
 from core.case_no import CASE_NO_RE as _CASE_NO_RE
-from src.features.catalog_engine import compile_extractor as _compile_extractor, normalize_pages as _normalize_pages
+from src.features.catalog_engine import compile_extractor as _compile_extractor, normalize_pages as _normalize_pages, other_dates
 from src.features.rule_authoring import ProductionRuleAuthoring
 
 
@@ -412,6 +412,14 @@ class MockFileIntake(FileIntake):
             sha = _sha256(path)
             key = (sha, str(path))
             record = known.get(key)
+            if record is None:
+                gone = next((k for k in known if k[0] == sha and not Path(k[1]).exists()), None)
+                if gone is not None:
+                    old = known.pop(gone)
+                    record = dataclasses.replace(
+                        old, original_path=str(path), original_filename=path.name,
+                        notes=f"{old.notes}\nmoved from {gone[1]}".strip(),
+                    )
             if record is not None:
                 record = dataclasses.replace(record, last_seen=_now())
                 updated += 1
@@ -1681,9 +1689,11 @@ class MockProposalReview(ProposalReview):
             if not self._vocabulary.is_allowed(session, case_id, "issue_tag", tag):
                 raise VocabularyError(tag)
         try:
-            family = self._registry.get(session, doc_type).family
+            entry = self._registry.get(session, doc_type)
+            family, event_field = entry.family, entry.event_date_field
+            specs = {f.name: f for f in entry.fields}
         except UnknownDocTypeError:
-            family = p.document_family
+            family, event_field, specs = p.document_family, None, {}
         fields = {**dict(p.proposed_fields), **dict(p.extracted_fields), **dict(ov.fields)}
         now = _now()
         doc = DocRecord(
@@ -1696,7 +1706,7 @@ class MockProposalReview(ProposalReview):
             document_family=family,
             event_date=p.event_date,
             event_date_basis=p.event_date_basis,
-            secondary_dates=(),
+            secondary_dates=other_dates(specs, event_field, fields),
             custodian=ov.custodian,
             fields=tuple(fields.items()),
             content_hash=self._intake.get_file(session, case_id, p.file_id).sha256,
