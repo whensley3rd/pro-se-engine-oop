@@ -270,3 +270,33 @@ def test_a_deprecated_value_survives_a_rebuild_but_cannot_be_newly_assigned(prod
     assert catalog.review.inventory(session, case.id) == before
     _edit(working, "Doc_Inventory", "doc_type", spare)
     assert [i.code for i in ledger.sync(session, case.id).issues] == [LedgerIssueCode.INVALID]
+
+
+@pytest.mark.parametrize(("sheet", "column"), [("Doc_Inventory", "status"), ("Runs", "status"),
+                                               ("Intake_Batches", "source_context")])
+def test_a_misspelled_status_is_not_imported(production, sheet, column):
+    _catalog, ledger, session, case, _original_path, working = production
+    _edit(working, sheet, column, "actve")
+    report = ledger.sync(session, case.id)
+    assert [(i.sheet, i.code) for i in report.issues] == [(sheet, LedgerIssueCode.INVALID)]
+    assert report.read_back == 0
+
+
+def test_a_failed_sync_imports_no_settings(production):
+    catalog, ledger, session, case, _original_path, working = production
+    book = load_workbook(working)
+    for row in book["Settings"].iter_rows():
+        if row[0].value == "judge_name":
+            row[1].value = "Someone Else"
+    book.save(working)
+    with sqlite3.connect(working.parent.parent / "cases.db") as db:
+        db.execute("UPDATE catalog_inventory SET status = 'withdrawn'")
+    held = working.with_name("~$" + working.name)
+    held.write_text("lock", encoding="utf-8")
+    with pytest.raises(LedgerLockedError):
+        ledger.sync(session, case.id)
+    assert catalog.cases.settings(session, case.id).judge_name == FILLED.judge_name
+    held.unlink()
+    assert not ledger.sync(session, case.id).issues
+    assert catalog.cases.settings(session, case.id).judge_name == "Someone Else"
+    assert ledger.status(session, case.id).pending == 0

@@ -23,6 +23,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from contracts import (
     CATALOG_SHEETS,
+    DOC_STATUSES,
     LEDGER_FILENAME,
     CaseLedger,
     CaseRegistry,
@@ -38,7 +39,9 @@ from contracts import (
     LedgerTemplateError,
     LogAction,
     RuleStatus,
+    RunStatus,
     Session,
+    SourceContext,
     StorageError,
 )
 from src.features.catalog_engine import CATALOG_SCHEMA, insert_decision, load_definition
@@ -202,11 +205,13 @@ class ProductionCaseLedger(CaseLedger):
             if not created and not self._is_working_copy(book):
                 raise LedgerSheetError(str(path))
             run = _Pass()
-            self._reconcile(session, case_id, case.folder_name, settings, book, run, write)
+            edited = self._reconcile(session, case_id, case.folder_name, settings, book, run, write)
             if write and (created or run.changed_book):
                 self._save(book, path, staging, stamp)
             if write:
                 self._db.execute("COMMIT")
+                if edited is not None:
+                    self._import_settings(session, case_id, *edited, run)
             return run, path, created
         except PermissionError as exc:
             raise LedgerLockedError(str(path)) from exc
@@ -269,22 +274,35 @@ class ProductionCaseLedger(CaseLedger):
             raise LedgerLockedError(str(path))
         os.replace(staging, path)
 
-    def _reconcile(self, session, case_id, case_name, settings, book, run: _Pass, write: bool) -> None:
-        """Leaves the transaction open; the caller commits or rolls back."""
-        values = self._settings_rows(case_id, case_name, settings, book, run)
-        if write and values is not None:
-            try:
-                self._cases.update_settings(session, case_id, values[0])
-            except InvalidSettingsError:
-                run.issue("Settings", "thresholds", LedgerIssueCode.INVALID)
+    def _reconcile(self, session, case_id, case_name, settings, book, run: _Pass, write: bool):
+        """Leaves the transaction open; the caller commits or rolls back.
+        Returns the settings the workbook changes, to be stored only once
+        everything else has succeeded."""
+        edited = self._settings_rows(case_id, case_name, settings, book, run)
         self._db.execute("BEGIN IMMEDIATE")
-        stored = self._cases.settings(session, case_id) if write else settings
-        self._finish_settings(case_id, case_name, stored, book, run)
+        pending = edited[1] if edited else {}
+        stored = edited[0] if edited and write else settings
+        self._finish_settings(case_id, case_name, stored, book, run, pending)
         for sheet_name, table in _TABLES:
             self._table(case_id, sheet_name, table, book, run)
         if "Excerpt_Map" not in book.sheetnames:
             book.create_sheet("Excerpt_Map").append(list(_EXCERPT_HEADER))
             run.changed_book = True
+        return edited
+
+    def _import_settings(self, session, case_id, settings: CaseSettings, changes: dict, run: _Pass) -> None:
+        """Store the workbook's settings, then remember them. Until both are
+        done the next sync reads them from the workbook again."""
+        try:
+            self._cases.update_settings(session, case_id, settings)
+        except InvalidSettingsError:
+            run.issue("Settings", "thresholds", LedgerIssueCode.INVALID)
+            run.read_back -= len(changes)
+            return
+        self._db.execute("BEGIN IMMEDIATE")
+        for name, value in changes.items():
+            self._remember(case_id, "Settings", name, [value])
+        self._db.execute("COMMIT")
 
     # -- Settings ------------------------------------------------------- #
 
@@ -344,7 +362,7 @@ class ProductionCaseLedger(CaseLedger):
                 run.issue("Settings", field.name, LedgerIssueCode.CONFLICT)
         return (dataclasses.replace(settings, **changes), changes) if changes else None
 
-    def _finish_settings(self, case_id, case_name, stored: CaseSettings, book, run: _Pass) -> None:
+    def _finish_settings(self, case_id, case_name, stored: CaseSettings, book, run: _Pass, pending: dict) -> None:
         sheet, columns, cells = self._settings_cells(book, run)
         seen = self._digests(case_id, "Settings")
         invalid = {i.record_id for i in run.issues if i.sheet == "Settings" and i.code is LedgerIssueCode.INVALID}
@@ -353,7 +371,7 @@ class ProductionCaseLedger(CaseLedger):
             f.name: getattr(stored, f.name) for f in dataclasses.fields(CaseSettings) if f.name not in _LOCAL_SETTINGS
         })
         for name, value in wanted.items():
-            if name in invalid:
+            if name in invalid or name in pending:
                 continue
             row, old = cells.get(name, (None, None))
             if row is None:
@@ -483,7 +501,12 @@ class ProductionCaseLedger(CaseLedger):
         def row(columns: str) -> tuple:
             return self._db.execute(f"SELECT {columns} FROM {table} WHERE id = ?", (key,)).fetchone()
 
-        if table == "intake_files":
+        if table == "intake_batches":
+            source, started, finished = row("source_context, started_at, finished_at")
+            SourceContext(source)
+            datetime.fromisoformat(started)
+            datetime.fromisoformat(finished)
+        elif table == "intake_files":
             ProductionFileIntake._record(row(_FILE_COLUMNS))
         elif table == "catalog_proposals":
             _row_to_proposal(row(_PROPOSAL_COLUMNS))
@@ -494,11 +517,16 @@ class ProductionCaseLedger(CaseLedger):
             RuleStatus(status)
             load_definition(definition)
         elif table == "catalog_runs":
+            RunStatus(row("status")[0])
             for text in row("file_ids_json, skipped_json"):
                 json.loads(text)
         elif table == "catalog_inventory":
             doc = _row_to_doc(row(_DOC_COLUMNS))
+            if doc.status not in DOC_STATUSES:
+                raise ValueError(f"status={doc.status}")
             checks = [("doc_type", doc.doc_type, previous and previous["doc_type"] == doc.doc_type),
+                      ("document_family", doc.document_family,
+                       previous and previous["document_family"] == doc.document_family),
                       ("custodian", doc.custodian, previous and previous["custodian"] == doc.custodian)]
             old_tags = json.loads(previous["issue_tags"] or "[]") if previous else []
             checks += [("issue_tag", tag, tag in old_tags) for tag in doc.issue_tags]
