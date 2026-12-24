@@ -34,6 +34,8 @@ from contracts import (
     Notifier,
     ProposalReview,
     RuleAuthoring,
+    RuleLibrary,
+    Vocabulary,
     SetupChecker,
     UserAuthenticator,
 )
@@ -133,6 +135,8 @@ class Services:
     classes: DocClassRegistry | None = None
     filing: DocFiling | None = None
     ledger: CaseLedger | None = None
+    vocabulary: Vocabulary | None = None
+    rules: RuleLibrary | None = None
     projector: Projector | None = None
     audit: AuditSampler | None = None
     grouped: GroupReview | None = None
@@ -202,6 +206,8 @@ def build_mock() -> Services:
         classes=doc_classes,
         filing=MockDocFiling(auth, cases, doc_classes, review),
         ledger=MockCaseLedger(auth, cases, review),
+        vocabulary=_vocabulary,
+        rules=_rules,
         projector=ProductionProjector(cases, intake, review),
         audit=ProductionAuditSampler(intake, review),
         grouped=ProductionGroupReview(review),
@@ -255,6 +261,7 @@ def build_production(
     editor = ProductionInventoryEditor(db_path, cases, review, registry, vocabulary)
     _mirror(ledger, editor, "recatalog", "undo")
     _mirror(ledger, rules, "author", "activate", "retire")
+    _mirror(ledger, vocabulary, "add_value", "deprecate")
     _mirror(ledger, classifier, "start")
     _mirror_runs(ledger, classifier, "step", "resolve", "resume")
     return Services(
@@ -275,6 +282,8 @@ def build_production(
         classes=doc_classes,
         filing=ProductionDocFiling(db_path, auth, cases, doc_classes),
         ledger=ledger,
+        vocabulary=vocabulary,
+        rules=rules,
         projector=ProductionProjector(cases, intake, review),
         audit=ProductionAuditSampler(intake, review),
         grouped=ProductionGroupReview(review),

@@ -81,7 +81,7 @@ from src.features.catalog_engine import (
     _Reading,
     allowed_check,
     default_extractors_of,
-    detect_combined_pdf,
+    combined_pdf_markers,
     dump_anchors,
     dump_json,
     evaluate,
@@ -143,7 +143,7 @@ class _Outcome:
     hints: tuple[TextHint, ...]
     reading: _Reading
     ocr_status: OcrQualityStatus
-    combined: bool
+    combined: tuple[str, ...]
     warnings: tuple[str, ...]
 
 
@@ -338,7 +338,7 @@ class ProductionClassifier(Classifier):
         unknown = loaded.unknown
         reading = read_pages(record, loaded.settings.first_pages_ocr_window)
         pages = normalize_pages(reading.raw_pages)
-        combined = detect_combined_pdf(pages)
+        combined = combined_pdf_markers(pages)
         ocr_status = OcrQualityStatus.OCR_ERROR if reading.failed else record.ocr_quality_status
         if record.phase2_status is Phase2Status.OCR_PROBLEM or ocr_status in _OCR_PROBLEM:
             return _Outcome(
@@ -493,7 +493,7 @@ class ProductionClassifier(Classifier):
             if doc_type.event_date_field:
                 value = dict(fields).get(doc_type.event_date_field)
                 event_date = parse_date(value) if value else None
-        warnings = list(o.warnings) + list(notes)
+        warnings = list(o.warnings) + list(o.combined) + list(notes)
         previous = self._latest_row(row, record.file_id)
         if previous is not None:
             prev_id, prev_status, prev_warnings = previous
@@ -522,7 +522,7 @@ class ProductionClassifier(Classifier):
                 int(o.ocr_status in _OCR_PROBLEM), o.reading.char_count,
                 round(o.reading.char_count / max(1, len(o.reading.raw_pages)), 1),
                 record.source_context.value, dump_anchors(o.evaluation.anchors if o.evaluation else ()),
-                int(o.combined), dump_json(warnings), cluster_id, subgroup_key, ReviewStatus.PENDING.value,
+                int(bool(o.combined)), dump_json(warnings), cluster_id, subgroup_key, ReviewStatus.PENDING.value,
             ),
         )
 

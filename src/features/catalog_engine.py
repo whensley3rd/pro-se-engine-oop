@@ -288,16 +288,23 @@ def _docx_replacement(m: re.Match[str]) -> str:
     return ""
 
 
-def detect_combined_pdf(pages: tuple[_NormalizedPage, ...]) -> bool:
-    """Heuristic flag only (never splits): more than one distinct case
-    number in the first pages."""
-    seen: set[tuple[str, str, int]] = set()
+def combined_pdf_markers(pages: tuple[_NormalizedPage, ...]) -> tuple[str, ...]:
+    """Heuristic only (never splits): when the first pages name more than one
+    case number, one ``page N: <numbers>`` marker per page that names any."""
+    seen: set[str] = set()
+    markers = []
     for p in pages:
+        found = []
         for m in _CASE_LIKE_RE.finditer(p.text):
             parsed = parse_case_no(m.group(0))
             if parsed:
-                seen.add((parsed.year, parsed.kind, parsed.seq))
-    return len(seen) > 1
+                number = f"{parsed.year}{parsed.kind}{parsed.seq:06d}"
+                if number not in found:
+                    found.append(number)
+        if found:
+            seen.update(found)
+            markers.append(f"page {p.number}: {', '.join(found)}")
+    return tuple(markers) if len(seen) > 1 else ()
 
 
 # --------------------------------------------------------------------------- #

@@ -1270,3 +1270,12 @@ def test_docket_edit_saved_search(harness: Harness):
     screen._mode.set("Attorney bar number")
     screen._save_search.invoke()
     assert len(screen._searches.rows()) == 2
+
+
+def test_docket_tab_says_more_states_are_planned(window):
+    def texts(widget):
+        for child in widget.winfo_children():
+            yield str(child.cget("text")) if "text" in child.keys() else ""
+            yield from texts(child)
+
+    assert "More states planned." in set(texts(window))

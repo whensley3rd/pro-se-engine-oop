@@ -24,6 +24,8 @@ from contracts import (
     DocClassRegistry,
     DocFiling,
     CaseLedger,
+    RuleLibrary,
+    Vocabulary,
     Projector,
     AuditSampler,
     GroupReview,
@@ -50,6 +52,7 @@ from src.ui.screens import (
     DocketScreen,
     FilingScreen,
     LedgerScreen,
+    CatalogSetupScreen,
     ProjectionScreen,
     AuditScreen,
     GroupedScreen,
@@ -105,6 +108,8 @@ class MainWindow:
         classes: DocClassRegistry | None = None,
         filing: DocFiling | None = None,
         ledger: CaseLedger | None = None,
+        vocabulary: Vocabulary | None = None,
+        rules: RuleLibrary | None = None,
         projector: Projector | None = None,
         audit: AuditSampler | None = None,
         grouped: GroupReview | None = None,
@@ -118,6 +123,8 @@ class MainWindow:
         self._classes = classes
         self._filing = filing
         self._ledger = ledger
+        self._vocabulary = vocabulary
+        self._rule_library = rules
         self._projector = projector
         self._audit = audit
         self._grouped = grouped
@@ -280,6 +287,11 @@ class MainWindow:
         self._grouped_screen = None
         if self._grouped is not None:
             self._grouped_screen = self._add_screen(GroupedScreen(self._tabs, self, self._grouped))
+        self._catalog_setup_screen = None
+        if self._vocabulary is not None and self._rule_library is not None:
+            self._catalog_setup_screen = self._add_screen(
+                CatalogSetupScreen(self._tabs, self, self._vocabulary, self._rule_library)
+            )
         self._ledger_screen = None
         if self._ledger is not None:
             self._ledger_screen = self._add_screen(LedgerScreen(self._tabs, self, self._ledger))

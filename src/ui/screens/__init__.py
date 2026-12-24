@@ -9,6 +9,7 @@ from src.ui.screens.filing import FilingScreen
 from src.ui.screens.grouped import GroupedScreen
 from src.ui.screens.audit import AuditScreen
 from src.ui.screens.projection import ProjectionScreen
+from src.ui.screens.catalog_setup import CatalogSetupScreen
 from src.ui.screens.ledger import LedgerScreen
 from src.ui.screens.recatalog import RecatalogScreen
 from src.ui.screens.forms import FormsScreen
@@ -35,6 +36,7 @@ __all__ = [
     "SettingsScreen",
     "FilingScreen",
     "LedgerScreen",
+    "CatalogSetupScreen",
     "ProjectionScreen",
     "AuditScreen",
     "GroupedScreen",
