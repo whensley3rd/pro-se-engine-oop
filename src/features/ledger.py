@@ -79,7 +79,8 @@ _TABLES = (
     ("Doc_Inventory", "catalog_inventory"),
     ("Decision_Log", "catalog_decision_log"),
 )
-_APPEND_ONLY = "Decision_Log"
+#: The application's own records: an edit is written back, never read in.
+_APP_OWNED = ("Intake_Batches", "Runs", "Decision_Log")
 _EXCERPT_HEADER = ("excerpt_id", "doc_id", "page_range", "notes")
 #: Machine paths are how the workbook is found, so they are not read from it.
 _LOCAL_SETTINGS = ("original_ledger_path", "working_ledger_path", "workspace_path")
@@ -435,7 +436,7 @@ class ProductionCaseLedger(CaseLedger):
                 continue
             run.pending += 1
             app_changed_only = current is not None and seen.get(str(key)) == _digest(cells)
-            if current is not None and (app_changed_only or sheet_name == _APPEND_ONLY):
+            if current is not None and (app_changed_only or sheet_name in _APP_OWNED):
                 if not app_changed_only:
                     run.issue(sheet_name, key, LedgerIssueCode.RESTORED)
                 self._write_row(case_id, sheet_name, sheet, columns, row, names, current, run)
@@ -543,6 +544,9 @@ class ProductionCaseLedger(CaseLedger):
             datetime.fromisoformat(run.started_at)
             if run.finished_at:
                 datetime.fromisoformat(run.finished_at)
+            paused = run.status is RunStatus.PAUSED
+            if not 0 <= run.cursor <= len(run.file_ids) or (paused and run.paused_at not in run.file_ids):
+                raise ValueError(f"cursor={run.cursor}")
             for file_id in [*run.file_ids, *run.skipped, *([run.paused_at] if run.paused_at else [])]:
                 require("intake_files", "F", file_id)
         elif table == "catalog_inventory":

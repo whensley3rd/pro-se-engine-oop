@@ -278,7 +278,8 @@ def test_a_misspelled_status_is_not_imported(production, sheet, column):
     _catalog, ledger, session, case, _original_path, working = production
     _edit(working, sheet, column, "actve")
     report = ledger.sync(session, case.id)
-    assert [(i.sheet, i.code) for i in report.issues] == [(sheet, LedgerIssueCode.INVALID)]
+    code = LedgerIssueCode.RESTORED if sheet in ("Runs", "Intake_Batches") else LedgerIssueCode.INVALID
+    assert [(i.sheet, i.code) for i in report.issues] == [(sheet, code)]
     assert report.read_back == 0
 
 
@@ -310,7 +311,8 @@ def test_a_value_the_app_could_not_read_back_is_not_imported(production, sheet, 
     catalog, ledger, session, case, _original_path, working = production
     _edit(working, sheet, column, "not-a-date")
     report = ledger.sync(session, case.id)
-    assert [(i.sheet, i.code) for i in report.issues] == [(sheet, LedgerIssueCode.INVALID)]
+    code = LedgerIssueCode.RESTORED if sheet in ("Runs", "Intake_Batches") else LedgerIssueCode.INVALID
+    assert [(i.sheet, i.code) for i in report.issues] == [(sheet, code)]
     assert catalog.vocabulary.entries(session, case.id) and catalog.rules.rules(session, case.id)
     assert catalog.classifier.runs(session, case.id) and catalog.intake.batches(session, case.id)
 
@@ -336,5 +338,20 @@ def test_a_reference_to_nothing_is_not_imported(production, sheet, column, value
     _catalog, ledger, session, case, _original_path, working = production
     _edit(working, sheet, column, value)
     report = ledger.sync(session, case.id)
-    assert [(i.sheet, i.code) for i in report.issues] == [(sheet, LedgerIssueCode.INVALID)]
+    code = LedgerIssueCode.RESTORED if sheet in ("Runs", "Intake_Batches") else LedgerIssueCode.INVALID
+    assert [(i.sheet, i.code) for i in report.issues] == [(sheet, code)]
     assert report.read_back == 0
+
+
+@pytest.mark.parametrize("cursor", [-2, 99])
+def test_a_run_cursor_outside_its_files_is_refused(production, cursor):
+    catalog, ledger, session, case, _original_path, working = production
+    _edit(working, "Runs", "cursor", cursor)
+    assert [i.code for i in ledger.sync(session, case.id).issues] == [LedgerIssueCode.RESTORED]
+    _edit(working, "Runs", "cursor", cursor)
+    with sqlite3.connect(working.parent.parent / "cases.db") as db:
+        db.execute("DELETE FROM catalog_runs")
+        db.execute("DELETE FROM ledger_sync WHERE sheet = 'Runs'")
+    report = ledger.sync(session, case.id)
+    assert ("Runs", LedgerIssueCode.INVALID) in [(i.sheet, i.code) for i in report.issues]
+    assert catalog.classifier.runs(session, case.id) == []

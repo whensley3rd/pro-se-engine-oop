@@ -16,7 +16,9 @@ The original is never opened for writing. Only the catalog sheets named by
 * only in the database: appended to the sheet; if it had been synced before,
   someone deleted it in Excel, so a ``RESTORED`` issue is reported.
 
-``Decision_Log`` is append-only: an edited row is restored from the database.
+``Intake_Batches``, ``Runs`` and ``Decision_Log`` are the application's own
+records: an edited row is restored from the database. They are still read
+from the workbook when the database has lost them.
 
 Every method takes the caller's ``Session`` and raises ``SessionExpiredError``
 if the authenticator no longer recognises it, before any other check.
