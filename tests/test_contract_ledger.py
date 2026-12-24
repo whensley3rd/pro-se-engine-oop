@@ -232,3 +232,41 @@ def test_content_that_saving_would_drop_is_refused(filed, request):
     with pytest.raises(LedgerTemplateError):
         ledger.sync(session, case.id)
     assert not working.exists()
+
+
+def test_the_original_is_never_the_working_copy(production):
+    catalog, ledger, session, case, original, working = production
+    stored = original.read_bytes()
+    settings = catalog.cases.settings(session, case.id)
+    catalog.cases.update_settings(session, case.id, dataclasses.replace(settings, working_ledger_path=str(original)))
+    with pytest.raises(LedgerTemplateError):
+        ledger.sync(session, case.id)
+    assert original.read_bytes() == stored
+
+
+def test_an_existing_workbook_that_sync_did_not_make_is_left_alone(production, tmp_path: Path):
+    catalog, ledger, session, case, _original_path, _working = production
+    other = _original(tmp_path / "other.xlsx")
+    stored = other.read_bytes()
+    settings = catalog.cases.settings(session, case.id)
+    catalog.cases.update_settings(session, case.id, dataclasses.replace(settings, working_ledger_path=str(other)))
+    with pytest.raises(LedgerSheetError):
+        ledger.sync(session, case.id)
+    assert other.read_bytes() == stored
+
+
+def test_a_deprecated_value_survives_a_rebuild_but_cannot_be_newly_assigned(production, tmp_path: Path):
+    catalog, ledger, session, case, _original_path, working = production
+    used = catalog.review.inventory(session, case.id)[0].doc_type
+    spare = next(v.value for v in catalog.vocabulary.entries(session, case.id, "doc_type") if v.value != used)
+    for value in (used, spare):
+        catalog.vocabulary.deprecate(session, case.id, "doc_type", value, "old", "alice")
+    ledger.sync(session, case.id)
+    before = catalog.review.inventory(session, case.id)
+    with sqlite3.connect(tmp_path / "cases.db") as db:
+        db.execute("DELETE FROM catalog_inventory")
+        db.execute("DELETE FROM ledger_sync WHERE sheet = 'Doc_Inventory'")
+    assert not ledger.sync(session, case.id).issues
+    assert catalog.review.inventory(session, case.id) == before
+    _edit(working, "Doc_Inventory", "doc_type", spare)
+    assert [i.code for i in ledger.sync(session, case.id).issues] == [LedgerIssueCode.INVALID]

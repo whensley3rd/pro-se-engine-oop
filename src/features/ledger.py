@@ -178,11 +178,12 @@ class ProductionCaseLedger(CaseLedger):
         case = self._cases.get_case(session, case_id)
         settings = self._cases.settings(session, case_id)
         path = self._working_path(settings)
+        self._keep_original(settings, path)
         created = not path.exists()
         staging = path.with_name(f".{path.stem}.saving.xlsx")
         try:
             if created:
-                source = self._original(settings, path)
+                source = self._original(settings)
                 if write:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(source, staging)
@@ -198,6 +199,8 @@ class ProductionCaseLedger(CaseLedger):
                 raise (LedgerTemplateError if created else LedgerSheetError)(str(path)) from exc
             if created and any(name in book.sheetnames for name in CATALOG_SHEETS):
                 raise LedgerTemplateError(str(source))
+            if not created and not self._is_working_copy(book):
+                raise LedgerSheetError(str(path))
             run = _Pass()
             self._reconcile(session, case_id, case.folder_name, settings, book, run, write)
             if write and (created or run.changed_book):
@@ -223,12 +226,35 @@ class ProductionCaseLedger(CaseLedger):
         return path if path.suffix.lower() == ".xlsx" else path / LEDGER_FILENAME
 
     @staticmethod
-    def _original(settings: CaseSettings, working: Path) -> Path:
+    def _keep_original(settings: CaseSettings, working: Path) -> None:
+        """Refuse a working path that is the original file under any name."""
+        text = settings.original_ledger_path.strip()
+        if not text:
+            return
+        source = Path(text)
+        try:
+            same = source.resolve() == working.resolve() or (
+                source.exists() and working.exists() and os.path.samefile(source, working)
+            )
+        except OSError as exc:
+            raise StorageError(str(exc)) from exc
+        if same:
+            raise LedgerTemplateError(text)
+
+    @staticmethod
+    def _is_working_copy(book) -> bool:
+        """Only a workbook an earlier sync made carries the case marker."""
+        if "Settings" not in book.sheetnames:
+            return False
+        return any(_canon(row[0]) == _CASE_KEY for row in book["Settings"].iter_rows(max_col=1, values_only=True))
+
+    @staticmethod
+    def _original(settings: CaseSettings) -> Path:
         text = settings.original_ledger_path.strip()
         if not text:
             raise LedgerNotConfiguredError("original_ledger_path")
         source = Path(text)
-        if not source.is_file() or source.resolve() == working.resolve():
+        if not source.is_file():
             raise LedgerTemplateError(text)
         return source
 
@@ -435,7 +461,7 @@ class ProductionCaseLedger(CaseLedger):
             else:
                 sets = ", ".join(f"{n} = ?" for n in names)
                 self._db.execute(f"UPDATE {table} SET {sets} WHERE id = ? AND case_id = ?", (*values, key, case_id))
-            self._validate(case_id, table, key)
+            self._validate(case_id, table, key, None if current is None else dict(zip(names, current)))
             if table == "catalog_inventory" and current is not None:
                 for name, old, new in zip(names, current, values):
                     if _canon(old) != _canon(new):
@@ -450,8 +476,10 @@ class ProductionCaseLedger(CaseLedger):
         self._db.execute("RELEASE ledger_row")
         return True
 
-    def _validate(self, case_id: int, table: str, key: int) -> None:
-        """Raise if the application could not read this row back."""
+    def _validate(self, case_id: int, table: str, key: int, previous: dict | None) -> None:
+        """Raise if the application could not read this row back, or an edit
+        assigns a category value the vocabulary does not allow. ``previous`` is
+        the cached row being edited, ``None`` when the row is being restored."""
         def row(columns: str) -> tuple:
             return self._db.execute(f"SELECT {columns} FROM {table} WHERE id = ?", (key,)).fetchone()
 
@@ -470,12 +498,18 @@ class ProductionCaseLedger(CaseLedger):
                 json.loads(text)
         elif table == "catalog_inventory":
             doc = _row_to_doc(row(_DOC_COLUMNS))
-            checks = [("doc_type", doc.doc_type), ("custodian", doc.custodian)]
-            checks += [("issue_tag", tag) for tag in doc.issue_tags]
-            for field, value in checks:
+            checks = [("doc_type", doc.doc_type, previous and previous["doc_type"] == doc.doc_type),
+                      ("custodian", doc.custodian, previous and previous["custodian"] == doc.custodian)]
+            old_tags = json.loads(previous["issue_tags"] or "[]") if previous else []
+            checks += [("issue_tag", tag, tag in old_tags) for tag in doc.issue_tags]
+            for field, value, kept in checks:
                 known = dict(self._db.execute(
                     "SELECT value, deprecated FROM catalog_vocabulary WHERE case_id = ? AND field_name = ?",
                     (case_id, field),
                 ).fetchall())
-                if value and known and known.get(value) != 0:
+                if not value or not known:
+                    continue
+                # deprecated values stay readable where they already are; they cannot be newly assigned
+                historical = previous is None or kept
+                if value not in known or (known[value] and not historical):
                     raise ValueError(f"{field}={value}")
