@@ -1,0 +1,80 @@
+class_id,relative_path,scope
+C0001,00_ADMIN/Instructions,Worker procedures and assignment lists
+C0002,00_ADMIN/Registers,"Document index, source ledger, exhibit and filing queues, track links"
+C0003,00_ADMIN/Logs,"Audit history, exceptions and QA reports"
+C0004,00_ADMIN/Scripts,Classification tools and configuration
+C0101,01_ORDERS/Orders,"Entered or authenticated court orders in this case, including amended orders"
+C0102,01_ORDERS/Judgments,Judgments and decrees in this case
+C0201,02_FILINGS/Pleadings,"Complaints, answers, counterclaims and amendments"
+C0202,02_FILINGS/Motions,"Motions and applications, including hearing requests seeking relief"
+C0203,02_FILINGS/Responses,"Responses to motions, objections and replies"
+C0204,02_FILINGS/Notices,Court or party notices including hearing dates
+C0205,02_FILINGS/Service,"Standalone returns, certificates and affidavits of service"
+C0206,02_FILINGS/Supporting,"Standalone filed briefs, affidavits, exhibits and financial worksheets"
+C0207,02_FILINGS/Docket,"Docket extracts, filing receipts and rejection confirmations"
+C0301,03_HEARINGS/Recordings,Court session audio and video
+C0302,03_HEARINGS/Transcripts,"Hearing transcripts, corrections and certifications"
+C0303,03_HEARINGS/Minutes,Official minutes and exhibit lists for a session
+C0401,04_DISCOVERY/Requests,"RFPs, interrogatories and requests for admission"
+C0402,04_DISCOVERY/Responses,"Answers, objections and written supplements"
+C0403,04_DISCOVERY/Subpoenas,"Issued subpoenas, subpoena service and compliance correspondence"
+C0404,04_DISCOVERY/Productions,"Cover letters, Bates indexes, intact response bundles and export archives"
+C0405,04_DISCOVERY/Depositions,"Deposition notices, testimony, recordings and attached exhibit sets"
+C050101,05_EVIDENCE/01_INCOME/Pay,"Pay stubs, payroll and bonus details"
+C050102,05_EVIDENCE/01_INCOME/Wage_Forms,"Standalone W-2, 1099 and K-1 forms"
+C050103,05_EVIDENCE/01_INCOME/Employment,"Offers, contracts, compensation plans, RSUs and employer benefit summaries"
+C050104,05_EVIDENCE/01_INCOME/Other_Income,"Social Security, disability, unemployment, rent and trust distributions"
+C050201,05_EVIDENCE/02_TAX/Individual,Personal federal and state returns with schedules and attachments
+C050202,05_EVIDENCE/02_TAX/Business,"Entity returns including 1120, 1120-S and 1065"
+C050203,05_EVIDENCE/02_TAX/Transcripts,"Tax agency return, account and wage transcripts"
+C050204,05_EVIDENCE/02_TAX/Payments,"Extensions, estimated vouchers and tax payment receipts"
+C050301,05_EVIDENCE/03_BANKING/Accounts,"Checking and savings statements, checks, deposits and bank transfers"
+C050302,05_EVIDENCE/03_BANKING/Deposits,CDs and money market deposit accounts
+C050303,05_EVIDENCE/03_BANKING/Payments,"Venmo, Zelle, PayPal, Cash App and Apple Cash histories"
+C050304,05_EVIDENCE/03_BANKING/Safe_Deposit,"Box leases, access logs and inventories"
+C050401,05_EVIDENCE/04_INVESTMENTS_INSURANCE/Retirement,"Pensions, TSP, IRA, 401(k), 403(b) and plan descriptions"
+C050402,05_EVIDENCE/04_INVESTMENTS_INSURANCE/Investments,"Brokerage, stocks, bonds, funds and crypto exchange statements"
+C050403,05_EVIDENCE/04_INVESTMENTS_INSURANCE/Life,"Life insurance values, beneficiaries and policy records"
+C050404,05_EVIDENCE/04_INVESTMENTS_INSURANCE/Coverage,"Health, auto, home, riders and premiums including child allocation"
+C050501,05_EVIDENCE/05_PROPERTY/Real_Estate,"Deeds, HUD-1, closing disclosures and refinance settlements"
+C050502,05_EVIDENCE/05_PROPERTY/Realty_Value,"Appraisals, CMAs and assessed real estate values"
+C050503,05_EVIDENCE/05_PROPERTY/Vehicles,"Titles, registrations and valuations for vehicles, RVs and boats"
+C050504,05_EVIDENCE/05_PROPERTY/Valuables,"Personal property receipts, inventories and appraisals"
+C050601,05_EVIDENCE/06_DEBT/Cards,Personal and business credit card statements
+C050602,05_EVIDENCE/06_DEBT/Mortgage,"Mortgages, HELOCs, amortization and secured realty notes"
+C050603,05_EVIDENCE/06_DEBT/Loans,"Auto, student, business and personal loan records"
+C050604,05_EVIDENCE/06_DEBT/Other_Debt,"Tax liens, collection demands and unpaid obligations"
+C050701,05_EVIDENCE/07_BUSINESS/Accounts,"Profit and loss, balance sheets, general ledgers and QuickBooks exports"
+C050702,05_EVIDENCE/07_BUSINESS/Governance,"Formation, ownership, operating agreements, bylaws and shareholder records"
+C050703,05_EVIDENCE/07_BUSINESS/Valuation,"Enterprise appraisals, goodwill and ownership interest valuations"
+C050801,05_EVIDENCE/08_CHILD/Care_Costs,"Daycare, school tuition, camps, tutoring and activity invoices or receipts"
+C050802,05_EVIDENCE/08_CHILD/Health,"Pediatric, dental, vaccination and therapy records"
+C050803,05_EVIDENCE/08_CHILD/Health_Costs,"Child medical bills, EOBs and out-of-pocket receipts"
+C050804,05_EVIDENCE/08_CHILD/School,"Report cards, attendance, IEP, 504 and school portal records"
+C050805,05_EVIDENCE/08_CHILD/Parenting,"Overnight calendars, exchanges, missed visits and activity logs"
+C050901,05_EVIDENCE/09_COMMUNICATIONS/Messages,"SMS, iMessage, private social messages and chat exports"
+C050902,05_EVIDENCE/09_COMMUNICATIONS/Email,Email including intact headers and attachments
+C050903,05_EVIDENCE/09_COMMUNICATIONS/Parenting_Apps,"OurFamilyWizard, AppClose and similar logs"
+C050904,05_EVIDENCE/09_COMMUNICATIONS/Social,"Social posts, profiles, check-ins and public comments"
+C050905,05_EVIDENCE/09_COMMUNICATIONS/Calls,"Phone logs, voicemail and recorded calls"
+C051001,05_EVIDENCE/10_EVENTS/Travel,"Tickets, itineraries, lodging, dining and hospitality receipts"
+C051002,05_EVIDENCE/10_EVENTS/Journals,Contemporaneous personal journals and incident diaries
+C051003,05_EVIDENCE/10_EVENTS/Media,"Standalone scene photos, audio or video with no more specific class"
+C051004,05_EVIDENCE/10_EVENTS/Location,Standalone location histories and GPS exports
+C051101,05_EVIDENCE/11_OFFICIAL/Police,"Incident reports, dispatch records and 911 calls"
+C051102,05_EVIDENCE/11_OFFICIAL/Other_Cases,"Other case records, outside protective orders and background checks"
+C051103,05_EVIDENCE/11_OFFICIAL/Testing,Standalone substance screening or drug test reports
+C051104,05_EVIDENCE/11_OFFICIAL/Public,Other agency records with no more specific subject
+C051201,05_EVIDENCE/12_EXPENSES_SUPPORT/Support,"Support payment histories, disbursements and agency arrears ledgers"
+C051202,05_EVIDENCE/12_EXPENSES_SUPPORT/Household,"Rent paid, utilities, adult medical expenses and remaining living receipts"
+C0601,06_TRACKS/Analysis,"Internal timelines, issue memos, calculations and hearing notes"
+C0602,06_TRACKS/Drafts,"Unfiled motions, proposed orders and working exhibit compilations"
+C0603,06_TRACKS/Indexes,Track-specific lists of document IDs and pinpoint references
+C0701,07_RESEARCH/Rules,"Statutes, rules and procedural references"
+C0702,07_RESEARCH/Authorities,"Opinions, articles and other legal research"
+C0703,07_RESEARCH/Templates,Blank forms and reusable models
+C0801,08_DERIVATIVES/Access,"OCR, conversions, extracts, transcripts generated by workers and renders"
+C0802,08_DERIVATIVES/Review,"Redactions, annotations, clips and demonstratives"
+C9001,90_INTAKE/New,Unprocessed arrivals
+C9002,90_INTAKE/Review,"Conflicting, inaccessible, damaged, mixed or uncertain items"
+C9901,99_ARCHIVE/Legacy,Preserved historical snapshots and broken shortcut inventories

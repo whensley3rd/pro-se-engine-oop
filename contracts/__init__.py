@@ -23,6 +23,7 @@ Feature map (the pro se litigation engine rebuilt contract-first):
   registry    DocTypeRegistry, Vocabulary   layers 1-2, human-authored, read-only to the classifier
   rules       RuleLibrary                layer 3: versioned rules, dry-run, activate, retire
   classifier  Classifier                 Phase 3: pause-on-unknown, proposals only
+  classes     DocClassRegistry, DocFiling   filing classes, folder tree, human assignment
   proposals   ProposalReview             human-gated promotion, inventory, decision log
   docket      DocketSearcher             eCourts saved searches, runs, change detection
   mail        MailImporter               mailbox search and import
@@ -57,6 +58,18 @@ from contracts.cases import (
     InvalidWorkspaceNameError,
     WorkspaceAlreadyExistsError,
     InvalidSettingsError,
+)
+from contracts.classes import (
+    ClassAssignment,
+    ClassListLoadError,
+    DocClass,
+    DocClassError,
+    DocClassRegistry,
+    DocFiling,
+    FolderTreeError,
+    FolderTreeReport,
+    InvalidAssignmentError,
+    UnknownClassError,
 )
 from contracts.classifier import (
     Classifier,
@@ -363,6 +376,17 @@ __all__ = [
     "UnknownRuleError",
     "RuleStateError",
     "RuleLibrary",
+    # classes
+    "DocClass",
+    "FolderTreeReport",
+    "ClassAssignment",
+    "DocClassError",
+    "ClassListLoadError",
+    "UnknownClassError",
+    "InvalidAssignmentError",
+    "FolderTreeError",
+    "DocClassRegistry",
+    "DocFiling",
     # classifier
     "RunStatus",
     "PauseReason",
