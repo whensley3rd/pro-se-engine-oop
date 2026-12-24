@@ -92,6 +92,8 @@ def test_entry_point_injects_notifier(monkeypatch):
     monkeypatch.setattr(main, "MainWindow", Window)
     main.main(["--mock"])
     assert received["notifier"] is services.notifier
+    assert received["classes"] is services.classes
+    assert received["filing"] is services.filing
     assert received["started"]
 
 
