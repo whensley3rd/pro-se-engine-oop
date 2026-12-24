@@ -81,11 +81,13 @@ class SettingsScreen(Screen):
         thresholds.columnconfigure(1, weight=1)
         for row, (name, label, _parse) in enumerate(_NUMBER_FIELDS):
             self._fields[name] = Field(thresholds, row, label, width=10)
-        paths = ttk.LabelFrame(options, text="Ledger paths", padding=8)
+        paths = ttk.LabelFrame(options, text="Paths and names", padding=8)
         paths.grid(row=1, column=0, sticky="ew", pady=(8, 0))
         paths.columnconfigure(1, weight=1)
         self._fields["original_ledger_path"] = Field(paths, 0, "Original ledger", width=24)
         self._fields["working_ledger_path"] = Field(paths, 1, "Working ledger", width=24)
+        self._fields["workspace_path"] = Field(paths, 2, "Workspace folder", width=24)
+        self._fields["filename_template"] = Field(paths, 3, "Copy name template", width=24)
 
         actions = ttk.Frame(self)
         actions.grid(row=1, column=0, columnspan=2, sticky="w", pady=(12, 0))
@@ -119,7 +121,8 @@ class SettingsScreen(Screen):
             return
         values = {name: self._fields[name].get() for name, _label, _hint in _TEMPLATE_FIELDS}
         values["original_ledger_path"] = self._fields["original_ledger_path"].get()
-        values["working_ledger_path"] = self._fields["working_ledger_path"].get()
+        for name in ("working_ledger_path", "workspace_path", "filename_template"):
+            values[name] = self._fields[name].get()
         try:
             for name, label, parse in _NUMBER_FIELDS:
                 values[name] = parse(self._fields[name].get())

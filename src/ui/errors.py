@@ -13,6 +13,9 @@ from tkinter import TclError
 from contracts.rule_authoring import RuleAuthoringError
 
 from contracts import (
+    InvalidTemplateError,
+    ProjectionFolderError,
+    ProjectionError,
     InvalidAuditError,
     AuditError,
     EmptyRecatalogError,
@@ -205,6 +208,10 @@ _MESSAGES: list[tuple[type[BaseException], Message]] = [
     # audit
     (InvalidAuditError, "Records per phase must be at least 1, and the report folder must exist."),
     (AuditError, "The audit sample could not be drawn."),
+    # projection
+    (InvalidTemplateError, "The filename template in Case settings must use {doc_id} and only {event_date}, {doc_type}, {custodian}, {doc_id} or {original_stem}."),
+    (ProjectionFolderError, "Choose an existing folder for the copies."),
+    (ProjectionError, "The copies could not be made."),
     # intake
     (RootNotFoundError, "That folder does not exist. Choose an existing folder."),
     (UnknownFileError, "That file is not in this case's inventory."),

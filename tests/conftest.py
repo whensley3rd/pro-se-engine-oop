@@ -101,6 +101,7 @@ from contracts import (
 from src.features.ledger import ProductionCaseLedger
 from src.features.audit import ProductionAuditSampler
 from src.features.grouped import ProductionGroupReview
+from src.features.projection import ProductionProjector
 from src.features.recatalog import ProductionInventoryEditor
 from src.features import (
     BackgroundDocketWorker,
@@ -444,6 +445,13 @@ def _sampler(catalog: CatalogHarness) -> ProductionAuditSampler:
     return ProductionAuditSampler(catalog.intake, catalog.review)
 
 
+def _projector(catalog: CatalogHarness) -> ProductionProjector:
+    return ProductionProjector(catalog.cases, catalog.intake, catalog.review)
+
+
+PROJECTION_IMPLEMENTATIONS = {
+    "mock": _over(_mock_catalog, _projector), "production": _over(_production_catalog, _projector)
+}
 GROUPED_IMPLEMENTATIONS = {"mock": _over(_mock_catalog, _grouped), "production": _over(_production_catalog, _grouped)}
 AUDIT_IMPLEMENTATIONS = {"mock": _over(_mock_catalog, _sampler), "production": _over(_production_catalog, _sampler)}
 CLASSES_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_classes, "production": _production_classes}
@@ -467,6 +475,7 @@ ledger_services = _feature_fixture("ledger_services", LEDGER_IMPLEMENTATIONS)
 editor_services = _feature_fixture("editor_services", EDITOR_IMPLEMENTATIONS)
 grouped_services = _feature_fixture("grouped_services", GROUPED_IMPLEMENTATIONS)
 audit_services = _feature_fixture("audit_services", AUDIT_IMPLEMENTATIONS)
+projection_services = _feature_fixture("projection_services", PROJECTION_IMPLEMENTATIONS)
 intake_services = _feature_fixture("intake_services", INTAKE_IMPLEMENTATIONS)
 normalize_services = _feature_fixture("normalize_services", NORMALIZE_IMPLEMENTATIONS)
 catalog = _feature_fixture("catalog", CATALOG_IMPLEMENTATIONS)

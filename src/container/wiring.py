@@ -25,6 +25,7 @@ from contracts import (
     FileIntake,
     FormsDownloader,
     FormsListing,
+    Projector,
     AuditSampler,
     GroupReview,
     InventoryEditor,
@@ -51,6 +52,7 @@ from src.features import (
     ProductionDocTypeRegistry,
     ProductionFileIntake,
     ProductionFormsDownloader,
+    ProductionProjector,
     ProductionAuditSampler,
     ProductionGroupReview,
     ProductionInventoryEditor,
@@ -131,6 +133,7 @@ class Services:
     classes: DocClassRegistry | None = None
     filing: DocFiling | None = None
     ledger: CaseLedger | None = None
+    projector: Projector | None = None
     audit: AuditSampler | None = None
     grouped: GroupReview | None = None
     editor: InventoryEditor | None = None
@@ -199,6 +202,7 @@ def build_mock() -> Services:
         classes=doc_classes,
         filing=MockDocFiling(auth, cases, doc_classes, review),
         ledger=MockCaseLedger(auth, cases, review),
+        projector=ProductionProjector(cases, intake, review),
         audit=ProductionAuditSampler(intake, review),
         grouped=ProductionGroupReview(review),
         editor=MockInventoryEditor(cases, review, _registry, _vocabulary),
@@ -271,6 +275,7 @@ def build_production(
         classes=doc_classes,
         filing=ProductionDocFiling(db_path, auth, cases, doc_classes),
         ledger=ledger,
+        projector=ProductionProjector(cases, intake, review),
         audit=ProductionAuditSampler(intake, review),
         grouped=ProductionGroupReview(review),
         editor=editor,

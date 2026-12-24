@@ -15,10 +15,10 @@ branch; it is not ticked in `REQUIREMENTS.md` until its tests have run.
 - [x] R023 cluster and subgroup review
 - [x] R030 random audit sample report
 - [x] R007, R008, R009, R022 the Excel ledger working copy (owner decision on #16)
-- [ ] R029 descriptive names and folder projections from reviewed records
+- [x] R029 descriptive names and folder projections from reviewed records
 - [ ] R014 vocabulary screen
 - [ ] R016/R017 (operator controls only) list, dry-run and retire rules
-- [ ] R005 workspace path in Case settings
+- [x] R005 workspace path in Case settings
 - [ ] R048 README for the above
 
 ## Already met on main

@@ -46,6 +46,7 @@ from contracts.auth import (
     WeakPasswordError,
 )
 from contracts.cases import (
+    DEFAULT_FILENAME_TEMPLATE,
     DEFAULT_CONFIDENCE_THRESHOLD,
     TEMPLATE_VARIABLES,
     Case,
@@ -253,6 +254,17 @@ from contracts.audit import (
     AuditSampler,
     InvalidAuditError,
 )
+from contracts.projection import (
+    FILENAME_FIELDS,
+    PROJECTION_VIEWS,
+    InvalidTemplateError,
+    ProjectedFile,
+    ProjectionError,
+    ProjectionFolderError,
+    ProjectionReport,
+    ProjectionState,
+    Projector,
+)
 from contracts.registry import (
     VOCABULARY_FIELDS,
     DocType,
@@ -318,6 +330,7 @@ from contracts.vocab import (
 )
 
 __all__ = [
+    "DEFAULT_FILENAME_TEMPLATE",
     "ClickRuleDraft",
     "ClickTarget",
     "ExtractorSelfTest",
@@ -484,6 +497,16 @@ __all__ = [
     "AuditReport",
     "AuditSampler",
     "InvalidAuditError",
+    # projection
+    "FILENAME_FIELDS",
+    "PROJECTION_VIEWS",
+    "InvalidTemplateError",
+    "ProjectedFile",
+    "ProjectionError",
+    "ProjectionFolderError",
+    "ProjectionReport",
+    "ProjectionState",
+    "Projector",
     # docket
     "CaptchaCallback",
     "DOCKET_PHASE_SEARCH",

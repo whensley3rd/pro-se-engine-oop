@@ -24,6 +24,7 @@ from contracts import (
     DocClassRegistry,
     DocFiling,
     CaseLedger,
+    Projector,
     AuditSampler,
     GroupReview,
     InventoryEditor,
@@ -49,6 +50,7 @@ from src.ui.screens import (
     DocketScreen,
     FilingScreen,
     LedgerScreen,
+    ProjectionScreen,
     AuditScreen,
     GroupedScreen,
     RecatalogScreen,
@@ -103,6 +105,7 @@ class MainWindow:
         classes: DocClassRegistry | None = None,
         filing: DocFiling | None = None,
         ledger: CaseLedger | None = None,
+        projector: Projector | None = None,
         audit: AuditSampler | None = None,
         grouped: GroupReview | None = None,
         editor: InventoryEditor | None = None,
@@ -115,6 +118,7 @@ class MainWindow:
         self._classes = classes
         self._filing = filing
         self._ledger = ledger
+        self._projector = projector
         self._audit = audit
         self._grouped = grouped
         self._editor = editor
@@ -285,6 +289,9 @@ class MainWindow:
         self._audit_screen = None
         if self._audit is not None:
             self._audit_screen = self._add_screen(AuditScreen(self._tabs, self, self._audit))
+        self._projector_screen = None
+        if self._projector is not None:
+            self._projector_screen = self._add_screen(ProjectionScreen(self._tabs, self, self._projector))
         self._docket_screen = self._optional(DocketScreen, "docket")
         self._mail_screen = self._optional(MailScreen, "mail")
         self._schedule_screen = self._optional(ScheduleScreen, "scheduler")
