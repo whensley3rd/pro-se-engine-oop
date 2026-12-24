@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from contracts import (
+    MAIL_ORIGINALS_FOLDER,
     AppError,
     CaseNotFoundError,
     CredentialsNotFoundError,
@@ -141,7 +142,7 @@ def test_import_writes_files_and_dedups(connected, tmp_path: Path):
     m1 = rows[0]
     assert isinstance(m1, ImportedMessage)
     assert m1.direction is Direction.INBOUND and m1.imported_at.tzinfo is not None
-    assert len(m1.files) == 2, "body PDF plus one attachment"
+    assert len(m1.files) == 3, "body PDF, one attachment, the original"
     for f in m1.files:
         assert Path(f).is_absolute() and Path(f).is_file() and dest in Path(f).parents
     assert Path(m1.files[0]).suffix.lower() == ".pdf"
@@ -214,7 +215,7 @@ def test_prune_missing_keeps_records_with_any_file_left(connected, tmp_path: Pat
     dest.mkdir()
     importer.import_messages(session, case.id, ["m1"], str(dest))
     (m1,) = importer.imported(session, case.id)
-    assert len(m1.files) == 2
+    assert len(m1.files) == 3
     Path(m1.files[1]).unlink()
     assert importer.prune_missing(session, case.id) == 0
     assert importer.imported(session, case.id) == [m1]
@@ -261,3 +262,16 @@ def test_partially_deleted_import_shows_as_new_and_reimports_in_place(connected,
     assert all(Path(f).is_file() for f in again.files)
     on_disk = sorted(str(p) for p in dest.rglob("*") if p.is_file())
     assert on_disk == sorted(again.files)
+
+
+def test_the_original_message_is_kept(connected, tmp_path: Path):
+    _auth, importer, mailbox, session, case = connected
+    dest = tmp_path / "originals-kept"
+    dest.mkdir()
+    mailbox.add("m9", subject="20CVD006144 hearing", from_addr="a@example.com", to_addr="me@example.com",
+                sent_at=None, body="see you there")
+    importer.import_messages(session, case.id, ["m9"], str(dest))
+    (message,) = importer.imported(session, case.id)
+    original = Path(message.files[-1])
+    assert original.parent.name == MAIL_ORIGINALS_FOLDER and original.suffix == ".eml"
+    assert b"20CVD006144 hearing" in original.read_bytes()

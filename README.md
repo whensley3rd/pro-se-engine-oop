@@ -165,7 +165,10 @@ file goes into the case workspace.
    OCR-quality status. Files that cannot be read as text are not classified:
    unknown media (for example video) are *deferred*, and PDFs with almost no
    text (below the case's empty-text threshold, default 50 characters) are
-   *OCR problems*. Re-running intake over the same tree adds no rows.
+   *OCR problems*: a run records them for review and goes on without
+   pausing. Imported emails keep their original `.eml` in an
+   `_Original_Messages` folder, recorded but not classified a second time.
+   Re-running intake over the same tree adds no rows.
 5. **Classify.** **Start** a run, then **Step**. When no active rule matches a
    file (or rules conflict, or required fields cannot be extracted) the run
    pauses and shows why. Choose **Skip** (record it as

@@ -180,6 +180,7 @@ from contracts.ledger import (
     LedgerTemplateError,
 )
 from contracts.mail import (
+    MAIL_ORIGINALS_FOLDER,
     MAIL_PHASE_FETCH,
     MAIL_PHASE_WRITE,
     CredentialsNotFoundError,
@@ -546,6 +547,7 @@ __all__ = [
     "DocketWorkerEvent",
     "DocketWorkerEventKind",
     # mail
+    "MAIL_ORIGINALS_FOLDER",
     "MAIL_PHASE_FETCH",
     "MAIL_PHASE_WRITE",
     "MailAccount",

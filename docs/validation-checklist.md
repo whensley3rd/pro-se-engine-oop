@@ -66,7 +66,7 @@ failure, the message and the last lines of `debug.log` with case details removed
 | # | Action | Expected | Result |
 |---|---|---|---|
 | D1 | **Mail** tab: choose your OAuth client file, **Connect** (setup is in the README). | Browser consent, then your address is shown. | |
-| D2 | **Search**, pick two messages with attachments, choose a **Destination folder**, **Import selected**. | A PDF of each message plus its attachments. | |
+| D2 | **Search**, pick two messages with attachments, choose a **Destination folder**, **Import selected**. | A PDF of each message, its attachments, and the original `.eml` under `_Original_Messages`. | |
 | D3 | Open the files and compare with Gmail. | Sender, recipients, date, subject and body match; attachments open. | |
 | D4 | Import the same messages again. | Counted as skipped. | |
 | D5 | Set the environment variable `PRO_SE_ENGINE_MASTER_KEY` to a passphrase of your choosing, start the app, **Notifications** tab: fill in SMTP, **Save settings**, **Send test**. | The test email arrives. | |

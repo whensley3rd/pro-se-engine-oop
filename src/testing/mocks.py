@@ -75,6 +75,7 @@ from contracts import (
     MAIL_PHASE_FETCH,
     MAIL_PHASE_WRITE,
     PASS_THROUGH_EXTENSIONS,
+    MAIL_ORIGINALS_FOLDER,
     FORMS_PHASE_DOCUMENT,
     FORMS_PHASE_LISTING,
     MAX_REQUIRED_TERMS,
@@ -428,7 +429,7 @@ class MockFileIntake(FileIntake):
                 if on_progress:
                     on_progress(Progress(INTAKE_PHASE_OCR_GATE, i, total, str(path)))
                 medium, mime = _detect_medium(path)
-                queued = medium in _QUEUED_MEDIA
+                queued = medium in _QUEUED_MEDIA and path.parent.name != MAIL_ORIGINALS_FOLDER
                 record = FileRecord(
                     file_id=f"F{next(self._file_ids):06d}",
                     case_id=case_id,
@@ -595,7 +596,7 @@ class MockNormalizer(Normalizer):
             out_root.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise StorageError(str(exc)) from exc
-        paths = _walk(source)
+        paths = [p for p in _walk(source) if p.parent.name != MAIL_ORIGINALS_FOLDER]
         total = len(paths)
         sizes = [p.stat().st_size for p in paths]
         total_bytes = sum(sizes)
@@ -2707,6 +2708,9 @@ class MockMailImporter(MailImporter):
                     path = folder / re.sub(r"[^\w.-]", "_", name)
                     _write_bytes(path, data)
                     files.append(path)
+                original = dest.resolve() / MAIL_ORIGINALS_FOLDER / f"{folder.name}.eml"
+                _write_bytes(original, "\r\n".join(body_lines).encode("utf-8"))
+                files.append(original)
             except StorageError:
                 failed.append(message_id)
                 continue

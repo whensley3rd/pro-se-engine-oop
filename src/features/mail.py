@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from contracts import (
+    MAIL_ORIGINALS_FOLDER,
     MAIL_PHASE_FETCH,
     MAIL_PHASE_WRITE,
     CaseRegistry,
@@ -208,6 +209,14 @@ class _MailTransport(ABC):
     @abstractmethod
     def attachment(self, message_id: str, attachment_id: str) -> bytes:
         """Raw bytes of one attachment.
+
+        Raises:
+            MailTransportError: The mailbox failed or the id is unknown.
+        """
+
+    @abstractmethod
+    def original(self, message_id: str) -> bytes:
+        """The whole message as RFC 822 bytes, headers included.
 
         Raises:
             MailTransportError: The mailbox failed or the id is unknown.
@@ -447,7 +456,7 @@ class ProductionMailImporter(MailImporter):
     # ------------------------------------------------------------------ #
 
     def _write_message(self, message: _Message, dest: Path, user_email: str) -> ImportedMessage:
-        """Body PDF first, then one file per attachment. All or nothing: if
+        """Body PDF, one file per attachment, then the original. All or nothing: if
         anything fails, the files written so far are removed so the message
         can be retried (it gets no ledger row)."""
         head = message.head
@@ -469,6 +478,12 @@ class ProductionMailImporter(MailImporter):
                 path = dest / _unique_name(dest, f"{prefix} Attachment {safe_name}")
                 path.write_bytes(data)
                 written.append(path)
+            raw = self._transport.original(head.message_id)
+            originals = dest / MAIL_ORIGINALS_FOLDER
+            originals.mkdir(exist_ok=True)
+            path = originals / _unique_name(originals, f"{stem}.eml")
+            path.write_bytes(raw)
+            written.append(path)
         except Exception:
             for path in written:
                 try:
@@ -867,6 +882,14 @@ class _GmailTransport(_MailTransport):
         service = self._require_service()
         resource = self._call(lambda: service.users().messages().get(userId="me", id=message_id, format="full").execute())
         return _message_from_resource(message_id, resource)
+
+    def original(self, message_id: str) -> bytes:
+        service = self._require_service()
+        resource = self._call(lambda: service.users().messages().get(userId="me", id=message_id, format="raw").execute())
+        try:
+            return base64.urlsafe_b64decode(str(resource["raw"]) + "==")
+        except (KeyError, ValueError) as exc:
+            raise MailTransportError(f"message {message_id} has no readable original") from exc
 
     def attachment(self, message_id: str, attachment_id: str) -> bytes:
         service = self._require_service()

@@ -101,6 +101,10 @@ class FakeMailbox(_MailTransport):
             attachments=tuple(_Attachment(name=n, attachment_id=i) for n, i, _ in stored.attachments),
         )
 
+    def original(self, message_id: str) -> bytes:
+        head = self._stored(message_id).head
+        return f"Message-ID: <{message_id}>\r\nSubject: {head.subject}\r\n\r\n{self._stored(message_id).body}".encode()
+
     def attachment(self, message_id: str, attachment_id: str) -> bytes:
         for _, att_id, data in self._stored(message_id).attachments:
             if att_id == attachment_id:

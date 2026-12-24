@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from contracts import (
+    MAIL_ORIGINALS_FOLDER,
     INTAKE_PHASE_HASH,
     INTAKE_PHASE_OCR_GATE,
     INTAKE_PHASE_WALK,
@@ -302,7 +303,7 @@ class ProductionFileIntake(FileIntake):
         settings: CaseSettings,
     ) -> Phase2Status:
         medium, mime, gate = _inspect(path, settings)
-        if medium not in _QUEUED_MEDIA:
+        if medium not in _QUEUED_MEDIA or path.parent.name == MAIL_ORIGINALS_FOLDER:
             status = Phase2Status.DEFERRED
         elif gate.status in _OCR_PROBLEM_STATUSES:
             status = Phase2Status.OCR_PROBLEM
