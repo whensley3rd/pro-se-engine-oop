@@ -6,6 +6,7 @@ import dataclasses
 from pathlib import Path
 
 import pytest
+import yaml
 
 from contracts import (
     MAX_REQUIRED_TERMS,
@@ -22,8 +23,10 @@ from contracts import (
     RuleTerm,
     SessionExpiredError,
     SourceContext,
+    StorageError,
     UnknownRuleError,
 )
+from src.features.rules import ProductionRuleLibrary
 from tests.catalog_helpers import FILLED, definition as _definition
 
 
@@ -243,3 +246,42 @@ def test_logged_out_session_rejected(logged_in):
         catalog.rules.rules(session, case.id)
     with pytest.raises(SessionExpiredError):
         catalog.rules.author(session, case.id, _definition(catalog), "alice")
+
+
+def _yaml_folder(catalog, case) -> Path:
+    database = Path(catalog.rules._db.execute("PRAGMA database_list").fetchone()[2])
+    return database.with_name(f"{database.stem}-rules") / case.case_number
+
+
+def test_rules_are_yaml_files_and_a_hand_written_version_is_read(logged_in):
+    catalog, session, case = logged_in
+    if not isinstance(catalog.rules, ProductionRuleLibrary):
+        return
+    catalog.rules.author(session, case.id, _definition(catalog, rule_id="BY_HAND"), "alice")
+    catalog.rules.activate(session, case.id, "BY_HAND", "alice")
+    folder = _yaml_folder(catalog, case)
+    first = yaml.safe_load((folder / "BY_HAND.v1.yaml").read_text(encoding="utf-8"))
+    assert first["status"] == "active"
+
+    second = {name: first[name] for name in ("rule_id", "doc_type", "required")}
+    second.update(version=2, status="draft", notes="typed by hand")
+    (folder / "BY_HAND.v2.yaml").write_text(yaml.safe_dump(second), encoding="utf-8")
+    rule = catalog.rules.get_rule(session, case.id, "BY_HAND")
+    assert (rule.version, rule.status, rule.definition.notes) == (2, RuleStatus.DRAFT, "typed by hand")
+
+    catalog.rules._db.execute("DELETE FROM catalog_rules")
+    catalog.rules._db.commit()
+    assert [r.version for r in catalog.rules.history(session, case.id, "BY_HAND")] == [1, 2]
+
+    (folder / "BY_HAND.v2.yaml").write_text("status: [", encoding="utf-8")
+    with pytest.raises(StorageError):
+        catalog.rules.rules(session, case.id)
+
+
+@pytest.mark.parametrize("rule_id", ["../escape", "a/b", "trailing."])
+def test_a_rule_id_that_cannot_name_a_file_is_refused(logged_in, rule_id):
+    catalog, session, case = logged_in
+    if not isinstance(catalog.rules, ProductionRuleLibrary):
+        return
+    with pytest.raises(InvalidRuleError):
+        catalog.rules.author(session, case.id, _definition(catalog, rule_id=rule_id), "alice")

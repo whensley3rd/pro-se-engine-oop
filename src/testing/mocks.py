@@ -2748,7 +2748,10 @@ class MockMailImporter(MailImporter):
         self._auth.current_user(session)
         self._cases.get_case(session, case_id)
         ledger = self._imported.get(case_id, [])
-        kept = [m for m in ledger if any(Path(f).exists() for f in m.files)]
+        kept = [
+            m for m in ledger
+            if any(Path(f).exists() for f in m.files if Path(f).parent.name != MAIL_ORIGINALS_FOLDER)
+        ]
         self._imported[case_id] = kept
         return len(ledger) - len(kept)
 

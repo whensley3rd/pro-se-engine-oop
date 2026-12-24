@@ -211,7 +211,8 @@ both sides changed. `Decision_Log` edits are undone. Close the workbook in Excel
 before syncing. Intake, classification, review, recatalog, rule and vocabulary
 changes sync automatically when the paths are set; if the workbook cannot be
 written, **Ledger > Check** shows how many rows are waiting. The SQLite catalog
-tables are a cache that a sync rebuilds from the workbook.
+tables are a cache that a sync rebuilds from the workbook (rules: from their
+YAML files).
 
 ### Other catalog tabs
 
@@ -240,7 +241,7 @@ browser, Tesseract, Ghostscript, the documents folder and the database.
 **Missing operator controls.** The UI cannot do the following:
 
 - Author or edit a rule by typing it (rules are authored by click at a PDF
-  pause, or through the rule library).
+  pause, or by adding a YAML version file, described below).
 - Edit document types (edit the YAML files above).
 
 Automated coverage of this workflow, including restart persistence, is in
@@ -362,9 +363,11 @@ to apply active rules to the paused file and previously skipped files.
 Closing either dialog never resumes a run. Draft editor state is transient;
 confirmed versions remain in the existing case rule library. No fingerprint
 anchors are stored, no rule is inferred from outcomes, and originals are read-only.
-This adds the click-authoring prerequisite without changing the separate
-manual-authoring lifecycle or resolving the rule library's SQLite/YAML storage
-decision (R016).
+Rules are stored as YAML, one `<rule_id>.v<n>.yaml` per version, in
+`<database name>-rules/<case number>/` beside the database (by default
+`Documents/ProSe Engine/app-rules/`). To change a rule by hand, copy its latest
+file to the next version number, set `version` to match and `status: draft`,
+then dry-run and activate it. The workbook's `Rules` sheet only lists them.
 
 ## Gmail mail import setup
 

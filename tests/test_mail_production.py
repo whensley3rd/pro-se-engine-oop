@@ -171,13 +171,13 @@ def test_failed_message_gets_no_row_and_no_files(importer, tmp_path: Path):
     report = imp.import_messages(session, case.id, ["bad", "ok", "ok"], str(dest))
     assert (report.imported, report.skipped, report.failed) == (1, 1, ("bad",))
     assert [m.message_id for m in imp.imported(session, case.id)] == ["ok"]
-    assert sorted(p.name for p in dest.iterdir()) == ["2024-03-01 Email Inbound fine.pdf"]
+    assert sorted(p.name for p in dest.iterdir() if p.is_file()) == ["2024-03-01 Email Inbound fine.pdf"]
     assert imp.imported(session, case.id)[0].direction is Direction.INBOUND
 
     mailbox.fail.clear()
     again = imp.import_messages(session, case.id, ["bad"], str(dest))
     assert (again.imported, again.failed) == (1, ())
-    names = sorted(p.name for p in dest.iterdir())
+    names = sorted(p.name for p in dest.iterdir() if p.is_file())
     assert names == ["2024-03-01 Attachment x.bin", "2024-03-01 Email Inbound broken.pdf", "2024-03-01 Email Inbound fine.pdf"]
 
 

@@ -14,7 +14,7 @@ Limits of what was written:
   pivots, macros or sheet extensions is refused.
 - R008: the SQLite catalog tables remain as a cache the sync rebuilds. Removing
   them is your call (#126). Click-authoring drafts and pauses are not mirrored.
-- R016: rules are listed, dry-run and retired; typed authoring is not added.
+- R016: rules are YAML files; there is no typed rule form in the app.
 - R059: only date fields a rule extracted are kept, with basis `unknown`.
 
 ## Build, in dependency order
@@ -46,7 +46,8 @@ exists (the row's "no UI" note is stale); only live delivery is open.
 ## Decided 2026-12-24
 
 R012, R016, R018, R028, R035, R044, R047, R056: see "Owner decisions" in
-`REQUIREMENTS.md`.
+`REQUIREMENTS.md`. Built on them: OCR problems queue (R018), original `.eml`
+kept (R044), YAML rule library (R016). R012 was already met. R035 is live step C8.
 
 ## Blocked: needs your decision
 

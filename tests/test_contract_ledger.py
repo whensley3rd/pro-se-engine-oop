@@ -311,7 +311,7 @@ def test_a_value_the_app_could_not_read_back_is_not_imported(production, sheet, 
     catalog, ledger, session, case, _original_path, working = production
     _edit(working, sheet, column, "not-a-date")
     report = ledger.sync(session, case.id)
-    code = LedgerIssueCode.RESTORED if sheet in ("Runs", "Intake_Batches") else LedgerIssueCode.INVALID
+    code = LedgerIssueCode.RESTORED if sheet in ("Runs", "Rules", "Intake_Batches") else LedgerIssueCode.INVALID
     assert [(i.sheet, i.code) for i in report.issues] == [(sheet, code)]
     assert catalog.vocabulary.entries(session, case.id) and catalog.rules.rules(session, case.id)
     assert catalog.classifier.runs(session, case.id) and catalog.intake.batches(session, case.id)

@@ -360,7 +360,7 @@ class ProductionMailImporter(MailImporter):
     def prune_missing(self, session: Session, case_id: int) -> int:
         self._cases.get_case(session, case_id)
         rows = self._query("SELECT id, files_json FROM mail_imports WHERE case_id = ?", (case_id,))
-        gone = [(row_id,) for row_id, files_json in rows if not any(Path(f).exists() for f in json.loads(files_json))]
+        gone = [(row_id,) for row_id, files_json in rows if not any(Path(f).exists() for f in _visible(json.loads(files_json)))]
         if gone:
             try:
                 with self._db:
@@ -412,7 +412,7 @@ class ProductionMailImporter(MailImporter):
     def _prune_missing_imports(self, case_id: int) -> None:
         rows = self._query("SELECT id, files_json FROM mail_imports WHERE case_id = ?", (case_id,))
         for record_id, files_json in rows:
-            files = json.loads(files_json)
+            files = _visible(json.loads(files_json))
             if not files or all(not Path(path).is_file() for path in files):
                 self._write("DELETE FROM mail_imports WHERE case_id = ? AND id = ?", (case_id, record_id))
 
@@ -612,6 +612,12 @@ def _query_from_json(text: str) -> MailQuery:
         before=date.fromisoformat(data["before"]) if data["before"] else None,
         max_results=data["max_results"],
     )
+
+
+def _visible(files: Sequence[str]) -> list[str]:
+    """The body PDF and attachments. The preserved original does not keep an
+    import record alive: deleting the others lets the message be imported again."""
+    return [f for f in files if Path(f).parent.name != MAIL_ORIGINALS_FOLDER]
 
 
 def _unique_name(folder: Path, name: str) -> str:

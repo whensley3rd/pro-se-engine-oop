@@ -80,7 +80,7 @@ _TABLES = (
     ("Decision_Log", "catalog_decision_log"),
 )
 #: The application's own records: an edit is written back, never read in.
-_APP_OWNED = ("Intake_Batches", "Runs", "Decision_Log")
+_APP_OWNED = ("Intake_Batches", "Runs", "Rules", "Decision_Log")
 _EXCERPT_HEADER = ("excerpt_id", "doc_id", "page_range", "notes")
 #: Machine paths are how the workbook is found, so they are not read from it.
 _LOCAL_SETTINGS = ("original_ledger_path", "working_ledger_path", "workspace_path")

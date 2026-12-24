@@ -12,7 +12,7 @@ from __future__ import annotations
 import functools
 import logging
 
-from contracts import CaseLedger, CaseRegistry, Classifier, LedgerError, LedgerNotConfiguredError, Session
+from contracts import CaseLedger, CaseRegistry, Classifier, LedgerError, LedgerNotConfiguredError, RuleLibrary, Session, StorageError
 
 _log = logging.getLogger(__name__)
 
@@ -29,6 +29,21 @@ def _mirror_runs(ledger: CaseLedger, cases: CaseRegistry, classifier: Classifier
     edits made while a run is paused must be in before it goes on."""
     for name in methods:
         setattr(classifier, name, _bracketed_run(ledger, cases, classifier, getattr(classifier, name)))
+
+
+def _reading_rules(ledger: CaseLedger, rules: RuleLibrary) -> None:
+    """Rules live in YAML files; re-read them before the workbook lists them."""
+    sync = ledger.sync
+
+    @functools.wraps(sync)
+    def wrapper(session: Session, case_id: int):
+        try:
+            rules.rules(session, case_id)
+        except StorageError as exc:  # a broken rule file must not stop the ledger
+            _log.warning("rule files not read: %s", type(exc).__name__)
+        return sync(session, case_id)
+
+    ledger.sync = wrapper
 
 
 def _bracketed(ledger: CaseLedger, call):

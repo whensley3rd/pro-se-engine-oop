@@ -236,7 +236,8 @@ class MailImporter(ABC):
         """Forget imports whose files are gone, so they can be imported again.
 
         Deletes this case's import records whose ``files`` no longer exist on
-        disk (every file missing; a record with any file left is kept) and
+        disk (the body PDF and every attachment missing, the preserved original
+        aside; a record with any of them left is kept) and
         returns how many were deleted. Afterwards ``search`` reports those
         messages as not imported and ``import_messages`` imports them again.
         Does not need a connection.

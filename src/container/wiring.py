@@ -39,7 +39,7 @@ from contracts import (
     SetupChecker,
     UserAuthenticator,
 )
-from src.container.ledger_sync import _mirror, _mirror_runs
+from src.container.ledger_sync import _mirror, _mirror_runs, _reading_rules
 from src.container.notifying import _NotifyingScheduler
 from src.container.docket_worker import build_docket_worker
 from src.features import (
@@ -264,6 +264,7 @@ def build_production(
     _mirror(ledger, vocabulary, "add_value", "deprecate")
     _mirror(ledger, classifier, "start")
     _mirror_runs(ledger, cases, classifier, "step", "resolve", "resume")
+    _reading_rules(ledger, rules)
     # these only read, but must read what the workbook says
     projector = ProductionProjector(cases, intake, review)
     _mirror(ledger, projector, "project")
