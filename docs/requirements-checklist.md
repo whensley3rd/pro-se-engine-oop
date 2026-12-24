@@ -6,8 +6,8 @@ branch; it is not ticked in `REQUIREMENTS.md` until its tests have run.
 
 ## Build, in dependency order
 
-- [ ] R003 short and county-qualified case numbers are one case
-- [ ] R054 "More states planned" text beside the State control
+- [x] R003 short and county-qualified case numbers are one case
+- [x] R054 "More states planned" text beside the State control
 - [x] R011 a moved file keeps its file id
 - [x] R024 reviewed changes to inventory rows, logged with prior values
 - [x] R025 bulk recatalog: preview, commit, undo by log range
@@ -16,10 +16,14 @@ branch; it is not ticked in `REQUIREMENTS.md` until its tests have run.
 - [x] R030 random audit sample report
 - [x] R007, R008, R009, R022 the Excel ledger working copy (owner decision on #16)
 - [x] R029 descriptive names and folder projections from reviewed records
-- [ ] R014 vocabulary screen
-- [ ] R016/R017 (operator controls only) list, dry-run and retire rules
+- [x] R014 vocabulary screen
+- [x] R016/R017 (operator controls only) list, dry-run and retire rules
 - [x] R005 workspace path in Case settings
-- [ ] R048 README for the above
+- [x] R026 per-page combined-PDF markers and the Excerpt_Map sheet
+- [x] R048 README for the above
+
+Not built: R015 (document types stay hand-written YAML; `DocTypeRegistry` is
+read-only by contract, so an in-app editor needs your go-ahead).
 
 ## Already met on main
 

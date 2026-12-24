@@ -69,6 +69,11 @@ contracts/            The Contract. ABCs, frozen dataclasses, exceptions. One mo
   classifier.py       Classifier: Phase 3, pause-on-unknown, proposals only
   proposals.py        ProposalReview: human-gated promotion, Doc_Inventory, Decision_Log
   classes.py          DocClassRegistry, DocFiling: filing classes, folder tree, class history
+  ledger.py           CaseLedger: the Excel master ledger working copy
+  recatalog.py        InventoryEditor: previewed, logged, reversible inventory changes
+  grouped.py          GroupReview: decide proposals by cluster and subgroup
+  audit.py            AuditSampler: random records to check by hand
+  projection.py       Projector: named copies by type, date and custodian
   docket.py           DocketSearcher: eCourts saved searches, runs, change detection
   mail.py             MailImporter: mailbox search and import
   notify.py           Notifier: change notifications by email
@@ -186,8 +191,38 @@ file goes into the case workspace.
    change is kept in the history. Nothing is classified automatically, and no
    document is copied or moved into the folders.
 
-Everything above is stored in the SQLite database (`--db`), so a restart keeps
-settings, manifest, files, runs, proposals, inventory and the decision log.
+Everything above is also stored in the SQLite database (`--db`), so a restart
+keeps settings, manifest, files, runs, proposals, inventory and the decision log.
+
+### The Excel ledger is the main record
+
+Set **Original ledger** (your workbook) and **Working ledger** (a folder, or an
+`.xlsx` path) in Case settings, then use **Ledger > Sync ledger**. The first sync
+copies the original to `0__Chronological_Ledger.xlsx` and adds the catalog
+sheets; the original is never written, and your event sheets are left as they
+are. An original holding drawings, charts, pivot tables, macros or sheet
+extensions is refused, because saving would drop them.
+
+Edits you make in the catalog sheets are read back, and the workbook wins when
+both sides changed. `Decision_Log` edits are undone. Close the workbook in Excel
+before syncing. Intake, classification, review, recatalog, rule and vocabulary
+changes sync automatically when the paths are set; if the workbook cannot be
+written, **Ledger > Check** shows how many rows are waiting. The SQLite catalog
+tables are a cache that a sync rebuilds from the workbook.
+
+### Other catalog tabs
+
+- **Groups** approves or rejects a rule's proposals together, or a chosen subset.
+- **Recatalog** previews, applies and undoes changes to inventory rows. Every
+  change is logged with the old value; nothing is deleted (`withdrawn` status).
+- **Audit** draws random records from each phase and can save them as a CSV.
+- **Projection** copies reviewed originals into `by_type`, `by_date` and
+  `by_custodian` folders using the name template in Case settings. Originals are
+  not moved and nothing is overwritten.
+- **Catalog setup** adds or deprecates vocabulary values, and dry-runs or retires
+  rules.
+
+A file that is moved or renamed and taken in again keeps its file id.
 
 **Scheduler notifications.** The Schedule tab re-runs saved docket searches on
 a random interval; when a batch finds changes, they are emailed through the
@@ -199,16 +234,11 @@ unless `--log` says otherwise. Setup > **Load diagnostics** shows that log's
 location and recent lines; Setup > **Run checks** reports Chrome, the debug
 browser, Tesseract, Ghostscript, the documents folder and the database.
 
-**Missing operator controls.** The UI cannot do the following; each needs a
-file edit or has no operator path today:
+**Missing operator controls.** The UI cannot do the following:
 
-- Author a rule by typing it, or list, edit, retire or dry-run existing rules
-  outside a pause (rule management is only exposed as click-authoring at a PDF
-  pause; the rule library itself is not shown in the UI).
-- Edit document types or the vocabulary (edit the YAML/CSV files above).
-- Write to the legacy original/working ledger workbooks. Their paths are stored
-  as settings only. Reconciliation with the legacy catalog/scanner
-  specification is not claimed here.
+- Author or edit a rule by typing it (rules are authored by click at a PDF
+  pause, or through the rule library).
+- Edit document types (edit the YAML files above).
 
 Automated coverage of this workflow, including restart persistence, is in
 `tests/test_document_workflow.py`; OCR paths need Tesseract and are skipped or
@@ -234,11 +264,10 @@ show examples only; placeholders are never saved as case data. Classification
 cannot start while any required variable is empty or whitespace.
 
 The same tab edits the confidence threshold (0–1), three non-negative OCR text
-thresholds, the first-pages OCR window (at least 1), and the original and working
-ledger paths. **Save settings** persists through the case registry; **Reload
+thresholds, the first-pages OCR window (at least 1), the original and working
+ledger paths, the workspace folder and the copy name template. **Save settings** persists through the case registry; **Reload
 settings** discards unsaved edits. Changing cases loads that case's saved values.
-Saving leaves the configured workspace path unchanged. Ledger paths are stored
-as settings only; this editor does not open, copy or modify either workbook.
+Saving settings does not open either workbook; the Ledger tab does.
 
 ## Docket searches and downloads
 
