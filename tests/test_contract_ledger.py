@@ -325,3 +325,16 @@ def test_files_beside_the_workbook_are_left_alone(production):
     ledger.sync(session, case.id)
     assert other.read_bytes() == b"mine"
     assert sorted(p.name for p in working.parent.iterdir()) == sorted((other.name, working.name))
+
+
+@pytest.mark.parametrize(("sheet", "column", "value"), [
+    ("Doc_Inventory", "parent_file_id", "F999999"), ("Doc_Inventory", "promoted_from_proposal_id", "P999999"),
+    ("Doc_Inventory", "parent_doc_id", "D999999"), ("Doc_Proposals", "file_id", "F999999"),
+    ("Doc_Proposals", "run_id", "R9999"), ("File_Inventory", "batch_id", "999"), ("Runs", "file_ids_json", '["F999999"]'),
+])
+def test_a_reference_to_nothing_is_not_imported(production, sheet, column, value):
+    _catalog, ledger, session, case, _original_path, working = production
+    _edit(working, sheet, column, value)
+    report = ledger.sync(session, case.id)
+    assert [(i.sheet, i.code) for i in report.issues] == [(sheet, LedgerIssueCode.INVALID)]
+    assert report.read_back == 0

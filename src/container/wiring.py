@@ -263,7 +263,11 @@ def build_production(
     _mirror(ledger, rules, "author", "activate", "retire")
     _mirror(ledger, vocabulary, "add_value", "deprecate")
     _mirror(ledger, classifier, "start")
-    _mirror_runs(ledger, classifier, "step", "resolve", "resume")
+    _mirror_runs(ledger, cases, classifier, "step", "resolve", "resume")
+    # these only read, but must read what the workbook says
+    projector = ProductionProjector(cases, intake, review)
+    _mirror(ledger, projector, "project")
+    _mirror(ledger, rules, "dry_run")
     return Services(
         authenticator=auth,
         cases=cases,
@@ -284,7 +288,7 @@ def build_production(
         ledger=ledger,
         vocabulary=vocabulary,
         rules=rules,
-        projector=ProductionProjector(cases, intake, review),
+        projector=projector,
         audit=ProductionAuditSampler(intake, review),
         grouped=ProductionGroupReview(review),
         editor=editor,

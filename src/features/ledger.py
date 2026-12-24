@@ -43,7 +43,7 @@ from contracts import (
     Session,
     StorageError,
 )
-from src.features.catalog_engine import CATALOG_SCHEMA, insert_decision
+from src.features.catalog_engine import CATALOG_SCHEMA, insert_decision, parse_id
 from src.features.classifier import _RUN_COLUMNS, ProductionClassifier
 from src.features.intake import _BATCH_COLUMNS, _FILE_COLUMNS, _SCHEMA as _INTAKE_SCHEMA, ProductionFileIntake
 from src.features.proposals import (
@@ -516,14 +516,24 @@ class ProductionCaseLedger(CaseLedger):
         def row(columns: str) -> tuple:
             return self._db.execute(f"SELECT {columns} FROM {table} WHERE id = ?", (key,)).fetchone()
 
+        def require(parent: str, prefix: str, reference: str) -> None:
+            number = parse_id(reference, prefix)
+            if number is None or not self._db.execute(
+                f"SELECT 1 FROM {parent} WHERE id = ? AND case_id = ?", (number, case_id)
+            ).fetchone():
+                raise ValueError(reference)
+
         if table == "intake_batches":
             ProductionFileIntake._batch_from_row(row(_BATCH_COLUMNS))
         elif table == "intake_files":
-            ProductionFileIntake._record(row(_FILE_COLUMNS))
+            record = ProductionFileIntake._record(row(_FILE_COLUMNS))
+            require("intake_batches", "B", record.batch_id)
         elif table == "catalog_vocabulary":
             ProductionVocabulary._entry(row(_VOCABULARY_COLUMNS))
         elif table == "catalog_proposals":
-            _row_to_proposal(row(_PROPOSAL_COLUMNS))
+            proposal = _row_to_proposal(row(_PROPOSAL_COLUMNS))
+            require("intake_files", "F", proposal.file_id)
+            require("catalog_runs", "R", proposal.run_id)
         elif table == "catalog_decision_log":
             _row_to_log(row(_LOG_COLUMNS))
         elif table == "catalog_rules":
@@ -533,10 +543,18 @@ class ProductionCaseLedger(CaseLedger):
             datetime.fromisoformat(run.started_at)
             if run.finished_at:
                 datetime.fromisoformat(run.finished_at)
+            for file_id in [*run.file_ids, *run.skipped, *([run.paused_at] if run.paused_at else [])]:
+                require("intake_files", "F", file_id)
         elif table == "catalog_inventory":
             doc = _row_to_doc(row(_DOC_COLUMNS))
             if doc.status not in DOC_STATUSES:
                 raise ValueError(f"status={doc.status}")
+            require("intake_files", "F", doc.parent_file_id)
+            require("catalog_proposals", "P", doc.promoted_from_proposal_id)
+            for name, parent in (("parent_doc_id", doc.parent_doc_id), ("excerpt_of_doc_id", doc.excerpt_of_doc_id)):
+                # only an edit can point nowhere; a rebuild may restore the child first
+                if parent and previous and previous[name] != parent:
+                    require("catalog_inventory", "D", parent)
             checks = [("doc_type", doc.doc_type, previous and previous["doc_type"] == doc.doc_type),
                       ("document_family", doc.document_family,
                        previous and previous["document_family"] == doc.document_family),

@@ -12,7 +12,7 @@ from __future__ import annotations
 import functools
 import logging
 
-from contracts import CaseLedger, LedgerError, LedgerNotConfiguredError, Session
+from contracts import CaseLedger, CaseRegistry, Classifier, LedgerError, LedgerNotConfiguredError, Session
 
 _log = logging.getLogger(__name__)
 
@@ -24,11 +24,11 @@ def _mirror(ledger: CaseLedger, service: object, *methods: str) -> None:
         setattr(service, name, _bracketed(ledger, getattr(service, name)))
 
 
-def _mirror_runs(ledger: CaseLedger, classifier: object, *methods: str) -> None:
-    """For classifier steps, which take a run id: sync afterwards, for the
-    case the returned ``StepResult`` names. ``start`` reads Excel edits in."""
+def _mirror_runs(ledger: CaseLedger, cases: CaseRegistry, classifier: Classifier, *methods: str) -> None:
+    """The same for classifier methods that take ``(session, run_id)``: Excel
+    edits made while a run is paused must be in before it goes on."""
     for name in methods:
-        setattr(classifier, name, _followed(ledger, getattr(classifier, name)))
+        setattr(classifier, name, _bracketed_run(ledger, cases, classifier, getattr(classifier, name)))
 
 
 def _bracketed(ledger: CaseLedger, call):
@@ -43,12 +43,20 @@ def _bracketed(ledger: CaseLedger, call):
     return wrapper
 
 
-def _followed(ledger: CaseLedger, call):
+def _bracketed_run(ledger: CaseLedger, cases: CaseRegistry, classifier: Classifier, call):
     @functools.wraps(call)
-    def wrapper(session: Session, *args, **kwargs):
-        result = call(session, *args, **kwargs)
-        _sync(ledger, session, result.run.case_id)
-        return result
+    def wrapper(session: Session, run_id: str, *args, **kwargs):
+        case_id = next(
+            (c.id for c in cases.cases(session) if any(r.run_id == run_id for r in classifier.runs(session, c.id))),
+            None,
+        )
+        if case_id is None:  # no such run: the call raises the contract's error
+            return call(session, run_id, *args, **kwargs)
+        _sync(ledger, session, case_id)
+        try:
+            return call(session, run_id, *args, **kwargs)
+        finally:
+            _sync(ledger, session, case_id)
 
     return wrapper
 
