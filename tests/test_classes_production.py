@@ -1,5 +1,5 @@
-"""Production-only behaviour the contract tests cannot reach: bad class tables
-and persistence across a rebuild."""
+"""Behaviour the contract tests cannot reach: bad class tables (production and
+mock) and persistence across a rebuild."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import pytest
 
 from contracts import ClassListLoadError, SourceContext, StorageError
 from src.features import ProductionDocClassRegistry, ProductionDocFiling
+from src.testing.mocks import MockDocClassRegistry
 from tests.catalog_helpers import FILLED, activate
 from tests.conftest import CLASSES_CSV, _production_classes
 
@@ -38,13 +39,16 @@ def built(tmp_path: Path):
         (HEADER + "C1,a./b,s\n", "plain relative"),
     ],
 )
-def test_bad_table_loads_nothing(built, tmp_path: Path, text, expected):
+@pytest.mark.parametrize("build", [ProductionDocClassRegistry, MockDocClassRegistry])
+def test_bad_table_loads_nothing(built, tmp_path: Path, text, expected, build):
     harness, _, _, session = built
     table = tmp_path / "classes.csv"
     table.write_text(text, encoding="utf-8")
     with pytest.raises(ClassListLoadError) as caught:
-        ProductionDocClassRegistry(harness.auth, table).classes(session)
-    assert any(expected in problem for problem in caught.value.problems), caught.value.problems
+        build(harness.auth, table).classes(session)
+    # The mock words column problems per line; only production's wording is asserted.
+    if build is ProductionDocClassRegistry:
+        assert any(expected in problem for problem in caught.value.problems), caught.value.problems
 
 
 def test_missing_table_is_a_storage_error(built, tmp_path: Path):

@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Sequence
 
 from contracts import (
+    ClassListLoadError,
     UnknownDocError,
     ClassAssignment,
     DocClass,
@@ -1772,9 +1773,29 @@ class MockDocClassRegistry(DocClassRegistry):
     def classes(self, session: Session) -> list[DocClass]:
         self._auth.current_user(session)
         if self._rows is None:
-            with self._csv.open(encoding="utf-8-sig", newline="") as handle:
-                self._rows = sorted((DocClass(**row) for row in csv.DictReader(handle)), key=lambda c: c.class_id)
+            self._rows = self._read()
         return list(self._rows)
+
+    def _read(self) -> list[DocClass]:
+        """All or nothing, so ``create_tree`` never sees a path that leaves its folder."""
+        with self._csv.open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        problems: list[str] = []
+        seen: set[tuple[str, str]] = set()
+        for line, row in enumerate(rows, start=2):
+            if set(row) != {"class_id", "relative_path", "scope"} or not all((v or "").strip() for v in row.values()):
+                problems.append(f"line {line}: needs class_id, relative_path and scope")
+                continue
+            path = row["relative_path"]
+            if "\\" in path or ":" in path or not all(p and p == p.strip().rstrip(".") for p in path.split("/")):
+                problems.append(f"line {line}: not a plain relative path {path}")
+            for name in ("class_id", "relative_path"):
+                if (name, row[name].lower()) in seen:
+                    problems.append(f"line {line}: repeated {name} {row[name]}")
+                seen.add((name, row[name].lower()))
+        if problems:
+            raise ClassListLoadError(tuple(problems))
+        return sorted((DocClass(**row) for row in rows), key=lambda c: c.class_id)
 
     def get(self, session: Session, class_id: str) -> DocClass:
         for row in self.classes(session):
