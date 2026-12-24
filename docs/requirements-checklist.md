@@ -43,24 +43,23 @@ read-only by contract, so an in-app editor needs your go-ahead).
 R002, R004, R010, R021, R046 (ticked in `REQUIREMENTS.md`). R043's SMTP screen
 exists (the row's "no UI" note is stale); only live delivery is open.
 
+## Decided 2026-12-24
+
+R012, R016, R018, R028, R035, R044, R047, R056: see "Owner decisions" in
+`REQUIREMENTS.md`.
+
 ## Blocked: needs your decision
 
 | Row | What is needed |
 |---|---|
-| R008 (rest) | How the old per-case event ledger relates to the master workbook's eight event sheets. |
-| R012 | First-release media scope: text documents too, or PDF only. |
-| R016 | Rule storage: keep SQLite versions, or the spec's YAML files. |
-| R017 (rest) | What `confidence_threshold` should do, or retire it. |
-| R018 | OCR problems: pause on them, or queue and continue. |
-| R028 | Whether SSN/minor/medical detectors are in this release. |
-| R035 | Whether to assess portal result caps and date splitting. |
-| R042 | Permission to change the frozen `_poll` path (responsiveness, cancel). |
-| R044 | Whether original messages (.eml, full headers) must be kept. |
-| R047 | Whether an installer is in scope. |
-| R049-R053 | Which legacy drafting, ledger, discovery, exhibit and correspondence workflows to adopt. |
-| R056 | Go-ahead for the federal assessment (deferred; needs current price research). |
+| R008 (rest) | Whether the app should write rows into the workbook's event sheets. |
+| R017 (rest) | Use `confidence_threshold` for something, or remove the setting. |
+| R042 | Permission to change the protected `_poll` path. |
+| R049-R053 | Which older litigation workflows to bring over. |
 
 ## Blocked: needs live access or your data
+
+Steps are in `docs/validation-checklist.md`.
 
 | Row | What is needed |
 |---|---|

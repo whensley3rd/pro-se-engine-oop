@@ -10,8 +10,10 @@ encoded structurally:
   matches is ``UNKNOWN``, several is ``CONFLICT``, one match with a failed
   required extractor is ``INCOMPLETE``, and a file the OCR gate rejects is
   ``OCR_PROBLEM`` (never presented as an unknown).
-* The classifier **pauses** on ``UNKNOWN``, ``INCOMPLETE``, ``OCR_PROBLEM``
-  and on ``CONFLICT`` for a high-risk doc-type. ``step`` returns the pause;
+* The classifier **pauses** on ``UNKNOWN``, ``INCOMPLETE``
+  and on ``CONFLICT`` for a high-risk doc-type. An ``OCR_PROBLEM`` never
+  pauses: its proposal joins the review queue and the run goes on (owner
+  decision, 2026-12-24). ``step`` returns the pause;
   the human answers through ``resolve`` with one of three resolutions. Rule
   authoring is *not* a resolution: it happens on ``RuleLibrary`` and the
   human then answers ``RELOAD``.
@@ -198,8 +200,8 @@ class Classifier(ABC):
 
     @abstractmethod
     def start(self, session: Session, case_id: int, file_ids: Sequence[str] | None = None) -> ClassifierRun:
-        """Create a run over ``file_ids`` (or every ``QUEUED`` file in the
-        case when ``None``). Runs the start checklist and reads no file.
+        """Create a run over ``file_ids`` (or, when ``None``, every ``QUEUED``
+        and ``OCR_PROBLEM`` file in the case). Runs the start checklist and reads no file.
         Returns a ``RUNNING`` run with ``processed == 0``.
 
         Raises:

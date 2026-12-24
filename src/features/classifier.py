@@ -225,7 +225,7 @@ class ProductionClassifier(Classifier):
             ids = [
                 r.file_id
                 for r in self._intake.files(session, case_id, limit=1_000_000)
-                if r.phase2_status is Phase2Status.QUEUED
+                if r.phase2_status in (Phase2Status.QUEUED, Phase2Status.OCR_PROBLEM)
             ]
         else:
             ids = [self._intake.get_file(session, case_id, fid).file_id for fid in file_ids]
@@ -389,9 +389,8 @@ class ProductionClassifier(Classifier):
         while row.cursor < len(row.file_ids):
             record = self._intake.get_file(session, row.case_id, row.file_ids[row.cursor])
             outcome = self._classify(record, loaded)
-            if outcome.reason is not None:
-                if outcome.status is MatchStatus.OCR_PROBLEM:
-                    self._write_proposal(row, record, outcome, ())
+            # an OCR problem is queued for review, not paused on
+            if outcome.reason is not None and outcome.status is not MatchStatus.OCR_PROBLEM:
                 return self._pause(row, record, outcome, len(loaded.active))
             self._write_proposal(row, record, outcome, ())
             row.cursor += 1

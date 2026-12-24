@@ -1512,9 +1512,7 @@ class MockClassifier(Classifier):
         while state.cursor < len(state.file_ids):
             record = self._intake.get_file(session, case_id, state.file_ids[state.cursor])
             outcome = self._classify(record, settings, active, types)
-            if outcome.reason is not None:
-                if outcome.status is MatchStatus.OCR_PROBLEM:
-                    self._write(case_id, record, state.run.run_id, outcome)
+            if outcome.reason is not None and outcome.status is not MatchStatus.OCR_PROBLEM:
                 return self._pause(state, record, outcome, len(active))
             self._write(case_id, record, state.run.run_id, outcome)
             state.cursor += 1
@@ -1541,7 +1539,7 @@ class MockClassifier(Classifier):
             ids = [
                 r.file_id
                 for r in self._intake.files(session, case_id, limit=1_000_000)
-                if r.phase2_status is Phase2Status.QUEUED
+                if r.phase2_status in (Phase2Status.QUEUED, Phase2Status.OCR_PROBLEM)
             ]
         else:
             ids = [self._intake.get_file(session, case_id, fid).file_id for fid in file_ids]
