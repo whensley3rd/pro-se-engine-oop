@@ -5,6 +5,7 @@ renders the result or the error through the shell (the main window)."""
 from src.ui.screens.base import Screen, Shell
 from src.ui.screens.classify import ClassifyScreen
 from src.ui.screens.docket import DocketScreen
+from src.ui.screens.filing import FilingScreen
 from src.ui.screens.forms import FormsScreen
 from src.ui.screens.intake import IntakeScreen
 from src.ui.screens.mail import MailScreen
@@ -27,6 +28,7 @@ __all__ = [
     "MailScreen",
     "ScheduleScreen",
     "SettingsScreen",
+    "FilingScreen",
     "FormsScreen",
     "SetupScreen",
 ]

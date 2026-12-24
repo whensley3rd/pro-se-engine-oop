@@ -7,7 +7,8 @@ other's code. They share only the abstract base classes in `contracts/`.
 
 The app is a Tk window with login, a shared case picker and one tab per
 subsystem: intake (Phase 1), normalize (Phase 0), classify (Phase 3, with
-the pause dialog), review (promotion, inventory, decision log), docket
+the pause dialog), review (promotion, inventory, decision log), filing (class
+folders and class assignment), docket
 searches, mail import, the docket schedule, court-form downloads and the
 setup checks, plus SMTP notification settings and test delivery and a shared
 case-settings editor. Every tab runs against contract-complete mocks
@@ -67,6 +68,7 @@ contracts/            The Contract. ABCs, frozen dataclasses, exceptions. One mo
   rules.py            RuleLibrary: layer 3, versioned rules, dry-run, activate, retire
   classifier.py       Classifier: Phase 3, pause-on-unknown, proposals only
   proposals.py        ProposalReview: human-gated promotion, Doc_Inventory, Decision_Log
+  classes.py          DocClassRegistry, DocFiling: filing classes, folder tree, class history
   docket.py           DocketSearcher: eCourts saved searches, runs, change detection
   mail.py             MailImporter: mailbox search and import
   notify.py           Notifier: change notifications by email
@@ -87,6 +89,7 @@ src/
     classifier.py proposals.py  Phase 3 classifier (pause on unknown); human promotion, inventory, decision log
     docket*.py schedule.py      Docket searches, background worker, scheduled runs
     mail.py forms.py notify.py diagnostics.py   Gmail import, court forms, SMTP notices, setup checks
+    classes.py filing.py        Class table (data/classes.csv); folder tree and class assignment
   testing/mocks.py    In-memory implementations used by --mock
   container/          The Wire-Up. The only package importing both ui and features.
     wiring.py         build_mock(), build_production(db_path, workspace_root=, cdp_url=, token_path=)
@@ -174,6 +177,14 @@ file goes into the case workspace.
    **Reject** with a reason. **Inventory** and **Decision log** show the
    result; nothing reaches the inventory without this step, and every decision
    is logged.
+
+8. **Filing.** The tab lists the filing classes from `data/classes.csv`.
+   **Create folders** makes the empty class folder tree inside a folder you
+   choose; pick one separate from your originals. To file a document, select a
+   class, enter its doc id (shown under Review > Inventory), a reviewer and a
+   reason, then **Assign class**. A document has one current class and every
+   change is kept in the history. Nothing is classified automatically, and no
+   document is copied or moved into the folders.
 
 Everything above is stored in the SQLite database (`--db`), so a restart keeps
 settings, manifest, files, runs, proposals, inventory and the decision log.
