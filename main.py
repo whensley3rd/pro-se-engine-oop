@@ -101,6 +101,7 @@ def main(argv: list[str] | None = None) -> None:
         classes=services.classes,
         filing=services.filing,
         ledger=services.ledger,
+        editor=services.editor,
         session=session,
     )
 

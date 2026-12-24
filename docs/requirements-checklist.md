@@ -9,8 +9,8 @@ branch; it is not ticked in `REQUIREMENTS.md` until its tests have run.
 - [ ] R003 short and county-qualified case numbers are one case
 - [ ] R054 "More states planned" text beside the State control
 - [x] R011 a moved file keeps its file id
-- [ ] R024 reviewed changes to inventory rows, logged with prior values
-- [ ] R025 bulk recatalog: preview, commit, undo by log range
+- [x] R024 reviewed changes to inventory rows, logged with prior values
+- [x] R025 bulk recatalog: preview, commit, undo by log range
 - [x] R059 secondary dates are kept at promotion
 - [ ] R023 cluster and subgroup review
 - [ ] R030 random audit sample report

@@ -25,6 +25,7 @@ from contracts import (
     FileIntake,
     FormsDownloader,
     FormsListing,
+    InventoryEditor,
     MailImporter,
     Normalizer,
     Notifier,
@@ -48,6 +49,7 @@ from src.features import (
     ProductionDocTypeRegistry,
     ProductionFileIntake,
     ProductionFormsDownloader,
+    ProductionInventoryEditor,
     ProductionMailImporter,
     ProductionNormalizer,
     ProductionNotifier,
@@ -70,6 +72,7 @@ from src.testing.mocks import (
     MockFileIntake,
     MockFormsDownloader,
     MockFormsSite,
+    MockInventoryEditor,
     MockMailbox,
     MockMailImporter,
     MockNormalizer,
@@ -124,6 +127,7 @@ class Services:
     classes: DocClassRegistry | None = None
     filing: DocFiling | None = None
     ledger: CaseLedger | None = None
+    editor: InventoryEditor | None = None
 
 
 def build_mock() -> Services:
@@ -189,6 +193,7 @@ def build_mock() -> Services:
         classes=doc_classes,
         filing=MockDocFiling(auth, cases, doc_classes, review),
         ledger=MockCaseLedger(auth, cases, review),
+        editor=MockInventoryEditor(cases, review, _registry, _vocabulary),
     )
 
 
@@ -235,6 +240,8 @@ def build_production(
     ledger = ProductionCaseLedger(db_path, cases)
     _mirror(ledger, intake, "intake")
     _mirror(ledger, review, "promote", "reject")
+    editor = ProductionInventoryEditor(db_path, cases, review, registry, vocabulary)
+    _mirror(ledger, editor, "recatalog", "undo")
     _mirror(ledger, rules, "author", "activate", "retire")
     _mirror(ledger, classifier, "start")
     _mirror_runs(ledger, classifier, "step", "resolve", "resume")
@@ -256,4 +263,5 @@ def build_production(
         classes=doc_classes,
         filing=ProductionDocFiling(db_path, auth, cases, doc_classes),
         ledger=ledger,
+        editor=editor,
     )

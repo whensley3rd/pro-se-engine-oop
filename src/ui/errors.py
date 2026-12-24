@@ -13,6 +13,9 @@ from tkinter import TclError
 from contracts.rule_authoring import RuleAuthoringError
 
 from contracts import (
+    EmptyRecatalogError,
+    RecatalogError,
+    UndoConflictError,
     LedgerError,
     LedgerLockedError,
     LedgerNotConfiguredError,
@@ -193,6 +196,10 @@ _MESSAGES: list[tuple[type[BaseException], Message]] = [
     (LedgerLockedError, "The working ledger is open in Excel or just changed. Close it and sync again."),
     (LedgerSheetError, "The working ledger cannot be used: it belongs to another case, is damaged, or a catalog sheet header was changed."),
     (LedgerError, "The ledger could not be synced."),
+    # recatalog
+    (EmptyRecatalogError, "Say which documents to change, what to set, and why."),
+    (UndoConflictError, "Those log entries cannot be undone: there is no change in that range, or a value changed again since."),
+    (RecatalogError, "The change could not be made."),
     # intake
     (RootNotFoundError, "That folder does not exist. Choose an existing folder."),
     (UnknownFileError, "That file is not in this case's inventory."),

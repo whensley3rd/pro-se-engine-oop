@@ -296,12 +296,12 @@ class ProductionProposalReview(ProposalReview):
                     " promoted_to_doc_id = ? WHERE id = ?",
                     (ReviewStatus.PROMOTED.value, reviewer, stamp.isoformat(), notes, _doc_id(doc_row), parse_id(p.proposal_id, "P")),
                 )
+                insert_decision(
+                    self._db, case_id, p.proposal_id, LogAction.PROMOTE, p.doc_type, doc_type, notes, reviewer,
+                    p.rule_id or "", p.rule_version, commit=False,
+                )
         except sqlite3.Error as exc:
             raise StorageError(str(exc)) from exc
-        insert_decision(
-            self._db, case_id, p.proposal_id, LogAction.PROMOTE, p.doc_type, doc_type, notes, reviewer,
-            p.rule_id or "", p.rule_version,
-        )
         rows = self._query(f"SELECT {_DOC_COLUMNS} FROM catalog_inventory WHERE id = ?", (doc_row,))
         return _row_to_doc(rows[0])
 
@@ -310,15 +310,19 @@ class ProductionProposalReview(ProposalReview):
         p = self._find(case_id, proposal_id)
         if p.review_status is not ReviewStatus.PENDING:
             raise ProposalStateError(proposal_id)
-        self._write(
-            "UPDATE catalog_proposals SET review_status = ?, reviewed_by = ?, reviewed_at = ?, review_notes = ?"
-            " WHERE id = ?",
-            (ReviewStatus.REJECTED.value, reviewer, now().isoformat(), reason, parse_id(proposal_id, "P")),
-        )
-        insert_decision(
-            self._db, case_id, p.proposal_id, LogAction.DEMOTE, p.doc_type, "", reason, reviewer,
-            p.rule_id or "", p.rule_version,
-        )
+        try:
+            with self._db:
+                self._db.execute(
+                    "UPDATE catalog_proposals SET review_status = ?, reviewed_by = ?, reviewed_at = ?, review_notes = ?"
+                    " WHERE id = ?",
+                    (ReviewStatus.REJECTED.value, reviewer, now().isoformat(), reason, parse_id(proposal_id, "P")),
+                )
+                insert_decision(
+                    self._db, case_id, p.proposal_id, LogAction.DEMOTE, p.doc_type, "", reason, reviewer,
+                    p.rule_id or "", p.rule_version, commit=False,
+                )
+        except sqlite3.Error as exc:
+            raise StorageError(str(exc)) from exc
         return self._find(case_id, proposal_id)
 
     def inventory(self, session: Session, case_id: int, limit: int = 200) -> list[DocRecord]:
@@ -387,12 +391,5 @@ class ProductionProposalReview(ProposalReview):
     def _query(self, sql: str, params: tuple = ()) -> list[tuple]:
         try:
             return self._db.execute(sql, params).fetchall()
-        except sqlite3.Error as exc:
-            raise StorageError(str(exc)) from exc
-
-    def _write(self, sql: str, params: tuple) -> int:
-        try:
-            with self._db:
-                return int(self._db.execute(sql, params).lastrowid)
         except sqlite3.Error as exc:
             raise StorageError(str(exc)) from exc

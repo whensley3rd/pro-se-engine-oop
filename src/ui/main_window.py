@@ -24,6 +24,7 @@ from contracts import (
     DocClassRegistry,
     DocFiling,
     CaseLedger,
+    InventoryEditor,
     DocketScheduler,
     DocketSearcher,
     DocketWorker,
@@ -46,6 +47,7 @@ from src.ui.screens import (
     DocketScreen,
     FilingScreen,
     LedgerScreen,
+    RecatalogScreen,
     FormsScreen,
     IntakeScreen,
     MailScreen,
@@ -97,6 +99,7 @@ class MainWindow:
         classes: DocClassRegistry | None = None,
         filing: DocFiling | None = None,
         ledger: CaseLedger | None = None,
+        editor: InventoryEditor | None = None,
     ) -> None:
         self._auth = authenticator
         self._cases = cases
@@ -106,6 +109,7 @@ class MainWindow:
         self._classes = classes
         self._filing = filing
         self._ledger = ledger
+        self._editor = editor
         self._closing = False
         self._services = {
             "normalizer": normalizer,
@@ -264,6 +268,9 @@ class MainWindow:
         self._ledger_screen = None
         if self._ledger is not None:
             self._ledger_screen = self._add_screen(LedgerScreen(self._tabs, self, self._ledger))
+        self._recatalog_screen = None
+        if self._editor is not None:
+            self._recatalog_screen = self._add_screen(RecatalogScreen(self._tabs, self, self._editor))
         self._docket_screen = self._optional(DocketScreen, "docket")
         self._mail_screen = self._optional(MailScreen, "mail")
         self._schedule_screen = self._optional(ScheduleScreen, "scheduler")

@@ -229,6 +229,17 @@ from contracts.proposals import (
     UnknownDocError,
     UnknownProposalError,
 )
+from contracts.recatalog import (
+    DOC_STATUSES,
+    ColumnChange,
+    DocChange,
+    DocSelection,
+    EmptyRecatalogError,
+    InventoryEditor,
+    RecatalogError,
+    RecatalogResult,
+    UndoConflictError,
+)
 from contracts.registry import (
     VOCABULARY_FIELDS,
     DocType,
@@ -439,6 +450,16 @@ __all__ = [
     "LedgerSheetError",
     "LedgerStatus",
     "LedgerTemplateError",
+    # recatalog
+    "DOC_STATUSES",
+    "ColumnChange",
+    "DocChange",
+    "DocSelection",
+    "EmptyRecatalogError",
+    "InventoryEditor",
+    "RecatalogError",
+    "RecatalogResult",
+    "UndoConflictError",
     # docket
     "CaptchaCallback",
     "DOCKET_PHASE_SEARCH",

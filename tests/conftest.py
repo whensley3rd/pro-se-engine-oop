@@ -99,6 +99,7 @@ from contracts import (
     Vocabulary,
 )
 from src.features.ledger import ProductionCaseLedger
+from src.features.recatalog import ProductionInventoryEditor
 from src.features import (
     BackgroundDocketWorker,
     ProductionAuthenticator,
@@ -144,6 +145,7 @@ from src.testing.mocks import (
     MockSetupChecker,
     build_mock_catalog,
     MockCaseLedger,
+    MockInventoryEditor,
 )
 from tests.mail_helpers import FakeMailbox
 from tests.docket_fake import FakePortal
@@ -411,6 +413,18 @@ def _production_ledger(tmp: Path) -> tuple[Any, ...]:
 
 
 LEDGER_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_ledger, "production": _production_ledger}
+def _mock_editor(tmp: Path) -> tuple[Any, ...]:
+    catalog = _mock_catalog(tmp)
+    return catalog, MockInventoryEditor(catalog.cases, catalog.review, catalog.registry, catalog.vocabulary)
+
+
+def _production_editor(tmp: Path) -> tuple[Any, ...]:
+    catalog = _production_catalog(tmp)
+    editor = ProductionInventoryEditor(tmp / "cases.db", catalog.cases, catalog.review, catalog.registry, catalog.vocabulary)
+    return catalog, editor
+
+
+EDITOR_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_editor, "production": _production_editor}
 CLASSES_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_classes, "production": _production_classes}
 
 
@@ -429,6 +443,7 @@ def _feature_fixture(name: str, table: dict[str, Builder]):
 
 case_services = _feature_fixture("case_services", CASE_IMPLEMENTATIONS)
 ledger_services = _feature_fixture("ledger_services", LEDGER_IMPLEMENTATIONS)
+editor_services = _feature_fixture("editor_services", EDITOR_IMPLEMENTATIONS)
 intake_services = _feature_fixture("intake_services", INTAKE_IMPLEMENTATIONS)
 normalize_services = _feature_fixture("normalize_services", NORMALIZE_IMPLEMENTATIONS)
 catalog = _feature_fixture("catalog", CATALOG_IMPLEMENTATIONS)

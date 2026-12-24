@@ -284,6 +284,7 @@ class MockAuthenticator(UserAuthenticator):
 from core.case_no import CASE_NO_RE as _CASE_NO_RE
 from src.features.catalog_engine import compile_extractor as _compile_extractor, normalize_pages as _normalize_pages, other_dates
 from src.features.rule_authoring import ProductionRuleAuthoring
+from src.features.recatalog import ProductionInventoryEditor
 
 
 class MockCaseRegistry(CaseRegistry):
@@ -1664,6 +1665,22 @@ class MockProposalReview(ProposalReview):
 
     def get_proposal(self, session: Session, case_id: int, proposal_id: str) -> Proposal:
         return self._find(session, case_id, proposal_id)
+
+    def _apply_changes(self, case_id: int, changes, reviewer: str, reason: str) -> None:
+        rows = self._store.inventory.get(case_id, [])
+        for c in changes:
+            index = next(i for i, d in enumerate(rows) if d.doc_id == c.doc_id)
+            value = c.new
+            if c.column == "issue_tags":
+                value = tuple(json.loads(c.new))
+            elif c.column == "privilege_class":
+                value = PrivilegeClass(c.new)
+            rows[index] = dataclasses.replace(rows[index], **{c.column: value, "last_modified": _now(), "modified_by": reviewer})
+            action = {"privilege_class": LogAction.PRIVILEGE_CHANGE, "issue_tags": LogAction.RELEVANCE_CHANGE,
+                      "status": LogAction.RELEVANCE_CHANGE}.get(c.column, LogAction.RECLASSIFY)
+            self._store.record(
+                case_id, c.doc_id, action, f"{c.column}={c.old}", f"{c.column}={c.new}", reason, reviewer
+            )
 
     def promote(
         self,
@@ -3303,3 +3320,18 @@ class MockCaseLedger(CaseLedger):
                 raise LedgerTemplateError(original)
         docs = {d.doc_id for d in self._review.inventory(session, case_id)}
         return str(path), docs - self._books.get(case_id, set())
+
+
+class MockInventoryEditor(ProductionInventoryEditor):
+    """The production rules over ``MockProposalReview``'s in-memory rows."""
+
+    def __init__(
+        self, cases: CaseRegistry, review: "MockProposalReview", registry: DocTypeRegistry, vocabulary: Vocabulary
+    ) -> None:
+        self._cases = cases
+        self._review = review
+        self._registry = registry
+        self._vocabulary = vocabulary
+
+    def _write(self, case_id, changes, reviewer: str, reason: str) -> None:
+        self._review._apply_changes(case_id, changes, reviewer, reason)
