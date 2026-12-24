@@ -1780,11 +1780,16 @@ class MockDocClassRegistry(DocClassRegistry):
         """All or nothing, so ``create_tree`` never sees a path that leaves its folder."""
         try:
             with self._csv.open(encoding="utf-8-sig", newline="") as handle:
-                rows = list(csv.DictReader(handle))
+                reader = csv.DictReader(handle)
+                header = reader.fieldnames or ()
+                rows = list(reader)
         except OSError as exc:
             raise StorageError(str(exc)) from exc
         except (UnicodeDecodeError, csv.Error) as exc:
             raise ClassListLoadError((f"{self._csv.name}: {exc}",)) from exc
+        # Checked apart from the rows: there may be none, and a repeated column hides a value.
+        if sorted(header) != ["class_id", "relative_path", "scope"]:
+            raise ClassListLoadError((f"{self._csv.name}: columns must be class_id, relative_path, scope",))
         problems: list[str] = []
         seen: set[tuple[str, str]] = set()
         for line, row in enumerate(rows, start=2):
