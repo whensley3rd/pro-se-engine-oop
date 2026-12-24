@@ -75,7 +75,7 @@ contracts/            The Contract. ABCs, frozen dataclasses, exceptions. One mo
 src/
   ui/                 The Shell. Layout, events, state. No business logic.
     main_window.py    MainWindow(authenticator, cases, intake, normalizer=, classifier=, ..., setup=).start()
-    screens/          One module per tab (intake, normalize, classify, review, docket, mail, schedule, forms, setup, notify, settings) + shared base
+    screens/          One module per tab (intake, normalize, classify, review, filing, docket, mail, schedule, forms, setup, notify, settings) + shared base
     pause_dialog.py   The classifier pause: ordered payload; Skip / Reload / Abort, plus draft authoring
     rule_authoring_dialog.py   Rendered PDF selection, draft editing, self-tests, dry-run and activation
     widgets.py        Table, Field and the display formatters shared by screens and dialogs
