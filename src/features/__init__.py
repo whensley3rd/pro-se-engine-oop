@@ -5,6 +5,7 @@ class in this package subclasses a ``contracts`` ABC (enforced by
 ``tools/validate_boundaries.py``); private helpers may be anything.
 """
 
+from src.features.ledger import ProductionCaseLedger
 from src.features.auth import ProductionAuthenticator
 from src.features.cases import ProductionCaseRegistry
 from src.features.classes import ProductionDocClassRegistry
@@ -26,6 +27,7 @@ from src.features.schedule import ProductionDocketScheduler
 from src.features.vocabulary import ProductionVocabulary
 
 __all__ = [
+    "ProductionCaseLedger",
     "BackgroundDocketWorker",
     "ProductionAuthenticator",
     "ProductionCaseRegistry",

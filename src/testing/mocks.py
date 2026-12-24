@@ -47,6 +47,12 @@ from pathlib import Path
 from typing import Sequence
 
 from contracts import (
+    LEDGER_FILENAME,
+    CaseLedger,
+    LedgerNotConfiguredError,
+    LedgerReport,
+    LedgerStatus,
+    LedgerTemplateError,
     ClassListLoadError,
     UnknownDocError,
     ClassAssignment,
@@ -3249,3 +3255,41 @@ def _probe_folder(documents_folder: str, required: bool) -> CheckResult:
     except OSError as exc:
         return CheckResult(CheckId.DOCUMENTS_FOLDER, CheckStatus.ERROR, required, str(folder), str(exc))
     return CheckResult(CheckId.DOCUMENTS_FOLDER, CheckStatus.OK, required, str(folder))
+
+
+class MockCaseLedger(CaseLedger):
+    """Remembers which inventory rows each case's ledger holds; writes no file."""
+
+    def __init__(self, auth: UserAuthenticator, cases: CaseRegistry, review: ProposalReview) -> None:
+        self._auth = auth
+        self._cases = cases
+        self._review = review
+        self._books: dict[int, set[str]] = {}
+
+    def sync(self, session: Session, case_id: int) -> LedgerReport:
+        path, pending = self._open(session, case_id)
+        created = case_id not in self._books
+        self._books.setdefault(case_id, set()).update(pending)
+        return LedgerReport(path, created, len(pending), 0, ())
+
+    def status(self, session: Session, case_id: int) -> LedgerStatus:
+        path, pending = self._open(session, case_id)
+        return LedgerStatus(path, case_id in self._books, len(pending))
+
+    def _open(self, session: Session, case_id: int) -> tuple[str, set[str]]:
+        self._cases.get_case(session, case_id)
+        settings = self._cases.settings(session, case_id)
+        working = settings.working_ledger_path.strip()
+        if not working:
+            raise LedgerNotConfiguredError("working_ledger_path")
+        path = Path(working)
+        if path.suffix.lower() != ".xlsx":
+            path = path / LEDGER_FILENAME
+        if case_id not in self._books:
+            original = settings.original_ledger_path.strip()
+            if not original:
+                raise LedgerNotConfiguredError("original_ledger_path")
+            if not Path(original).is_file():
+                raise LedgerTemplateError(original)
+        docs = {d.doc_id for d in self._review.inventory(session, case_id)}
+        return str(path), docs - self._books.get(case_id, set())

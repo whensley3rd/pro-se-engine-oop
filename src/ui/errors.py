@@ -13,6 +13,11 @@ from tkinter import TclError
 from contracts.rule_authoring import RuleAuthoringError
 
 from contracts import (
+    LedgerError,
+    LedgerLockedError,
+    LedgerNotConfiguredError,
+    LedgerSheetError,
+    LedgerTemplateError,
     AppError,
     BrowserUnavailableError,
     CaptchaUnsolvedError,
@@ -182,6 +187,12 @@ _MESSAGES: list[tuple[type[BaseException], Message]] = [
     (CaseAlreadyExistsError, "A case with that number already exists. Select it from the list."),
     (CaseNotFoundError, "That case no longer exists. Refresh the case list."),
     (InvalidSettingsError, "A setting is out of range. Confidence is 0 to 1; thresholds cannot be negative; the first pages OCR window must be at least 1."),
+    # ledger
+    (LedgerNotConfiguredError, "Set both ledger paths in Case settings first."),
+    (LedgerTemplateError, "The original ledger is missing, unreadable, or holds drawings, charts or other content that saving would lose."),
+    (LedgerLockedError, "The working ledger is open in Excel or just changed. Close it and sync again."),
+    (LedgerSheetError, "The working ledger cannot be used: it belongs to another case, is damaged, or a catalog sheet header was changed."),
+    (LedgerError, "The ledger could not be synced."),
     # intake
     (RootNotFoundError, "That folder does not exist. Choose an existing folder."),
     (UnknownFileError, "That file is not in this case's inventory."),

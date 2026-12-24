@@ -14,7 +14,7 @@ branch; it is not ticked in `REQUIREMENTS.md` until its tests have run.
 - [ ] R059 secondary dates are kept at promotion
 - [ ] R023 cluster and subgroup review
 - [ ] R030 random audit sample report
-- [ ] R007, R008, R009 the Excel ledger working copy (owner decision on #16)
+- [x] R007, R008, R009, R022 the Excel ledger working copy (owner decision on #16)
 - [ ] R029 descriptive names and folder projections from reviewed records
 - [ ] R014 vocabulary screen
 - [ ] R016/R017 (operator controls only) list, dry-run and retire rules

@@ -23,6 +23,7 @@ from contracts import (
     Classifier,
     DocClassRegistry,
     DocFiling,
+    CaseLedger,
     DocketScheduler,
     DocketSearcher,
     DocketWorker,
@@ -44,6 +45,7 @@ from src.ui.screens import (
     ClassifyScreen,
     DocketScreen,
     FilingScreen,
+    LedgerScreen,
     FormsScreen,
     IntakeScreen,
     MailScreen,
@@ -94,6 +96,7 @@ class MainWindow:
         notifier: Notifier | None = None,
         classes: DocClassRegistry | None = None,
         filing: DocFiling | None = None,
+        ledger: CaseLedger | None = None,
     ) -> None:
         self._auth = authenticator
         self._cases = cases
@@ -102,6 +105,7 @@ class MainWindow:
         self._rule_authoring = rule_authoring
         self._classes = classes
         self._filing = filing
+        self._ledger = ledger
         self._closing = False
         self._services = {
             "normalizer": normalizer,
@@ -257,6 +261,9 @@ class MainWindow:
         self._filing_screen = None
         if self._filing is not None and self._classes is not None:
             self._filing_screen = self._add_screen(FilingScreen(self._tabs, self, self._filing, self._classes))
+        self._ledger_screen = None
+        if self._ledger is not None:
+            self._ledger_screen = self._add_screen(LedgerScreen(self._tabs, self, self._ledger))
         self._docket_screen = self._optional(DocketScreen, "docket")
         self._mail_screen = self._optional(MailScreen, "mail")
         self._schedule_screen = self._optional(ScheduleScreen, "scheduler")
