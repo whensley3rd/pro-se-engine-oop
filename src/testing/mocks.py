@@ -298,8 +298,11 @@ class MockCaseRegistry(CaseRegistry):
     def create_case(self, session: Session, case_number: str) -> Case:
         self._auth.current_user(session)
         canonical = self.canonical_case_number(case_number)
-        if any(c.case_number == canonical for c in self._cases.values()):
-            raise CaseAlreadyExistsError(canonical)
+        short, qualified = canonical.partition("-")[0], "-" in canonical
+        for existing in self._cases.values():
+            number = existing.case_number
+            if number in (canonical, short) or (not qualified and number.startswith(f"{short}-")):
+                raise CaseAlreadyExistsError(number)
         case = Case(id=next(self._ids), case_number=canonical, created_at=_now())
         self._cases[case.id] = case
         self._settings[case.id] = CaseSettings(case_no=canonical)

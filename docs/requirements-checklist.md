@@ -1,0 +1,62 @@
+# Open-requirements build checklist
+
+Branch `feature/requirements` from main `4b8d0fa`. Rows are from `REQUIREMENTS.md`
+(audit 2026-10-21, so some of its evidence is stale). `[x]` = written on this
+branch; it is not ticked in `REQUIREMENTS.md` until its tests have run.
+
+## Build, in dependency order
+
+- [ ] R003 short and county-qualified case numbers are one case
+- [ ] R054 "More states planned" text beside the State control
+- [ ] R011 a moved file keeps its file id
+- [ ] R024 reviewed changes to inventory rows, logged with prior values
+- [ ] R025 bulk recatalog: preview, commit, undo by log range
+- [ ] R059 secondary dates are kept at promotion
+- [ ] R023 cluster and subgroup review
+- [ ] R030 random audit sample report
+- [ ] R007, R008, R009 the Excel ledger working copy (owner decision on #16)
+- [ ] R029 descriptive names and folder projections from reviewed records
+- [ ] R014 vocabulary screen
+- [ ] R016/R017 (operator controls only) list, dry-run and retire rules
+- [ ] R005 workspace path in Case settings
+- [ ] R048 README for the above
+
+## Already met on main
+
+R002, R004, R010, R021, R046 (ticked in `REQUIREMENTS.md`). R043's SMTP screen
+exists (the row's "no UI" note is stale); only live delivery is open.
+
+## Blocked: needs your decision
+
+| Row | What is needed |
+|---|---|
+| R008 (rest) | How the old per-case event ledger relates to the master workbook's eight event sheets. |
+| R012 | First-release media scope: text documents too, or PDF only. |
+| R016 | Rule storage: keep SQLite versions, or the spec's YAML files. |
+| R017 (rest) | What `confidence_threshold` should do, or retire it. |
+| R018 | OCR problems: pause on them, or queue and continue. |
+| R028 | Whether SSN/minor/medical detectors are in this release. |
+| R035 | Whether to assess portal result caps and date splitting. |
+| R042 | Permission to change the frozen `_poll` path (responsiveness, cancel). |
+| R044 | Whether original messages (.eml, full headers) must be kept. |
+| R047 | Whether an installer is in scope. |
+| R049-R053 | Which legacy drafting, ledger, discovery, exhibit and correspondence workflows to adopt. |
+| R056 | Go-ahead for the federal assessment (deferred; needs current price research). |
+
+## Blocked: needs live access or your data
+
+| Row | What is needed |
+|---|---|
+| R031, R019-R022, R026, R058 | The 730-file corpus and your operator run. |
+| R032-R034, R036-R041 | An authorized live portal session. R040 also sits beside the frozen CAPTCHA code. |
+| R043, R044, R045 | Live SMTP, Gmail and nccourts.gov acceptance. |
+| R007 | A run against your real ledger template (not committed: the repo is public). |
+
+## Deferred by the spec, not built
+
+R026 splitting, R027 near-duplicate families, R055 state providers.
+
+## Umbrella rows
+
+R001, R006, R057, R058 close only through their parts. R013 and R015 have no
+remaining item that is buildable without real tools or a decision on new types.

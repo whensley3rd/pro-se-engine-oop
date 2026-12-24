@@ -166,9 +166,14 @@ class CaseRegistry(ABC):
         new case's settings start with ``case_no`` set to it and every other
         template variable empty.
 
+        The county code is an optional qualifier: a number without one names
+        the same case as that number in any county, so either form blocks the
+        other. Two different county codes are two cases.
+
         Raises:
             InvalidCaseNumberError: ``case_number`` is not a case number.
-            CaseAlreadyExistsError: A case with that canonical number exists.
+            CaseAlreadyExistsError: That case exists, in this or its other
+                form. The argument is the stored canonical number.
             SessionExpiredError: ``session`` is not valid.
             StorageError: The case could not be persisted.
         """

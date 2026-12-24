@@ -94,6 +94,16 @@ class ProductionCaseRegistry(CaseRegistry):
         created = _now()
         try:
             with self._db:
+                # Take the write lock before looking, so the check and the insert are one step.
+                self._db.execute("BEGIN IMMEDIATE")
+                short, qualified = canonical.partition("-")[0], "-" in canonical
+                clash = self._db.execute(
+                    "SELECT case_number FROM cases WHERE case_number = ? OR case_number = ?"
+                    " OR (? = 0 AND case_number LIKE ?) ORDER BY id LIMIT 1",
+                    (canonical, short, int(qualified), f"{short}-%"),
+                ).fetchone()
+                if clash:
+                    raise CaseAlreadyExistsError(clash[0])
                 cur = self._db.execute(
                     "INSERT INTO cases (case_number, created_at) VALUES (?, ?)",
                     (canonical, created.isoformat()),
