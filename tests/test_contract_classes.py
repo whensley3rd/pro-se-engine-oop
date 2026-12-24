@@ -20,6 +20,7 @@ from contracts import (
     RootNotFoundError,
     SessionExpiredError,
     SourceContext,
+    StorageError,
     UnknownClassError,
     UnknownDocError,
 )
@@ -155,6 +156,19 @@ def test_create_tree_counts_a_dangling_link_as_blocking(signed_in, tmp_path: Pat
         filing.create_tree(session, str(dest))
     assert caught.value.blocked == ("99_ARCHIVE",)
     assert [p.name for p in dest.iterdir()] == ["99_ARCHIVE"]
+
+
+def test_create_tree_reports_a_filesystem_failure(signed_in, tmp_path: Path, monkeypatch):
+    _, _, filing, session = signed_in
+    dest = tmp_path / "staging"
+    dest.mkdir()
+
+    def denied(*_args, **_kwargs):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "mkdir", denied)
+    with pytest.raises(StorageError):
+        filing.create_tree(session, str(dest))
 
 
 # --------------------------------------------------------------------------- #
