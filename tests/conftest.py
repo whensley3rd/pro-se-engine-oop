@@ -26,6 +26,9 @@ authenticator comes back with no seeded users; tests register their own.
     SCHEDULE_IMPLEMENTATIONS[id](tmp)      -> (UserAuthenticator, CaseRegistry, DocketSearcher,
                                                DocketScheduler, portal, clock)
     DIAGNOSTICS_IMPLEMENTATIONS[id](tmp)   -> (SetupChecker, env)
+    CLASSES_IMPLEMENTATIONS[id](tmp)       -> (CatalogHarness, DocClassRegistry, DocFiling)
+                                               # reading data/classes.csv, sharing the
+                                               # harness's authenticator, cases and inventory
 
 The features that talk to the outside world (portal, mailbox, SMTP) are
 contract-tested through a *controller* the builder also returns. A builder
@@ -378,6 +381,8 @@ FORMS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_forms, "production": 
 SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_schedule, "production": _production_schedule}
 DIAGNOSTICS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_diagnostics, "production": _production_diagnostics}
 
+CLASSES_IMPLEMENTATIONS: dict[str, Builder] = {}
+
 
 @pytest.fixture(params=DOCKET_WORKER_IMPLEMENTATIONS, ids=DOCKET_WORKER_IMPLEMENTATIONS)
 def docket_worker_builder(request):
@@ -402,3 +407,4 @@ notify_services = _feature_fixture("notify_services", NOTIFY_IMPLEMENTATIONS)
 forms_services = _feature_fixture("forms_services", FORMS_IMPLEMENTATIONS)
 schedule_services = _feature_fixture("schedule_services", SCHEDULE_IMPLEMENTATIONS)
 diagnostics_services = _feature_fixture("diagnostics_services", DIAGNOSTICS_IMPLEMENTATIONS)
+classes_services = _feature_fixture("classes_services", CLASSES_IMPLEMENTATIONS)
