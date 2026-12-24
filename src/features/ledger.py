@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import sqlite3
+import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -38,14 +39,13 @@ from contracts import (
     LedgerStatus,
     LedgerTemplateError,
     LogAction,
-    RuleStatus,
     RunStatus,
     Session,
-    SourceContext,
     StorageError,
 )
-from src.features.catalog_engine import CATALOG_SCHEMA, insert_decision, load_definition
-from src.features.intake import _FILE_COLUMNS, _SCHEMA as _INTAKE_SCHEMA, ProductionFileIntake
+from src.features.catalog_engine import CATALOG_SCHEMA, insert_decision
+from src.features.classifier import _RUN_COLUMNS, ProductionClassifier
+from src.features.intake import _BATCH_COLUMNS, _FILE_COLUMNS, _SCHEMA as _INTAKE_SCHEMA, ProductionFileIntake
 from src.features.proposals import (
     _DOC_COLUMNS,
     _LOG_COLUMNS,
@@ -54,6 +54,8 @@ from src.features.proposals import (
     _row_to_log,
     _row_to_proposal,
 )
+from src.features.rules import _COLUMNS as _RULE_COLUMNS, _row_to_rule
+from src.features.vocabulary import ProductionVocabulary
 
 _SYNC_SCHEMA = """
 CREATE TABLE IF NOT EXISTS ledger_sync (
@@ -82,6 +84,7 @@ _EXCERPT_HEADER = ("excerpt_id", "doc_id", "page_range", "notes")
 #: Machine paths are how the workbook is found, so they are not read from it.
 _LOCAL_SETTINGS = ("original_ledger_path", "working_ledger_path", "workspace_path")
 _CASE_KEY = "_case"
+_VOCABULARY_COLUMNS = "field_name, value, definition, added_date, deprecated, deprecated_date, deprecated_reason"
 _CELL_LIMIT = 32767
 #: Package parts openpyxl drops or damages when it saves.
 _UNSUPPORTED_PARTS = (
@@ -183,14 +186,14 @@ class ProductionCaseLedger(CaseLedger):
         path = self._working_path(settings)
         self._keep_original(settings, path)
         created = not path.exists()
-        staging = path.with_name(f".{path.stem}.saving.xlsx")
+        staging: list[Path] = []
         try:
             if created:
                 source = self._original(settings)
                 if write:
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(source, staging)
-                load_from = staging if write else source
+                    shutil.copyfile(source, self._temporary(path, staging))
+                load_from = staging[0] if write else source
                 stamp = None
             else:
                 load_from = path
@@ -207,7 +210,7 @@ class ProductionCaseLedger(CaseLedger):
             run = _Pass()
             edited = self._reconcile(session, case_id, case.folder_name, settings, book, run, write)
             if write and (created or run.changed_book):
-                self._save(book, path, staging, stamp)
+                self._save(book, path, staging[0] if staging else self._temporary(path, staging), stamp)
             if write:
                 self._db.execute("COMMIT")
                 if edited is not None:
@@ -220,7 +223,8 @@ class ProductionCaseLedger(CaseLedger):
         finally:
             if self._db.in_transaction:
                 self._db.execute("ROLLBACK")
-            staging.unlink(missing_ok=True)
+            for made in staging:
+                made.unlink(missing_ok=True)
 
     @staticmethod
     def _working_path(settings: CaseSettings) -> Path:
@@ -264,10 +268,21 @@ class ProductionCaseLedger(CaseLedger):
         return source
 
     @staticmethod
+    def _temporary(path: Path, made: list[Path]) -> Path:
+        """A new file beside ``path`` under a name nothing else has, noted in
+        ``made`` so this call removes it and never anything it did not create."""
+        handle, name = tempfile.mkstemp(dir=path.parent, prefix=".ledger-", suffix=".xlsx")
+        os.close(handle)
+        made.append(Path(name))
+        return made[-1]
+
+    @staticmethod
     def _save(book, path: Path, staging: Path, stamp: int | None) -> None:
         if path.with_name("~$" + path.name).exists():
             raise LedgerLockedError(str(path))
         book.save(staging)
+        if stamp is not None:
+            shutil.copymode(path, staging)
         if stamp is not None and path.stat().st_mtime_ns != stamp:
             raise LedgerLockedError(str(path))
         if stamp is None and path.exists():
@@ -502,24 +517,22 @@ class ProductionCaseLedger(CaseLedger):
             return self._db.execute(f"SELECT {columns} FROM {table} WHERE id = ?", (key,)).fetchone()
 
         if table == "intake_batches":
-            source, started, finished = row("source_context, started_at, finished_at")
-            SourceContext(source)
-            datetime.fromisoformat(started)
-            datetime.fromisoformat(finished)
+            ProductionFileIntake._batch_from_row(row(_BATCH_COLUMNS))
         elif table == "intake_files":
             ProductionFileIntake._record(row(_FILE_COLUMNS))
+        elif table == "catalog_vocabulary":
+            ProductionVocabulary._entry(row(_VOCABULARY_COLUMNS))
         elif table == "catalog_proposals":
             _row_to_proposal(row(_PROPOSAL_COLUMNS))
         elif table == "catalog_decision_log":
             _row_to_log(row(_LOG_COLUMNS))
         elif table == "catalog_rules":
-            status, definition = row("status, definition_json")
-            RuleStatus(status)
-            load_definition(definition)
+            _row_to_rule(row(_RULE_COLUMNS))
         elif table == "catalog_runs":
-            RunStatus(row("status")[0])
-            for text in row("file_ids_json, skipped_json"):
-                json.loads(text)
+            run = ProductionClassifier._from_row(row(_RUN_COLUMNS))
+            datetime.fromisoformat(run.started_at)
+            if run.finished_at:
+                datetime.fromisoformat(run.finished_at)
         elif table == "catalog_inventory":
             doc = _row_to_doc(row(_DOC_COLUMNS))
             if doc.status not in DOC_STATUSES:

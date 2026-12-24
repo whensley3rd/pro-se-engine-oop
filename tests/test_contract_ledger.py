@@ -300,3 +300,28 @@ def test_a_failed_sync_imports_no_settings(production):
     assert not ledger.sync(session, case.id).issues
     assert catalog.cases.settings(session, case.id).judge_name == "Someone Else"
     assert ledger.status(session, case.id).pending == 0
+
+
+@pytest.mark.parametrize(("sheet", "column"), [
+    ("Vocabulary", "added_date"), ("Rules", "created_at"), ("Rules", "definition_json"), ("Runs", "started_at"),
+    ("Intake_Batches", "finished_at"), ("File_Inventory", "intake_date"), ("Doc_Proposals", "proposed_at"),
+])
+def test_a_value_the_app_could_not_read_back_is_not_imported(production, sheet, column):
+    catalog, ledger, session, case, _original_path, working = production
+    _edit(working, sheet, column, "not-a-date")
+    report = ledger.sync(session, case.id)
+    assert [(i.sheet, i.code) for i in report.issues] == [(sheet, LedgerIssueCode.INVALID)]
+    assert catalog.vocabulary.entries(session, case.id) and catalog.rules.rules(session, case.id)
+    assert catalog.classifier.runs(session, case.id) and catalog.intake.batches(session, case.id)
+
+
+def test_files_beside_the_workbook_are_left_alone(production):
+    catalog, ledger, session, case, _original_path, working = production
+    other = working.with_name(f".{working.stem}.saving.xlsx")
+    other.write_bytes(b"mine")
+    with sqlite3.connect(working.parent.parent / "cases.db") as db:
+        db.execute("UPDATE catalog_inventory SET status = 'withdrawn'")
+    ledger.status(session, case.id)
+    ledger.sync(session, case.id)
+    assert other.read_bytes() == b"mine"
+    assert sorted(p.name for p in working.parent.iterdir()) == sorted((other.name, working.name))
