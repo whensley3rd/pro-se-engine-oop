@@ -402,3 +402,24 @@ notify_services = _feature_fixture("notify_services", NOTIFY_IMPLEMENTATIONS)
 forms_services = _feature_fixture("forms_services", FORMS_IMPLEMENTATIONS)
 schedule_services = _feature_fixture("schedule_services", SCHEDULE_IMPLEMENTATIONS)
 diagnostics_services = _feature_fixture("diagnostics_services", DIAGNOSTICS_IMPLEMENTATIONS)
+
+
+#: Modules whose tests build a real Tk interpreter (issue #123).
+_TK_MODULES = frozenset({"test_ui", "test_ui_rule_authoring", "test_wiring"})
+
+
+@pytest.fixture(autouse=True)
+def _tk_without_fd_capture(request: pytest.FixtureRequest):
+    """Keep pytest's fd-level capture off while a Tk interpreter is built.
+
+    Under the default ``--capture=fd`` a new ``tk.Tk()`` intermittently fails
+    with "Can't find a usable init.tcl/tk.tcl" (``couldn't read file ...: No
+    error``) although the files exist; with ``-s`` or ``--capture=sys`` it never
+    did. Tk tests print nothing worth capturing, so they run uncaptured.
+    """
+    if request.module.__name__.rpartition(".")[2] not in _TK_MODULES:
+        yield
+        return
+    capture = request.config.pluginmanager.getplugin("capturemanager")
+    with capture.global_and_fixture_disabled():
+        yield
