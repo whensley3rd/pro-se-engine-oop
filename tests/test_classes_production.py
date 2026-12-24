@@ -27,6 +27,9 @@ def built(tmp_path: Path):
     "text, expected",
     [
         ("class_id,relative_path\nC1,a\n", "columns"),
+        ("class_id,relative_path\n", "columns"),
+        ("", "columns"),
+        ("class_id,relative_path,scope,scope\nC1,a,s,t\n", "columns"),
         (HEADER + "C1,a\n", "line 2"),
         (HEADER + "C1,a,s,extra\n", "line 2"),
         (HEADER + "C1, ,s\n", "line 2"),
