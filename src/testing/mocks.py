@@ -282,7 +282,7 @@ class MockAuthenticator(UserAuthenticator):
 
 # year, type letters, sequence, optional 3-digit county code; space/hyphen between parts
 from core.case_no import CASE_NO_RE as _CASE_NO_RE
-from src.features.catalog_engine import compile_extractor as _compile_extractor, normalize_pages as _normalize_pages, other_dates
+from src.features.catalog_engine import compile_extractor as _compile_extractor, normalize_pages as _normalize_pages, other_dates, validate_field_value
 from src.features.rule_authoring import ProductionRuleAuthoring
 from src.features.recatalog import ProductionInventoryEditor
 
@@ -1711,7 +1711,17 @@ class MockProposalReview(ProposalReview):
             specs = {f.name: f for f in entry.fields}
         except UnknownDocTypeError:
             family, event_field, specs = p.document_family, None, {}
-        fields = {**dict(p.proposed_fields), **dict(p.extracted_fields), **dict(ov.fields)}
+        fields = {**dict(p.proposed_fields), **dict(p.extracted_fields)}
+        allowed = lambda field_name, value: self._vocabulary.is_allowed(session, case_id, field_name, value)
+        for name, value in ov.fields:
+            spec = specs.get(name)
+            if spec is not None:
+                if not value.strip() and spec.required:
+                    raise VocabularyError(f"{name}=")
+                ok, value, _ = validate_field_value(spec, value, allowed) if value.strip() else (True, "", "")
+                if not ok:
+                    raise VocabularyError(name)
+            fields[name] = value
         now = _now()
         doc = DocRecord(
             doc_id=self._store.next_doc_id(),

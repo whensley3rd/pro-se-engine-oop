@@ -6,6 +6,8 @@ class in this package subclasses a ``contracts`` ABC (enforced by
 """
 
 from src.features.ledger import ProductionCaseLedger
+from src.features.audit import ProductionAuditSampler
+from src.features.grouped import ProductionGroupReview
 from src.features.recatalog import ProductionInventoryEditor
 from src.features.auth import ProductionAuthenticator
 from src.features.cases import ProductionCaseRegistry
@@ -29,6 +31,8 @@ from src.features.vocabulary import ProductionVocabulary
 
 __all__ = [
     "ProductionCaseLedger",
+    "ProductionAuditSampler",
+    "ProductionGroupReview",
     "ProductionInventoryEditor",
     "BackgroundDocketWorker",
     "ProductionAuthenticator",

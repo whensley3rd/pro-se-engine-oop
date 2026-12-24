@@ -12,8 +12,8 @@ branch; it is not ticked in `REQUIREMENTS.md` until its tests have run.
 - [x] R024 reviewed changes to inventory rows, logged with prior values
 - [x] R025 bulk recatalog: preview, commit, undo by log range
 - [x] R059 secondary dates are kept at promotion
-- [ ] R023 cluster and subgroup review
-- [ ] R030 random audit sample report
+- [x] R023 cluster and subgroup review
+- [x] R030 random audit sample report
 - [x] R007, R008, R009, R022 the Excel ledger working copy (owner decision on #16)
 - [ ] R029 descriptive names and folder projections from reviewed records
 - [ ] R014 vocabulary screen

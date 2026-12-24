@@ -240,6 +240,19 @@ from contracts.recatalog import (
     RecatalogResult,
     UndoConflictError,
 )
+from contracts.grouped import (
+    GroupDecision,
+    GroupReview,
+    ReviewGroup,
+)
+from contracts.audit import (
+    AuditError,
+    AuditItem,
+    AuditPhase,
+    AuditReport,
+    AuditSampler,
+    InvalidAuditError,
+)
 from contracts.registry import (
     VOCABULARY_FIELDS,
     DocType,
@@ -460,6 +473,17 @@ __all__ = [
     "RecatalogError",
     "RecatalogResult",
     "UndoConflictError",
+    # grouped
+    "GroupDecision",
+    "GroupReview",
+    "ReviewGroup",
+    # audit
+    "AuditError",
+    "AuditItem",
+    "AuditPhase",
+    "AuditReport",
+    "AuditSampler",
+    "InvalidAuditError",
     # docket
     "CaptchaCallback",
     "DOCKET_PHASE_SEARCH",

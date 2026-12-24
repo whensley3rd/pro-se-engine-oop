@@ -311,7 +311,7 @@ def test_production_window_shows_all_tabs(tmp_path: Path):
     try:
         win._root.withdraw()
         assert [win._tabs.tab(t, "text") for t in win._tabs.tabs()] == [
-            "Intake", "Normalize", "Classify", "Review", "Filing", "Ledger", "Recatalog", "Docket", "Mail", "Schedule", "Forms", "Setup",
+            "Intake", "Normalize", "Classify", "Review", "Groups", "Filing", "Ledger", "Recatalog", "Audit", "Docket", "Mail", "Schedule", "Forms", "Setup",
             "Notifications", "Case settings",
         ]
         assert win._notify_screen._notifier is services.notifier

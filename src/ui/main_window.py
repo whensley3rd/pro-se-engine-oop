@@ -24,6 +24,8 @@ from contracts import (
     DocClassRegistry,
     DocFiling,
     CaseLedger,
+    AuditSampler,
+    GroupReview,
     InventoryEditor,
     DocketScheduler,
     DocketSearcher,
@@ -47,6 +49,8 @@ from src.ui.screens import (
     DocketScreen,
     FilingScreen,
     LedgerScreen,
+    AuditScreen,
+    GroupedScreen,
     RecatalogScreen,
     FormsScreen,
     IntakeScreen,
@@ -99,6 +103,8 @@ class MainWindow:
         classes: DocClassRegistry | None = None,
         filing: DocFiling | None = None,
         ledger: CaseLedger | None = None,
+        audit: AuditSampler | None = None,
+        grouped: GroupReview | None = None,
         editor: InventoryEditor | None = None,
     ) -> None:
         self._auth = authenticator
@@ -109,6 +115,8 @@ class MainWindow:
         self._classes = classes
         self._filing = filing
         self._ledger = ledger
+        self._audit = audit
+        self._grouped = grouped
         self._editor = editor
         self._closing = False
         self._services = {
@@ -265,12 +273,18 @@ class MainWindow:
         self._filing_screen = None
         if self._filing is not None and self._classes is not None:
             self._filing_screen = self._add_screen(FilingScreen(self._tabs, self, self._filing, self._classes))
+        self._grouped_screen = None
+        if self._grouped is not None:
+            self._grouped_screen = self._add_screen(GroupedScreen(self._tabs, self, self._grouped))
         self._ledger_screen = None
         if self._ledger is not None:
             self._ledger_screen = self._add_screen(LedgerScreen(self._tabs, self, self._ledger))
         self._recatalog_screen = None
         if self._editor is not None:
             self._recatalog_screen = self._add_screen(RecatalogScreen(self._tabs, self, self._editor))
+        self._audit_screen = None
+        if self._audit is not None:
+            self._audit_screen = self._add_screen(AuditScreen(self._tabs, self, self._audit))
         self._docket_screen = self._optional(DocketScreen, "docket")
         self._mail_screen = self._optional(MailScreen, "mail")
         self._schedule_screen = self._optional(ScheduleScreen, "scheduler")

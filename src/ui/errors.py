@@ -13,6 +13,8 @@ from tkinter import TclError
 from contracts.rule_authoring import RuleAuthoringError
 
 from contracts import (
+    InvalidAuditError,
+    AuditError,
     EmptyRecatalogError,
     RecatalogError,
     UndoConflictError,
@@ -200,6 +202,9 @@ _MESSAGES: list[tuple[type[BaseException], Message]] = [
     (EmptyRecatalogError, "Say which documents to change, what to set, and why."),
     (UndoConflictError, "Those log entries cannot be undone: there is no change in that range, or a value changed again since."),
     (RecatalogError, "The change could not be made."),
+    # audit
+    (InvalidAuditError, "Records per phase must be at least 1, and the report folder must exist."),
+    (AuditError, "The audit sample could not be drawn."),
     # intake
     (RootNotFoundError, "That folder does not exist. Choose an existing folder."),
     (UnknownFileError, "That file is not in this case's inventory."),

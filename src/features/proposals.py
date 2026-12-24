@@ -58,9 +58,6 @@ from src.features.catalog_engine import (
     validate_field_value,
 )
 
-#: Field kinds whose values are categories and so are checked at promotion.
-_CATEGORY_KINDS = ("party_ref", "custodian_ref", "event_date_basis_ref", "enum")
-
 _PROPOSAL_COLUMNS = (
     "id, file_id, run_id, proposed_at, match_status, rule_id, rule_version, rule_status, conflicting_rule_ids,"
     " doc_type, document_family, proposed_fields, extracted_fields, extractor_success, event_date,"
@@ -371,8 +368,10 @@ class ProductionProposalReview(ProposalReview):
         fields = {**dict(p.proposed_fields), **dict(p.extracted_fields)}
         for name, value in ov.fields:
             spec = specs.get(name)
-            if spec is not None and spec.kind in _CATEGORY_KINDS:
-                ok, norm, _ = validate_field_value(spec, value, allowed)
+            if spec is not None:
+                if not value.strip() and spec.required:
+                    raise VocabularyError(f"{name}=")
+                ok, norm, _ = validate_field_value(spec, value, allowed) if value.strip() else (True, "", "")
                 if not ok:
                     raise VocabularyError(f"{name}={value}")
                 value = norm
