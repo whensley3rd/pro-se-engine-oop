@@ -103,6 +103,8 @@ from src.features import (
     ProductionAuthenticator,
     ProductionCaseRegistry,
     ProductionClassifier,
+    ProductionDocClassRegistry,
+    ProductionDocFiling,
     ProductionDocketScheduler,
     ProductionDocketSearcher,
     ProductionDocTypeRegistry,
@@ -123,6 +125,8 @@ from src.testing.mocks import (
     MockAuthenticator,
     MockCaseRegistry,
     MockClock,
+    MockDocClassRegistry,
+    MockDocFiling,
     MockDocketScheduler,
     MockDocketSearcher,
     MockEnv,
@@ -150,6 +154,7 @@ AuthFactory = Callable[..., UserAuthenticator]
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DOC_TYPES_DIR = DATA_DIR / "doc_types"
 VOCABULARY_CSV = DATA_DIR / "vocabulary.csv"
+CLASSES_CSV = DATA_DIR / "classes.csv"
 
 
 @dataclass(frozen=True)
@@ -252,6 +257,18 @@ def _production_catalog(tmp: Path) -> CatalogHarness:
     doc_type = load_registry(DOC_TYPES_DIR, VOCABULARY_CSV)[HARNESS_DOC_TYPE.name].doc_type
     authoring = ProductionRuleAuthoring(auth, cases, intake, registry, vocabulary, rules, classifier)
     return CatalogHarness(auth, cases, intake, registry, vocabulary, rules, classifier, review, doc_type, authoring)
+
+
+def _mock_classes(tmp: Path) -> tuple[Any, ...]:
+    harness = _mock_catalog(tmp)
+    registry = MockDocClassRegistry(harness.auth, CLASSES_CSV)
+    return harness, registry, MockDocFiling(harness.auth, harness.cases, registry, harness.review)
+
+
+def _production_classes(tmp: Path) -> tuple[Any, ...]:
+    harness = _production_catalog(tmp)
+    registry = ProductionDocClassRegistry(harness.auth, CLASSES_CSV)
+    return harness, registry, ProductionDocFiling(tmp / "cases.db", harness.auth, harness.cases, registry)
 
 
 def _mock_docket(tmp: Path) -> tuple[UserAuthenticator, CaseRegistry, DocketSearcher, MockPortal]:
@@ -381,7 +398,7 @@ FORMS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_forms, "production": 
 SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_schedule, "production": _production_schedule}
 DIAGNOSTICS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_diagnostics, "production": _production_diagnostics}
 
-CLASSES_IMPLEMENTATIONS: dict[str, Builder] = {}
+CLASSES_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_classes, "production": _production_classes}
 
 
 @pytest.fixture(params=DOCKET_WORKER_IMPLEMENTATIONS, ids=DOCKET_WORKER_IMPLEMENTATIONS)

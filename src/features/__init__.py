@@ -7,10 +7,12 @@ class in this package subclasses a ``contracts`` ABC (enforced by
 
 from src.features.auth import ProductionAuthenticator
 from src.features.cases import ProductionCaseRegistry
+from src.features.classes import ProductionDocClassRegistry
 from src.features.classifier import ProductionClassifier
 from src.features.diagnostics import ProductionSetupChecker
 from src.features.docket import ProductionDocketSearcher
 from src.features.docket_worker import BackgroundDocketWorker
+from src.features.filing import ProductionDocFiling
 from src.features.forms import ProductionFormsDownloader
 from src.features.intake import ProductionFileIntake
 from src.features.mail import ProductionMailImporter
@@ -28,6 +30,8 @@ __all__ = [
     "ProductionAuthenticator",
     "ProductionCaseRegistry",
     "ProductionClassifier",
+    "ProductionDocClassRegistry",
+    "ProductionDocFiling",
     "ProductionDocketScheduler",
     "ProductionDocketSearcher",
     "ProductionDocTypeRegistry",

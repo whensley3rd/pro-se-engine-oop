@@ -98,6 +98,8 @@ def main(argv: list[str] | None = None) -> None:
         forms=services.forms,
         setup=services.setup,
         notifier=services.notifier,
+        classes=services.classes,
+        filing=services.filing,
         session=session,
     )
 

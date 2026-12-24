@@ -18,6 +18,11 @@ from contracts import (
     CaptchaUnsolvedError,
     CaseAlreadyExistsError,
     CaseNotFoundError,
+    ClassListLoadError,
+    DocClassError,
+    FolderTreeError,
+    InvalidAssignmentError,
+    UnknownClassError,
     CredentialsNotFoundError,
     DeliveryError,
     FormsAbortedError,
@@ -78,6 +83,11 @@ def _problems(prefix: str) -> Callable[[BaseException], str]:
         return f"{prefix} {'; '.join(problems)}" if problems else prefix
 
     return render
+
+
+def _blocked_folders(exc: BaseException) -> str:
+    blocked = ", ".join(getattr(exc, "blocked", ()))
+    return f"No folders were created. A file is in the way of: {blocked}."
 
 
 def _missing_variables(exc: BaseException) -> str:
@@ -198,6 +208,12 @@ _MESSAGES: list[tuple[type[BaseException], Message]] = [
     (UnknownProposalError, "That proposal is not in this case. Refresh the list."),
     (ProposalStateError, "That proposal is not pending, or it needs a doc-type override before it can be promoted."),
     (UnknownDocError, "That inventory row is not in this case."),
+    # filing classes
+    (ClassListLoadError, _problems("The class table failed to load; fix data/classes.csv first.")),
+    (UnknownClassError, "That class is not in the table. Refresh the list."),
+    (InvalidAssignmentError, "Enter a reviewer and a reason, and pick a class the document does not already have."),
+    (FolderTreeError, _blocked_folders),
+    (DocClassError, "Could not complete the filing action."),
     # docket
     (InvalidSearchError, _invalid_search),
     (SearchNotFoundError, "That saved search no longer exists. Refresh the list."),

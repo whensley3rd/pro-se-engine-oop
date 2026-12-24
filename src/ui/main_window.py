@@ -21,6 +21,8 @@ from contracts import (
     AppError,
     CaseRegistry,
     Classifier,
+    DocClassRegistry,
+    DocFiling,
     DocketScheduler,
     DocketSearcher,
     DocketWorker,
@@ -41,6 +43,7 @@ from contracts.rule_authoring import RuleAuthoring
 from src.ui.screens import (
     ClassifyScreen,
     DocketScreen,
+    FilingScreen,
     FormsScreen,
     IntakeScreen,
     MailScreen,
@@ -67,6 +70,8 @@ class MainWindow:
         session: Start signed in with this session instead of showing the
             login screen (``main.py --no-login``).
         rule_authoring: Optional click-to-rule editor for eligible classifier pauses.
+        classes, filing: The filing-class table and class assignment; the
+            Filing tab appears when both are supplied.
     """
 
     def __init__(
@@ -87,12 +92,16 @@ class MainWindow:
         session: Session | None = None,
         rule_authoring: RuleAuthoring | None = None,
         notifier: Notifier | None = None,
+        classes: DocClassRegistry | None = None,
+        filing: DocFiling | None = None,
     ) -> None:
         self._auth = authenticator
         self._cases = cases
         self._intake = intake
         self._docket_worker = docket_worker
         self._rule_authoring = rule_authoring
+        self._classes = classes
+        self._filing = filing
         self._closing = False
         self._services = {
             "normalizer": normalizer,
@@ -245,6 +254,9 @@ class MainWindow:
         self._normalize_screen = self._optional(NormalizeScreen, "normalizer")
         self._classify_screen = self._optional(ClassifyScreen, "classifier")
         self._review_screen = self._optional(ReviewScreen, "review")
+        self._filing_screen = None
+        if self._filing is not None and self._classes is not None:
+            self._filing_screen = self._add_screen(FilingScreen(self._tabs, self, self._filing, self._classes))
         self._docket_screen = self._optional(DocketScreen, "docket")
         self._mail_screen = self._optional(MailScreen, "mail")
         self._schedule_screen = self._optional(ScheduleScreen, "scheduler")

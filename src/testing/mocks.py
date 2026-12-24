@@ -29,6 +29,7 @@ like a single backing database, which is what the contract tests require.
 
 from __future__ import annotations
 
+import csv
 import dataclasses
 import json
 import hashlib
@@ -38,6 +39,7 @@ import random
 import re
 import secrets
 import os
+import sys
 import uuid
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
@@ -45,6 +47,15 @@ from pathlib import Path
 from typing import Sequence
 
 from contracts import (
+    UnknownDocError,
+    ClassAssignment,
+    DocClass,
+    DocClassRegistry,
+    DocFiling,
+    FolderTreeError,
+    FolderTreeReport,
+    InvalidAssignmentError,
+    UnknownClassError,
     DEFAULT_DEBUG_BROWSER_URL,
     DEFAULT_LOG_TAIL_LINES,
     DOCKET_PHASE_CASE,
@@ -1743,6 +1754,93 @@ def build_mock_catalog(
     classifier = MockClassifier(authenticator, cases, intake, registry, rules, store)
     review = MockProposalReview(authenticator, cases, intake, registry, vocabulary, store)
     return registry, vocabulary, rules, classifier, review
+
+
+# --------------------------------------------------------------------------- #
+# Document classes and filing
+# --------------------------------------------------------------------------- #
+
+
+class MockDocClassRegistry(DocClassRegistry):
+    """The shipped class table, read once on first use."""
+
+    def __init__(self, authenticator: UserAuthenticator, classes_csv: str | Path) -> None:
+        self._auth = authenticator
+        self._csv = Path(classes_csv)
+        self._rows: list[DocClass] | None = None
+
+    def classes(self, session: Session) -> list[DocClass]:
+        self._auth.current_user(session)
+        if self._rows is None:
+            with self._csv.open(encoding="utf-8-sig", newline="") as handle:
+                self._rows = sorted((DocClass(**row) for row in csv.DictReader(handle)), key=lambda c: c.class_id)
+        return list(self._rows)
+
+    def get(self, session: Session, class_id: str) -> DocClass:
+        for row in self.classes(session):
+            if row.class_id == class_id:
+                return row
+        raise UnknownClassError(class_id)
+
+
+class MockDocFiling(DocFiling):
+    """In-memory class history. ``create_tree`` makes real folders, like the
+    mock normalizer writes real files."""
+
+    def __init__(
+        self,
+        authenticator: UserAuthenticator,
+        cases: CaseRegistry,
+        registry: DocClassRegistry,
+        review: ProposalReview,
+    ) -> None:
+        self._auth = authenticator
+        self._cases = cases
+        self._registry = registry
+        self._review = review
+        self._history: dict[int, list[ClassAssignment]] = {}
+
+    def create_tree(self, session: Session, dest_folder: str) -> FolderTreeReport:
+        self._auth.current_user(session)
+        paths = [c.relative_path for c in self._registry.classes(session)]
+        root = Path(dest_folder)
+        if not dest_folder.strip() or not root.is_dir():
+            raise RootNotFoundError(dest_folder)
+        needed = {root.joinpath(*p.split("/")[:n]) for p in paths for n in range(1, p.count("/") + 2)}
+        blocked = sorted(f.relative_to(root).as_posix() for f in needed if f.exists() and not f.is_dir())
+        if blocked:
+            raise FolderTreeError(tuple(blocked))
+        existing = tuple(p for p in paths if (root / p).is_dir())
+        created = tuple(p for p in paths if p not in existing)
+        for path in created:
+            (root / path).mkdir(parents=True, exist_ok=True)
+        return FolderTreeReport(dest_folder, created, existing)
+
+    def assign(
+        self, session: Session, case_id: int, doc_id: str, class_id: str, reviewer: str, reason: str
+    ) -> ClassAssignment:
+        docs = self._review.inventory(session, case_id, limit=sys.maxsize)
+        reviewer, reason = reviewer.strip(), reason.strip()
+        if not reviewer or not reason:
+            raise InvalidAssignmentError(doc_id)
+        if doc_id not in {d.doc_id for d in docs}:
+            raise UnknownDocError(doc_id)
+        self._registry.get(session, class_id)
+        history = self.history(session, case_id, doc_id)
+        previous = history[-1].class_id if history else ""
+        if previous == class_id:
+            raise InvalidAssignmentError(doc_id)
+        entry = ClassAssignment(doc_id, class_id, previous, reviewer, reason, datetime.now(timezone.utc))
+        self._history.setdefault(case_id, []).append(entry)
+        return entry
+
+    def assignments(self, session: Session, case_id: int) -> list[ClassAssignment]:
+        current = {e.doc_id: e for e in self.history(session, case_id)}
+        return [current[doc_id] for doc_id in sorted(current, key=lambda d: (len(d), d))]
+
+    def history(self, session: Session, case_id: int, doc_id: str | None = None) -> list[ClassAssignment]:
+        self._cases.get_case(session, case_id)
+        return [e for e in self._history.get(case_id, []) if doc_id is None or e.doc_id == doc_id]
 
 
 # --------------------------------------------------------------------------- #

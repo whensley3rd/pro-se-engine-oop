@@ -16,6 +16,8 @@ from contracts import (
     CaseRegistry,
     CheckId,
     Classifier,
+    DocClassRegistry,
+    DocFiling,
     DocketScheduler,
     DocketSearcher,
     DocketWorker,
@@ -36,6 +38,8 @@ from src.features import (
     ProductionAuthenticator,
     ProductionCaseRegistry,
     ProductionClassifier,
+    ProductionDocClassRegistry,
+    ProductionDocFiling,
     ProductionDocketScheduler,
     ProductionDocketSearcher,
     ProductionDocTypeRegistry,
@@ -54,6 +58,8 @@ from src.features import (
 from src.testing.mocks import (
     MockAuthenticator,
     MockCaseRegistry,
+    MockDocClassRegistry,
+    MockDocFiling,
     MockDocketScheduler,
     MockDocketSearcher,
     MockEnv,
@@ -70,6 +76,10 @@ from src.testing.mocks import (
     MockSetupChecker,
     build_mock_catalog,
 )
+
+
+#: The data files the repo ships, located relative to this module.
+_DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 
 
 class _WallClock:
@@ -106,6 +116,8 @@ class Services:
     notifier: Notifier | None = None
     docket_worker: DocketWorker | None = None
     rule_authoring: RuleAuthoring | None = None
+    classes: DocClassRegistry | None = None
+    filing: DocFiling | None = None
 
 
 def build_mock() -> Services:
@@ -151,6 +163,7 @@ def build_mock() -> Services:
     env.install(CheckId.CHROME, r"C:\Program Files\Google\Chrome\Application\chrome.exe")
     env.append_log("mock services started")
     notifier = MockNotifier(auth, MockOutbox())
+    doc_classes = MockDocClassRegistry(auth, _DATA_DIR / "classes.csv")
     scheduler = _NotifyingScheduler(MockDocketScheduler(auth, cases, docket, _WallClock()), docket, notifier)
     return Services(
         authenticator=auth,
@@ -167,6 +180,8 @@ def build_mock() -> Services:
         forms=MockFormsDownloader(auth, cases, site),
         setup=MockSetupChecker(env),
         notifier=notifier,
+        classes=doc_classes,
+        filing=MockDocFiling(auth, cases, doc_classes, review),
     )
 
 
@@ -199,14 +214,14 @@ def build_production(
     auth = ProductionAuthenticator(db_path)
     cases = ProductionCaseRegistry(db_path, auth)
     intake = ProductionFileIntake(db_path, auth, cases)
-    data_dir = Path(__file__).resolve().parents[2] / "data"
-    vocabulary_csv = data_dir / "vocabulary.csv"
-    registry = ProductionDocTypeRegistry(auth, data_dir / "doc_types", vocabulary_csv)
+    vocabulary_csv = _DATA_DIR / "vocabulary.csv"
+    registry = ProductionDocTypeRegistry(auth, _DATA_DIR / "doc_types", vocabulary_csv)
     vocabulary = ProductionVocabulary(db_path, auth, cases, vocabulary_csv)
     rules = ProductionRuleLibrary(db_path, auth, cases, intake, registry, vocabulary)
     classifier = ProductionClassifier(db_path, auth, cases, intake, registry, rules, vocabulary)
     docket = ProductionDocketSearcher(db_path, auth, cases, cdp_url=cdp_url)
     notifier = ProductionNotifier(db_path, auth)
+    doc_classes = ProductionDocClassRegistry(auth, _DATA_DIR / "classes.csv")
     scheduler = ProductionDocketScheduler(db_path, auth, cases, docket, _WallClock())
     return Services(
         authenticator=auth,
@@ -223,4 +238,6 @@ def build_production(
         forms=ProductionFormsDownloader(auth, cases),
         setup=ProductionSetupChecker(db_path, log_path if log_path is not None else Path(db_path).parent / "debug.log"),
         notifier=notifier,
+        classes=doc_classes,
+        filing=ProductionDocFiling(db_path, auth, cases, doc_classes),
     )

@@ -301,14 +301,16 @@ def test_production_window_shows_all_tabs(tmp_path: Path):
             forms=services.forms,
             setup=services.setup,
             notifier=services.notifier,
+            classes=services.classes,
+            filing=services.filing,
         )
     except tk.TclError as exc:  # no display
         pytest.skip(f"Tk unavailable: {exc}")
     try:
         win._root.withdraw()
         assert [win._tabs.tab(t, "text") for t in win._tabs.tabs()] == [
-            "Intake", "Normalize", "Classify", "Review", "Docket", "Mail", "Schedule", "Forms", "Setup", "Notifications",
-            "Case settings",
+            "Intake", "Normalize", "Classify", "Review", "Filing", "Docket", "Mail", "Schedule", "Forms", "Setup",
+            "Notifications", "Case settings",
         ]
         assert win._notify_screen._notifier is services.notifier
     finally:
@@ -467,3 +469,54 @@ def test_partial_batch_sends_the_changes_of_the_runs_that_completed(rig: Rig):
     run = rig.scheduler.run_now(rig.session, rig.case_id)
     assert run.status is ScheduledRunStatus.PARTIAL and run.searches_failed == 1
     assert run.changes_found >= 1 and len(rig.outbox.sent) == 1
+
+
+def test_filing_tab_creates_folders_and_files_a_document(tmp_path: Path):
+    services = _production(tmp_path)
+    services.authenticator.register("alice", "correct horse")
+    session = services.authenticator.login("alice", "correct horse")
+    case = services.cases.create_case(session, "20-CVD-6144-590")
+    services.cases.update_settings(session, case.id, FILLED)
+    originals = tmp_path / "originals"
+    originals.mkdir()
+    (originals / "note.txt").write_text("nothing matches this\n", encoding="utf-8")
+    services.intake.intake(session, case.id, str(originals), SourceContext.LOCAL_DISK)
+    run = services.classifier.start(session, case.id)
+    services.classifier.step(session, run.run_id)
+    services.classifier.resolve(session, run.run_id, Resolution.SKIP)
+    proposal = services.review.proposals(session, case.id)[0]
+    doc = services.review.promote(
+        session, case.id, proposal.proposal_id, "alice", overrides=PromotionOverrides(doc_type="bank_statement")
+    )
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    try:
+        win = MainWindow(
+            authenticator=services.authenticator, cases=services.cases, intake=services.intake,
+            review=services.review, classes=services.classes, filing=services.filing, session=session,
+        )
+    except tk.TclError as exc:  # no display
+        pytest.skip(f"Tk unavailable: {exc}")
+    try:
+        win._root.withdraw()
+        screen = win._filing_screen
+        screen.refresh()
+        assert len(screen._classes.rows()) == 79
+
+        screen._dest.set(str(staging))
+        screen._on_create_tree()
+        assert (staging / "05_EVIDENCE" / "03_BANKING" / "Accounts").is_dir()
+        assert "79 created" in win._status.get()
+
+        screen._classes.select_where(lambda c: c.class_id == "C050301")
+        screen._doc_id.set(doc.doc_id)
+        screen._reason.set("bank statement")
+        screen._on_assign()
+        assert screen._records.rows()[0][:2] == (doc.doc_id, "C050301"), win._status.get()
+
+        screen._doc_id.set(doc.doc_id)
+        screen._reason.set("again")
+        screen._on_assign()
+        assert "does not already have" in win._status.get()
+    finally:
+        win.destroy()
