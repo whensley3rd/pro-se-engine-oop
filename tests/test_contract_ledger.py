@@ -355,3 +355,22 @@ def test_a_run_cursor_outside_its_files_is_refused(production, cursor):
     report = ledger.sync(session, case.id)
     assert ("Runs", LedgerIssueCode.INVALID) in [(i.sheet, i.code) for i in report.issues]
     assert catalog.classifier.runs(session, case.id) == []
+
+
+@pytest.mark.parametrize("keep_sequence", [True, False])
+def test_a_reseeded_vocabulary_does_not_block_the_workbook(production, keep_sequence):
+    catalog, ledger, session, case, _original_path, working = production
+    spare = catalog.vocabulary.entries(session, case.id, "issue_tag") or catalog.vocabulary.entries(session, case.id)
+    catalog.vocabulary.deprecate(session, case.id, spare[0].field_name, spare[0].value, "old", "alice")
+    ledger.sync(session, case.id)
+    before = catalog.vocabulary.entries(session, case.id)
+    with sqlite3.connect(working.parent.parent / "cases.db") as db:
+        db.execute("DELETE FROM catalog_vocabulary")
+        db.execute("DELETE FROM ledger_sync WHERE sheet = 'Vocabulary'")
+        if not keep_sequence:
+            db.execute("DELETE FROM sqlite_sequence WHERE name = 'catalog_vocabulary'")
+    catalog.vocabulary.entries(session, case.id)  # reseeds the defaults
+    assert not ledger.sync(session, case.id).issues
+    assert sorted(catalog.vocabulary.entries(session, case.id), key=repr) == sorted(before, key=repr)
+    assert load_workbook(working)["Vocabulary"].max_row == len(before) + 1
+    assert ledger.status(session, case.id).pending == 0

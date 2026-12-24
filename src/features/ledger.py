@@ -416,6 +416,8 @@ class ProductionCaseLedger(CaseLedger):
             for r in self._db.execute(f"SELECT {', '.join(names)} FROM {table} WHERE case_id = ? ORDER BY id", (case_id,))
         }
         seen = self._digests(case_id, sheet_name)
+        if table == "catalog_vocabulary":
+            self._yield_to_workbook(case_id, sheet, columns, names, stored, seen, run)
         matched: set[int] = set()
         last = 1
         for row in range(2, sheet.max_row + 1):
@@ -457,6 +459,42 @@ class ProductionCaseLedger(CaseLedger):
                 run.issue(sheet_name, key, LedgerIssueCode.RESTORED)
             last += 1
             self._write_row(case_id, sheet_name, sheet, columns, last, names, current, run)
+
+    def _yield_to_workbook(self, case_id, sheet, columns, names, stored: dict, seen: dict, run: _Pass) -> None:
+        """A lost cache is reseeded with default vocabulary rows on first read,
+        before any sync. Those never-synced rows must not block the workbook's
+        own rows for the same value or id; defaults the workbook lacks are kept
+        under a new id."""
+        ids, keys = {}, set()
+        for row in range(2, sheet.max_row + 1):
+            record = _canon(sheet.cell(row, columns["id"]).value)
+            key = (_canon(sheet.cell(row, columns["field_name"]).value), _canon(sheet.cell(row, columns["value"]).value))
+            if record.isdigit():
+                ids[int(record)] = key
+                keys.add(key)
+        field, value = names.index("field_name"), names.index("value")
+        displaced = []
+        for number, current in list(stored.items()):
+            key = (_canon(current[field]), _canon(current[value]))
+            if str(number) in seen or (number not in ids and key not in keys):
+                continue
+            self._db.execute("DELETE FROM catalog_vocabulary WHERE id = ? AND case_id = ?", (number, case_id))
+            del stored[number]
+            run.pending += 1
+            if key not in keys:
+                displaced.append(current)
+        if not displaced:
+            return
+        highest = max([*ids, *stored])
+        others = [n for n in names if n != "id"]
+        holes = ", ".join("?" * (len(others) + 2))
+        for number, current in enumerate(displaced, highest + 1):
+            values = [v for n, v in zip(names, current) if n != "id"]
+            self._db.execute(
+                f"INSERT INTO catalog_vocabulary (case_id, id, {', '.join(others)}) VALUES ({holes})",
+                (case_id, number, *values),
+            )
+            stored[number] = [number if n == "id" else v for n, v in zip(names, current)]
 
     def _write_row(self, case_id, sheet_name, sheet, columns, row, names, values, run: _Pass) -> None:
         if not all(_writable(v) for v in values):
