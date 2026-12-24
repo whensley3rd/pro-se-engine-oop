@@ -24,10 +24,11 @@ def _mirror(ledger: CaseLedger, service: object, *methods: str) -> None:
         setattr(service, name, _bracketed(ledger, getattr(service, name)))
 
 
-def _mirror_runs(ledger: CaseLedger, classifier, *methods: str) -> None:
-    """The same for classifier methods that take ``(session, run_id)``."""
+def _mirror_runs(ledger: CaseLedger, classifier: object, *methods: str) -> None:
+    """For classifier steps, which take a run id: sync afterwards, for the
+    case the returned ``StepResult`` names. ``start`` reads Excel edits in."""
     for name in methods:
-        setattr(classifier, name, _bracketed_run(ledger, classifier, getattr(classifier, name)))
+        setattr(classifier, name, _followed(ledger, getattr(classifier, name)))
 
 
 def _bracketed(ledger: CaseLedger, call):
@@ -42,15 +43,12 @@ def _bracketed(ledger: CaseLedger, call):
     return wrapper
 
 
-def _bracketed_run(ledger: CaseLedger, classifier, call):
+def _followed(ledger: CaseLedger, call):
     @functools.wraps(call)
-    def wrapper(session: Session, run_id: str, *args, **kwargs):
-        case_id = classifier.get_run(session, run_id).case_id
-        _sync(ledger, session, case_id)
-        try:
-            return call(session, run_id, *args, **kwargs)
-        finally:
-            _sync(ledger, session, case_id)
+    def wrapper(session: Session, *args, **kwargs):
+        result = call(session, *args, **kwargs)
+        _sync(ledger, session, result.run.case_id)
+        return result
 
     return wrapper
 

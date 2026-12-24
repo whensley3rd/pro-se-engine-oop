@@ -29,8 +29,7 @@ def _proposed(catalog, tmp_path: Path):
     catalog.intake.intake(session, case.id, str(root), SourceContext.LOCAL_DISK)
     activate(catalog, session, case.id)
     run = catalog.classifier.start(session, case.id)
-    catalog.classifier.step(session, run.run_id)
-    catalog.classifier.step(session, run.run_id)
+    catalog.classifier.step(session, run.run_id)  # both match, so one step finishes
     return session, case
 
 

@@ -1278,4 +1278,4 @@ def test_docket_tab_says_more_states_are_planned(window):
             yield str(child.cget("text")) if "text" in child.keys() else ""
             yield from texts(child)
 
-    assert "More states planned." in set(texts(window))
+    assert "More states planned." in set(texts(window.root))

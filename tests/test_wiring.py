@@ -305,13 +305,20 @@ def test_production_window_shows_all_tabs(tmp_path: Path):
             notifier=services.notifier,
             classes=services.classes,
             filing=services.filing,
+            ledger=services.ledger,
+            vocabulary=services.vocabulary,
+            rules=services.rules,
+            editor=services.editor,
+            grouped=services.grouped,
+            audit=services.audit,
+            projector=services.projector,
         )
     except tk.TclError as exc:  # no display
         pytest.skip(f"Tk unavailable: {exc}")
     try:
         win._root.withdraw()
         assert [win._tabs.tab(t, "text") for t in win._tabs.tabs()] == [
-            "Intake", "Normalize", "Classify", "Review", "Groups", "Filing", "Catalog setup", "Ledger", "Recatalog", "Audit", "Projection", "Docket", "Mail", "Schedule", "Forms", "Setup",
+            "Intake", "Normalize", "Classify", "Review", "Filing", "Groups", "Catalog setup", "Ledger", "Recatalog", "Audit", "Projection", "Docket", "Mail", "Schedule", "Forms", "Setup",
             "Notifications", "Case settings",
         ]
         assert win._notify_screen._notifier is services.notifier

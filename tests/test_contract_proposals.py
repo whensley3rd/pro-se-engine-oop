@@ -13,6 +13,7 @@ from contracts import (
     AppError,
     DocRecord,
     EventDateBasis,
+    FieldSpec,
     LogAction,
     MatchStatus,
     PromotionOverrides,
@@ -28,6 +29,7 @@ from contracts import (
     UnknownProposalError,
     VocabularyError,
 )
+from src.features.catalog_engine import other_dates
 from tests.catalog_helpers import FILLED, activate as _activate
 
 
@@ -196,13 +198,8 @@ def test_logged_out_session_rejected(reviewed):
         catalog.review.promote(session, case.id, matched.proposal_id, "alice")
 
 
-def test_promotion_keeps_the_other_dates(reviewed):
-    catalog, session, case, matched, _ = reviewed
-    dated = [f for f in catalog.doc_type.fields if f.kind == "date" and f.name != catalog.doc_type.event_date_field]
-    if not dated:
-        pytest.skip("the harness doc-type declares a single date")
-    doc = catalog.review.promote(
-        session, case.id, matched.proposal_id, "alice",
-        overrides=PromotionOverrides(fields=((dated[0].name, "2024-02-03"),)),
-    )
-    assert doc.secondary_dates == ((EventDateBasis.UNKNOWN, date(2024, 2, 3)),)
+def test_other_dates_keeps_every_date_but_the_event_date():
+    specs = {name: FieldSpec(name, "date") for name in ("period_start", "period_end")}
+    specs["holder"] = FieldSpec("holder", "string")
+    fields = {"period_start": "2024-01-01", "period_end": "2024-01-31", "holder": "2024-05-05"}
+    assert other_dates(specs, "period_end", fields) == ((EventDateBasis.UNKNOWN, date(2024, 1, 1)),)

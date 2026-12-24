@@ -1447,8 +1447,11 @@ class MockClassifier(Classifier):
             matched_anchors=ev.anchors if ev else (),
             possible_combined_pdf=False,
             review_warnings=(),
-            cluster_id=record.sha256[:16],
-            subgroup_key=o.doc_type.name,
+            cluster_id=f"{run_id}-{rule.rule_id}" if matched and rule else record.sha256[:16],
+            subgroup_key=json.dumps(
+                {axis: dict((*(definition.fields if definition else ()), *(ev.extracted if ev else ()))).get(axis)
+                 for axis in o.doc_type.subgroup_axes}
+            ) if matched else "",
             review_status=ReviewStatus.PENDING,
         )
         self._store.proposals.setdefault(case_id, []).append(proposal)
