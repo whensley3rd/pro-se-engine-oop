@@ -23,6 +23,13 @@ from contracts import (
     Classifier,
     DocClassRegistry,
     DocFiling,
+    CaseLedger,
+    RuleLibrary,
+    Vocabulary,
+    Projector,
+    AuditSampler,
+    GroupReview,
+    InventoryEditor,
     DocketScheduler,
     DocketSearcher,
     DocketWorker,
@@ -44,6 +51,12 @@ from src.ui.screens import (
     ClassifyScreen,
     DocketScreen,
     FilingScreen,
+    LedgerScreen,
+    CatalogSetupScreen,
+    ProjectionScreen,
+    AuditScreen,
+    GroupedScreen,
+    RecatalogScreen,
     FormsScreen,
     IntakeScreen,
     MailScreen,
@@ -94,6 +107,13 @@ class MainWindow:
         notifier: Notifier | None = None,
         classes: DocClassRegistry | None = None,
         filing: DocFiling | None = None,
+        ledger: CaseLedger | None = None,
+        vocabulary: Vocabulary | None = None,
+        rules: RuleLibrary | None = None,
+        projector: Projector | None = None,
+        audit: AuditSampler | None = None,
+        grouped: GroupReview | None = None,
+        editor: InventoryEditor | None = None,
     ) -> None:
         self._auth = authenticator
         self._cases = cases
@@ -102,6 +122,13 @@ class MainWindow:
         self._rule_authoring = rule_authoring
         self._classes = classes
         self._filing = filing
+        self._ledger = ledger
+        self._vocabulary = vocabulary
+        self._rule_library = rules
+        self._projector = projector
+        self._audit = audit
+        self._grouped = grouped
+        self._editor = editor
         self._closing = False
         self._services = {
             "normalizer": normalizer,
@@ -257,6 +284,26 @@ class MainWindow:
         self._filing_screen = None
         if self._filing is not None and self._classes is not None:
             self._filing_screen = self._add_screen(FilingScreen(self._tabs, self, self._filing, self._classes))
+        self._grouped_screen = None
+        if self._grouped is not None:
+            self._grouped_screen = self._add_screen(GroupedScreen(self._tabs, self, self._grouped))
+        self._catalog_setup_screen = None
+        if self._vocabulary is not None and self._rule_library is not None:
+            self._catalog_setup_screen = self._add_screen(
+                CatalogSetupScreen(self._tabs, self, self._vocabulary, self._rule_library)
+            )
+        self._ledger_screen = None
+        if self._ledger is not None:
+            self._ledger_screen = self._add_screen(LedgerScreen(self._tabs, self, self._ledger))
+        self._recatalog_screen = None
+        if self._editor is not None:
+            self._recatalog_screen = self._add_screen(RecatalogScreen(self._tabs, self, self._editor))
+        self._audit_screen = None
+        if self._audit is not None:
+            self._audit_screen = self._add_screen(AuditScreen(self._tabs, self, self._audit))
+        self._projector_screen = None
+        if self._projector is not None:
+            self._projector_screen = self._add_screen(ProjectionScreen(self._tabs, self, self._projector))
         self._docket_screen = self._optional(DocketScreen, "docket")
         self._mail_screen = self._optional(MailScreen, "mail")
         self._schedule_screen = self._optional(ScheduleScreen, "scheduler")

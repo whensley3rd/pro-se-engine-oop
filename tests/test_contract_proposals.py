@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,8 @@ from contracts import (
     UNKNOWN_PENDING_REVIEW,
     AppError,
     DocRecord,
+    EventDateBasis,
+    FieldSpec,
     LogAction,
     MatchStatus,
     PromotionOverrides,
@@ -26,6 +29,7 @@ from contracts import (
     UnknownProposalError,
     VocabularyError,
 )
+from src.features.catalog_engine import other_dates
 from tests.catalog_helpers import FILLED, activate as _activate
 
 
@@ -192,3 +196,10 @@ def test_logged_out_session_rejected(reviewed):
         catalog.review.proposals(session, case.id)
     with pytest.raises(SessionExpiredError):
         catalog.review.promote(session, case.id, matched.proposal_id, "alice")
+
+
+def test_other_dates_keeps_every_date_but_the_event_date():
+    specs = {name: FieldSpec(name, "date") for name in ("period_start", "period_end")}
+    specs["holder"] = FieldSpec("holder", "string")
+    fields = {"period_start": "2024-01-01", "period_end": "2024-01-31", "holder": "2024-05-05"}
+    assert other_dates(specs, "period_end", fields) == ((EventDateBasis.UNKNOWN, date(2024, 1, 1)),)

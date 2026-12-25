@@ -247,6 +247,7 @@ def test_deferred_and_ocr_problem_files_are_recorded_but_not_classified(tmp_path
     run = services.classifier.start(session, case.id)
     result = services.classifier.step(session, run.run_id)
     assert result.run.status is RunStatus.COMPLETE
+    assert [p.match_status for p in services.review.proposals(session, case.id)] == [MatchStatus.OCR_PROBLEM]
     assert services.review.inventory(session, case.id) == []
     assert (notes / "notes.txt").read_bytes() == b"too short"
     assert (video / "clip.mp4").is_file()

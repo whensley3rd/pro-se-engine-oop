@@ -53,12 +53,10 @@ from src.features.catalog_engine import (
     load_pairs,
     load_strings,
     now,
+    other_dates,
     parse_id,
     validate_field_value,
 )
-
-#: Field kinds whose values are categories and so are checked at promotion.
-_CATEGORY_KINDS = ("party_ref", "custodian_ref", "event_date_basis_ref", "enum")
 
 _PROPOSAL_COLUMNS = (
     "id, file_id, run_id, proposed_at, match_status, rule_id, rule_version, rule_status, conflicting_rule_ids,"
@@ -269,7 +267,7 @@ class ProductionProposalReview(ProposalReview):
         privilege = ov.privilege_class or p.privilege_class
         if not allowed("privilege_class", privilege.value):
             raise VocabularyError(privilege.value)
-        family, fields = self._resolve(session, p, doc_type, ov, allowed)
+        family, fields, secondary = self._resolve(session, p, doc_type, ov, allowed)
         stamp = now()
         try:
             with self._db:
@@ -281,7 +279,8 @@ class ProductionProposalReview(ProposalReview):
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         case_id, p.file_id, None, "", "not_split", doc_type, family,
-                        p.event_date.isoformat() if p.event_date else None, p.event_date_basis.value, "[]",
+                        p.event_date.isoformat() if p.event_date else None, p.event_date_basis.value,
+                        dump_json([[basis.value, day.isoformat()] for basis, day in secondary]),
                         ov.custodian, dump_json(fields),
                         self._intake.get_file(session, case_id, p.file_id).sha256, p.cluster_id, 1,
                         privilege.value, dump_json(list(ov.issue_tags)), None, "active", stamp.isoformat(), reviewer,
@@ -294,12 +293,12 @@ class ProductionProposalReview(ProposalReview):
                     " promoted_to_doc_id = ? WHERE id = ?",
                     (ReviewStatus.PROMOTED.value, reviewer, stamp.isoformat(), notes, _doc_id(doc_row), parse_id(p.proposal_id, "P")),
                 )
+                insert_decision(
+                    self._db, case_id, p.proposal_id, LogAction.PROMOTE, p.doc_type, doc_type, notes, reviewer,
+                    p.rule_id or "", p.rule_version, commit=False,
+                )
         except sqlite3.Error as exc:
             raise StorageError(str(exc)) from exc
-        insert_decision(
-            self._db, case_id, p.proposal_id, LogAction.PROMOTE, p.doc_type, doc_type, notes, reviewer,
-            p.rule_id or "", p.rule_version,
-        )
         rows = self._query(f"SELECT {_DOC_COLUMNS} FROM catalog_inventory WHERE id = ?", (doc_row,))
         return _row_to_doc(rows[0])
 
@@ -308,15 +307,19 @@ class ProductionProposalReview(ProposalReview):
         p = self._find(case_id, proposal_id)
         if p.review_status is not ReviewStatus.PENDING:
             raise ProposalStateError(proposal_id)
-        self._write(
-            "UPDATE catalog_proposals SET review_status = ?, reviewed_by = ?, reviewed_at = ?, review_notes = ?"
-            " WHERE id = ?",
-            (ReviewStatus.REJECTED.value, reviewer, now().isoformat(), reason, parse_id(proposal_id, "P")),
-        )
-        insert_decision(
-            self._db, case_id, p.proposal_id, LogAction.DEMOTE, p.doc_type, "", reason, reviewer,
-            p.rule_id or "", p.rule_version,
-        )
+        try:
+            with self._db:
+                self._db.execute(
+                    "UPDATE catalog_proposals SET review_status = ?, reviewed_by = ?, reviewed_at = ?, review_notes = ?"
+                    " WHERE id = ?",
+                    (ReviewStatus.REJECTED.value, reviewer, now().isoformat(), reason, parse_id(proposal_id, "P")),
+                )
+                insert_decision(
+                    self._db, case_id, p.proposal_id, LogAction.DEMOTE, p.doc_type, "", reason, reviewer,
+                    p.rule_id or "", p.rule_version, commit=False,
+                )
+        except sqlite3.Error as exc:
+            raise StorageError(str(exc)) from exc
         return self._find(case_id, proposal_id)
 
     def inventory(self, session: Session, case_id: int, limit: int = 200) -> list[DocRecord]:
@@ -349,7 +352,7 @@ class ProductionProposalReview(ProposalReview):
 
     def _resolve(
         self, session: Session, p: Proposal, doc_type: str, ov: PromotionOverrides, allowed
-    ) -> tuple[str, list[tuple[str, str]]]:
+    ) -> tuple[str, list[tuple[str, str]], tuple]:
         """Document family of the promoted type and the merged field set:
         proposed values, then extracted, then the human's overrides, each
         category-kind override checked against the vocabulary."""
@@ -357,19 +360,23 @@ class ProductionProposalReview(ProposalReview):
             entry = self._registry.get(session, doc_type)
             family = entry.family
             specs = {f.name: f for f in entry.fields}
+            event_field = entry.event_date_field
         except (UnknownDocTypeError, RegistryLoadError):
             family = p.document_family if p.doc_type == doc_type else "unknown"
             specs = {}
+            event_field = None
         fields = {**dict(p.proposed_fields), **dict(p.extracted_fields)}
         for name, value in ov.fields:
             spec = specs.get(name)
-            if spec is not None and spec.kind in _CATEGORY_KINDS:
-                ok, norm, _ = validate_field_value(spec, value, allowed)
+            if spec is not None:
+                if not value.strip() and spec.required:
+                    raise VocabularyError(f"{name}=")
+                ok, norm, _ = validate_field_value(spec, value, allowed) if value.strip() else (True, "", "")
                 if not ok:
                     raise VocabularyError(f"{name}={value}")
                 value = norm
             fields[name] = value
-        return family, list(fields.items())
+        return family, list(fields.items()), other_dates(specs, event_field, fields)
 
     def _find(self, case_id: int, proposal_id: str) -> Proposal:
         row_id = parse_id(proposal_id, "P")
@@ -383,12 +390,5 @@ class ProductionProposalReview(ProposalReview):
     def _query(self, sql: str, params: tuple = ()) -> list[tuple]:
         try:
             return self._db.execute(sql, params).fetchall()
-        except sqlite3.Error as exc:
-            raise StorageError(str(exc)) from exc
-
-    def _write(self, sql: str, params: tuple) -> int:
-        try:
-            with self._db:
-                return int(self._db.execute(sql, params).lastrowid)
         except sqlite3.Error as exc:
             raise StorageError(str(exc)) from exc

@@ -47,6 +47,12 @@ from pathlib import Path
 from typing import Sequence
 
 from contracts import (
+    LEDGER_FILENAME,
+    CaseLedger,
+    LedgerNotConfiguredError,
+    LedgerReport,
+    LedgerStatus,
+    LedgerTemplateError,
     ClassListLoadError,
     UnknownDocError,
     ClassAssignment,
@@ -69,6 +75,7 @@ from contracts import (
     MAIL_PHASE_FETCH,
     MAIL_PHASE_WRITE,
     PASS_THROUGH_EXTENSIONS,
+    MAIL_ORIGINALS_FOLDER,
     FORMS_PHASE_DOCUMENT,
     FORMS_PHASE_LISTING,
     MAX_REQUIRED_TERMS,
@@ -276,8 +283,9 @@ class MockAuthenticator(UserAuthenticator):
 
 # year, type letters, sequence, optional 3-digit county code; space/hyphen between parts
 from core.case_no import CASE_NO_RE as _CASE_NO_RE
-from src.features.catalog_engine import compile_extractor as _compile_extractor, normalize_pages as _normalize_pages
+from src.features.catalog_engine import compile_extractor as _compile_extractor, normalize_pages as _normalize_pages, other_dates, validate_field_value
 from src.features.rule_authoring import ProductionRuleAuthoring
+from src.features.recatalog import ProductionInventoryEditor
 
 
 class MockCaseRegistry(CaseRegistry):
@@ -298,8 +306,11 @@ class MockCaseRegistry(CaseRegistry):
     def create_case(self, session: Session, case_number: str) -> Case:
         self._auth.current_user(session)
         canonical = self.canonical_case_number(case_number)
-        if any(c.case_number == canonical for c in self._cases.values()):
-            raise CaseAlreadyExistsError(canonical)
+        short, qualified = canonical.partition("-")[0], "-" in canonical
+        for existing in self._cases.values():
+            number = existing.case_number
+            if number in (canonical, short) or (not qualified and number.startswith(f"{short}-")):
+                raise CaseAlreadyExistsError(number)
         case = Case(id=next(self._ids), case_number=canonical, created_at=_now())
         self._cases[case.id] = case
         self._settings[case.id] = CaseSettings(case_no=canonical)
@@ -403,6 +414,14 @@ class MockFileIntake(FileIntake):
             sha = _sha256(path)
             key = (sha, str(path))
             record = known.get(key)
+            if record is None:
+                gone = next((k for k in known if k[0] == sha and not Path(k[1]).exists()), None)
+                if gone is not None:
+                    old = known.pop(gone)
+                    record = dataclasses.replace(
+                        old, original_path=str(path), original_filename=path.name,
+                        notes=f"{old.notes}\nmoved from {gone[1]}".strip(),
+                    )
             if record is not None:
                 record = dataclasses.replace(record, last_seen=_now())
                 updated += 1
@@ -410,7 +429,7 @@ class MockFileIntake(FileIntake):
                 if on_progress:
                     on_progress(Progress(INTAKE_PHASE_OCR_GATE, i, total, str(path)))
                 medium, mime = _detect_medium(path)
-                queued = medium in _QUEUED_MEDIA
+                queued = medium in _QUEUED_MEDIA and path.parent.name != MAIL_ORIGINALS_FOLDER
                 record = FileRecord(
                     file_id=f"F{next(self._file_ids):06d}",
                     case_id=case_id,
@@ -577,7 +596,7 @@ class MockNormalizer(Normalizer):
             out_root.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise StorageError(str(exc)) from exc
-        paths = _walk(source)
+        paths = [p for p in _walk(source) if p.parent.name != MAIL_ORIGINALS_FOLDER]
         total = len(paths)
         sizes = [p.stat().st_size for p in paths]
         total_bytes = sum(sizes)
@@ -1429,8 +1448,11 @@ class MockClassifier(Classifier):
             matched_anchors=ev.anchors if ev else (),
             possible_combined_pdf=False,
             review_warnings=(),
-            cluster_id=record.sha256[:16],
-            subgroup_key=o.doc_type.name,
+            cluster_id=f"{run_id}-{rule.rule_id}" if matched and rule else record.sha256[:16],
+            subgroup_key=json.dumps(
+                {axis: dict((*(definition.fields if definition else ()), *(ev.extracted if ev else ()))).get(axis)
+                 for axis in o.doc_type.subgroup_axes}
+            ) if matched else "",
             review_status=ReviewStatus.PENDING,
         )
         self._store.proposals.setdefault(case_id, []).append(proposal)
@@ -1491,9 +1513,7 @@ class MockClassifier(Classifier):
         while state.cursor < len(state.file_ids):
             record = self._intake.get_file(session, case_id, state.file_ids[state.cursor])
             outcome = self._classify(record, settings, active, types)
-            if outcome.reason is not None:
-                if outcome.status is MatchStatus.OCR_PROBLEM:
-                    self._write(case_id, record, state.run.run_id, outcome)
+            if outcome.reason is not None and outcome.status is not MatchStatus.OCR_PROBLEM:
                 return self._pause(state, record, outcome, len(active))
             self._write(case_id, record, state.run.run_id, outcome)
             state.cursor += 1
@@ -1520,7 +1540,7 @@ class MockClassifier(Classifier):
             ids = [
                 r.file_id
                 for r in self._intake.files(session, case_id, limit=1_000_000)
-                if r.phase2_status is Phase2Status.QUEUED
+                if r.phase2_status in (Phase2Status.QUEUED, Phase2Status.OCR_PROBLEM)
             ]
         else:
             ids = [self._intake.get_file(session, case_id, fid).file_id for fid in file_ids]
@@ -1578,7 +1598,7 @@ class MockClassifier(Classifier):
                 still_skipped.append(file_id)
         state.skipped = still_skipped
         outcome = self._classify(record, settings, active, types)
-        if outcome.reason is not None:
+        if outcome.reason is not None and outcome.status is not MatchStatus.OCR_PROBLEM:
             return self._pause(state, record, outcome, len(active))
         self._write(case_id, record, run_id, outcome)
         state.cursor += 1
@@ -1648,6 +1668,22 @@ class MockProposalReview(ProposalReview):
     def get_proposal(self, session: Session, case_id: int, proposal_id: str) -> Proposal:
         return self._find(session, case_id, proposal_id)
 
+    def _apply_changes(self, case_id: int, changes, reviewer: str, reason: str) -> None:
+        rows = self._store.inventory.get(case_id, [])
+        for c in changes:
+            index = next(i for i, d in enumerate(rows) if d.doc_id == c.doc_id)
+            value = c.new
+            if c.column == "issue_tags":
+                value = tuple(json.loads(c.new))
+            elif c.column == "privilege_class":
+                value = PrivilegeClass(c.new)
+            rows[index] = dataclasses.replace(rows[index], **{c.column: value, "last_modified": _now(), "modified_by": reviewer})
+            action = {"privilege_class": LogAction.PRIVILEGE_CHANGE, "issue_tags": LogAction.RELEVANCE_CHANGE,
+                      "status": LogAction.RELEVANCE_CHANGE}.get(c.column, LogAction.RECLASSIFY)
+            self._store.record(
+                case_id, c.doc_id, action, f"{c.column}={c.old}", f"{c.column}={c.new}", reason, reviewer
+            )
+
     def promote(
         self,
         session: Session,
@@ -1672,10 +1708,22 @@ class MockProposalReview(ProposalReview):
             if not self._vocabulary.is_allowed(session, case_id, "issue_tag", tag):
                 raise VocabularyError(tag)
         try:
-            family = self._registry.get(session, doc_type).family
+            entry = self._registry.get(session, doc_type)
+            family, event_field = entry.family, entry.event_date_field
+            specs = {f.name: f for f in entry.fields}
         except UnknownDocTypeError:
-            family = p.document_family
-        fields = {**dict(p.proposed_fields), **dict(p.extracted_fields), **dict(ov.fields)}
+            family, event_field, specs = p.document_family, None, {}
+        fields = {**dict(p.proposed_fields), **dict(p.extracted_fields)}
+        allowed = lambda field_name, value: self._vocabulary.is_allowed(session, case_id, field_name, value)
+        for name, value in ov.fields:
+            spec = specs.get(name)
+            if spec is not None:
+                if not value.strip() and spec.required:
+                    raise VocabularyError(f"{name}=")
+                ok, value, _ = validate_field_value(spec, value, allowed) if value.strip() else (True, "", "")
+                if not ok:
+                    raise VocabularyError(name)
+            fields[name] = value
         now = _now()
         doc = DocRecord(
             doc_id=self._store.next_doc_id(),
@@ -1687,7 +1735,7 @@ class MockProposalReview(ProposalReview):
             document_family=family,
             event_date=p.event_date,
             event_date_basis=p.event_date_basis,
-            secondary_dates=(),
+            secondary_dates=other_dates(specs, event_field, fields),
             custodian=ov.custodian,
             fields=tuple(fields.items()),
             content_hash=self._intake.get_file(session, case_id, p.file_id).sha256,
@@ -2660,6 +2708,9 @@ class MockMailImporter(MailImporter):
                     path = folder / re.sub(r"[^\w.-]", "_", name)
                     _write_bytes(path, data)
                     files.append(path)
+                original = dest.resolve() / MAIL_ORIGINALS_FOLDER / f"{folder.name}.eml"
+                _write_bytes(original, "\r\n".join(body_lines).encode("utf-8"))
+                files.append(original)
             except StorageError:
                 failed.append(message_id)
                 continue
@@ -2697,7 +2748,10 @@ class MockMailImporter(MailImporter):
         self._auth.current_user(session)
         self._cases.get_case(session, case_id)
         ledger = self._imported.get(case_id, [])
-        kept = [m for m in ledger if any(Path(f).exists() for f in m.files)]
+        kept = [
+            m for m in ledger
+            if any(Path(f).exists() for f in m.files if Path(f).parent.name != MAIL_ORIGINALS_FOLDER)
+        ]
         self._imported[case_id] = kept
         return len(ledger) - len(kept)
 
@@ -3246,3 +3300,56 @@ def _probe_folder(documents_folder: str, required: bool) -> CheckResult:
     except OSError as exc:
         return CheckResult(CheckId.DOCUMENTS_FOLDER, CheckStatus.ERROR, required, str(folder), str(exc))
     return CheckResult(CheckId.DOCUMENTS_FOLDER, CheckStatus.OK, required, str(folder))
+
+
+class MockCaseLedger(CaseLedger):
+    """Remembers which inventory rows each case's ledger holds; writes no file."""
+
+    def __init__(self, auth: UserAuthenticator, cases: CaseRegistry, review: ProposalReview) -> None:
+        self._auth = auth
+        self._cases = cases
+        self._review = review
+        self._books: dict[int, set[str]] = {}
+
+    def sync(self, session: Session, case_id: int) -> LedgerReport:
+        path, pending = self._open(session, case_id)
+        created = case_id not in self._books
+        self._books.setdefault(case_id, set()).update(pending)
+        return LedgerReport(path, created, len(pending), 0, ())
+
+    def status(self, session: Session, case_id: int) -> LedgerStatus:
+        path, pending = self._open(session, case_id)
+        return LedgerStatus(path, case_id in self._books, len(pending))
+
+    def _open(self, session: Session, case_id: int) -> tuple[str, set[str]]:
+        self._cases.get_case(session, case_id)
+        settings = self._cases.settings(session, case_id)
+        working = settings.working_ledger_path.strip()
+        if not working:
+            raise LedgerNotConfiguredError("working_ledger_path")
+        path = Path(working)
+        if path.suffix.lower() != ".xlsx":
+            path = path / LEDGER_FILENAME
+        if case_id not in self._books:
+            original = settings.original_ledger_path.strip()
+            if not original:
+                raise LedgerNotConfiguredError("original_ledger_path")
+            if not Path(original).is_file():
+                raise LedgerTemplateError(original)
+        docs = {d.doc_id for d in self._review.inventory(session, case_id)}
+        return str(path), docs - self._books.get(case_id, set())
+
+
+class MockInventoryEditor(ProductionInventoryEditor):
+    """The production rules over ``MockProposalReview``'s in-memory rows."""
+
+    def __init__(
+        self, cases: CaseRegistry, review: "MockProposalReview", registry: DocTypeRegistry, vocabulary: Vocabulary
+    ) -> None:
+        self._cases = cases
+        self._review = review
+        self._registry = registry
+        self._vocabulary = vocabulary
+
+    def _write(self, case_id, changes, reviewer: str, reason: str) -> None:
+        self._review._apply_changes(case_id, changes, reviewer, reason)

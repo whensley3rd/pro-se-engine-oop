@@ -402,6 +402,6 @@ def test_render_wait_timeout_raises_playwrights_own_timeout_error():
             raise PWTimeout("not yet")
 
     pager = _ScopedPager(NeverReady(), {"id": "case-events", "kind": "documents"},
-                         lambda: None, lambda: None, PWTimeout, timeout_ms=1)
+                         lambda: None, lambda: None, PWTimeout, timeout_ms=0)
     with pytest.raises(PWTimeout, match="render_wait_timeout:case-events"):
         pager.wait("render-ready", {})

@@ -166,6 +166,7 @@ class DocketScreen(Screen):
         self._state = ttk.Combobox(state, state="readonly", width=16, values=("North Carolina",))
         self._state.current(0)
         self._state.pack(side="left")
+        ttk.Label(state, text="More states planned.").pack(side="left", padx=(6, 0))
         ttk.Label(browser, text="Create/select a workspace above; attorney searches use a bar number.\nSave a search, run it, then download dockets and case files.").pack(side="left")
 
         self._pages = ttk.Notebook(self)

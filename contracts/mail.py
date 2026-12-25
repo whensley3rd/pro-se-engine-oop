@@ -2,7 +2,11 @@
 
 Connects to the user's mailbox read-only, finds case-related messages, and
 imports each one into the case workspace as a PDF of the headers and body
-plus one file per attachment, ready for Phase 1 intake. Every imported
+plus one file per attachment, ready for Phase 1 intake. The original message
+(RFC 822, full headers) is also kept, as an ``.eml`` file in a
+``MAIL_ORIGINALS_FOLDER`` subfolder: a preserved source, which normalizing
+leaves where it is and intake records as ``DEFERRED`` so that no email is
+classified twice. Every imported
 message id is remembered so a message is never imported twice.
 
 Credentials are the user's own OAuth client file; the implementation caches
@@ -28,6 +32,9 @@ from contracts.vocab import Direction
 #: Progress ``phase`` identifiers emitted by ``MailImporter.import_messages``.
 MAIL_PHASE_FETCH = "fetch"
 MAIL_PHASE_WRITE = "write"
+
+#: Subfolder of the import destination that holds the original ``.eml`` files.
+MAIL_ORIGINALS_FOLDER = "_Original_Messages"
 
 
 # --------------------------------------------------------------------------- #
@@ -85,7 +92,7 @@ class MailSummary:
 @dataclass(frozen=True)
 class ImportedMessage:
     """What one import produced. ``files`` are absolute paths of the body
-    PDF and each attachment, in that order."""
+    PDF, each attachment, then the original message, in that order."""
 
     message_id: str
     thread_id: str
@@ -229,7 +236,8 @@ class MailImporter(ABC):
         """Forget imports whose files are gone, so they can be imported again.
 
         Deletes this case's import records whose ``files`` no longer exist on
-        disk (every file missing; a record with any file left is kept) and
+        disk (the body PDF and every attachment missing, the preserved original
+        aside; a record with any of them left is kept) and
         returns how many were deleted. Afterwards ``search`` reports those
         messages as not imported and ``import_messages`` imports them again.
         Does not need a connection.

@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import Callable
 
 from contracts import (
+    MAIL_ORIGINALS_FOLDER,
     CaseRegistry,
     ManifestEntry,
     NormalizeAbortedError,
@@ -667,7 +668,7 @@ def _walk(source: Path, workspace: Path) -> list[Path]:
                 continue
             if p.stem.lower().endswith("_ocr"):
                 continue
-            if workspace in p.parents:
+            if workspace in p.parents or p.parent.name == MAIL_ORIGINALS_FOLDER:
                 continue
             files.append(p)
         return files

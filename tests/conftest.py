@@ -98,6 +98,11 @@ from contracts import (
     UserAuthenticator,
     Vocabulary,
 )
+from src.features.ledger import ProductionCaseLedger
+from src.features.audit import ProductionAuditSampler
+from src.features.grouped import ProductionGroupReview
+from src.features.projection import ProductionProjector
+from src.features.recatalog import ProductionInventoryEditor
 from src.features import (
     BackgroundDocketWorker,
     ProductionAuthenticator,
@@ -142,6 +147,8 @@ from src.testing.mocks import (
     MockRuleAuthoring,
     MockSetupChecker,
     build_mock_catalog,
+    MockCaseLedger,
+    MockInventoryEditor,
 )
 from tests.mail_helpers import FakeMailbox
 from tests.docket_fake import FakePortal
@@ -398,6 +405,55 @@ FORMS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_forms, "production": 
 SCHEDULE_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_schedule, "production": _production_schedule}
 DIAGNOSTICS_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_diagnostics, "production": _production_diagnostics}
 
+def _mock_ledger(tmp: Path) -> tuple[Any, ...]:
+    catalog = _mock_catalog(tmp)
+    return catalog, MockCaseLedger(catalog.auth, catalog.cases, catalog.review)
+
+
+def _production_ledger(tmp: Path) -> tuple[Any, ...]:
+    catalog = _production_catalog(tmp)
+    return catalog, ProductionCaseLedger(tmp / "cases.db", catalog.cases)
+
+
+LEDGER_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_ledger, "production": _production_ledger}
+def _mock_editor(tmp: Path) -> tuple[Any, ...]:
+    catalog = _mock_catalog(tmp)
+    return catalog, MockInventoryEditor(catalog.cases, catalog.review, catalog.registry, catalog.vocabulary)
+
+
+def _production_editor(tmp: Path) -> tuple[Any, ...]:
+    catalog = _production_catalog(tmp)
+    editor = ProductionInventoryEditor(tmp / "cases.db", catalog.cases, catalog.review, catalog.registry, catalog.vocabulary)
+    return catalog, editor
+
+
+EDITOR_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_editor, "production": _production_editor}
+def _over(builder: Builder, service: Callable[[CatalogHarness], Any]) -> Builder:
+    """A service composed purely over other interfaces, on either backing."""
+    def build(tmp: Path) -> tuple[Any, ...]:
+        catalog = builder(tmp)
+        return catalog, service(catalog)
+
+    return build
+
+
+def _grouped(catalog: CatalogHarness) -> ProductionGroupReview:
+    return ProductionGroupReview(catalog.review)
+
+
+def _sampler(catalog: CatalogHarness) -> ProductionAuditSampler:
+    return ProductionAuditSampler(catalog.intake, catalog.review)
+
+
+def _projector(catalog: CatalogHarness) -> ProductionProjector:
+    return ProductionProjector(catalog.cases, catalog.intake, catalog.review)
+
+
+PROJECTION_IMPLEMENTATIONS = {
+    "mock": _over(_mock_catalog, _projector), "production": _over(_production_catalog, _projector)
+}
+GROUPED_IMPLEMENTATIONS = {"mock": _over(_mock_catalog, _grouped), "production": _over(_production_catalog, _grouped)}
+AUDIT_IMPLEMENTATIONS = {"mock": _over(_mock_catalog, _sampler), "production": _over(_production_catalog, _sampler)}
 CLASSES_IMPLEMENTATIONS: dict[str, Builder] = {"mock": _mock_classes, "production": _production_classes}
 
 
@@ -415,6 +471,11 @@ def _feature_fixture(name: str, table: dict[str, Builder]):
 
 
 case_services = _feature_fixture("case_services", CASE_IMPLEMENTATIONS)
+ledger_services = _feature_fixture("ledger_services", LEDGER_IMPLEMENTATIONS)
+editor_services = _feature_fixture("editor_services", EDITOR_IMPLEMENTATIONS)
+grouped_services = _feature_fixture("grouped_services", GROUPED_IMPLEMENTATIONS)
+audit_services = _feature_fixture("audit_services", AUDIT_IMPLEMENTATIONS)
+projection_services = _feature_fixture("projection_services", PROJECTION_IMPLEMENTATIONS)
 intake_services = _feature_fixture("intake_services", INTAKE_IMPLEMENTATIONS)
 normalize_services = _feature_fixture("normalize_services", NORMALIZE_IMPLEMENTATIONS)
 catalog = _feature_fixture("catalog", CATALOG_IMPLEMENTATIONS)

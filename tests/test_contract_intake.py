@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from contracts import (
+    MAIL_ORIGINALS_FOLDER,
     INTAKE_PHASE_HASH,
     INTAKE_PHASE_OCR_GATE,
     INTAKE_PHASE_WALK,
@@ -322,3 +323,30 @@ def test_logged_out_session_rejected(logged_in, originals):
     ):
         with pytest.raises(SessionExpiredError):
             call()
+
+
+def test_a_moved_file_keeps_its_id_and_a_copy_does_not(logged_in, tmp_path):
+    _auth, _cases, intake, session, case = logged_in
+    root = tmp_path / "moving"
+    root.mkdir()
+    (root / "a.txt").write_text("same content", encoding="utf-8")
+    intake.intake(session, case.id, str(root), SourceContext.LOCAL_DISK)
+    first = intake.files(session, case.id)[0]
+    (root / "a.txt").rename(root / "b.txt")
+    batch = intake.intake(session, case.id, str(root), SourceContext.LOCAL_DISK)
+    assert (batch.files_new, batch.files_updated) == (0, 1)
+    moved = intake.files(session, case.id)
+    assert [(f.file_id, f.original_filename) for f in moved] == [(first.file_id, "b.txt")]
+    assert "a.txt" in moved[0].notes
+    (root / "c.txt").write_text("same content", encoding="utf-8")
+    assert intake.intake(session, case.id, str(root), SourceContext.LOCAL_DISK).files_new == 1
+    assert len(intake.files(session, case.id)) == 2
+
+
+def test_a_preserved_original_email_is_recorded_but_deferred(logged_in, tmp_path):
+    _auth, _cases, intake, session, case = logged_in
+    folder = tmp_path / "mail" / MAIL_ORIGINALS_FOLDER
+    folder.mkdir(parents=True)
+    (folder / "one.eml").write_bytes(b"Subject: hi\r\n\r\nbody")
+    intake.intake(session, case.id, str(tmp_path / "mail"), SourceContext.LOCAL_DISK)
+    assert [r.phase2_status for r in intake.files(session, case.id)] == [Phase2Status.DEFERRED]

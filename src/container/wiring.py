@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from contracts import (
+    CaseLedger,
     CaseRegistry,
     CheckId,
     Classifier,
@@ -24,18 +25,26 @@ from contracts import (
     FileIntake,
     FormsDownloader,
     FormsListing,
+    Projector,
+    AuditSampler,
+    GroupReview,
+    InventoryEditor,
     MailImporter,
     Normalizer,
     Notifier,
     ProposalReview,
     RuleAuthoring,
+    RuleLibrary,
+    Vocabulary,
     SetupChecker,
     UserAuthenticator,
 )
+from src.container.ledger_sync import _mirror, _mirror_runs, _reading_rules
 from src.container.notifying import _NotifyingScheduler
 from src.container.docket_worker import build_docket_worker
 from src.features import (
     ProductionAuthenticator,
+    ProductionCaseLedger,
     ProductionCaseRegistry,
     ProductionClassifier,
     ProductionDocClassRegistry,
@@ -45,6 +54,10 @@ from src.features import (
     ProductionDocTypeRegistry,
     ProductionFileIntake,
     ProductionFormsDownloader,
+    ProductionProjector,
+    ProductionAuditSampler,
+    ProductionGroupReview,
+    ProductionInventoryEditor,
     ProductionMailImporter,
     ProductionNormalizer,
     ProductionNotifier,
@@ -57,6 +70,7 @@ from src.features import (
 )
 from src.testing.mocks import (
     MockAuthenticator,
+    MockCaseLedger,
     MockCaseRegistry,
     MockDocClassRegistry,
     MockDocFiling,
@@ -66,6 +80,7 @@ from src.testing.mocks import (
     MockFileIntake,
     MockFormsDownloader,
     MockFormsSite,
+    MockInventoryEditor,
     MockMailbox,
     MockMailImporter,
     MockNormalizer,
@@ -119,6 +134,13 @@ class Services:
     rule_authoring: RuleAuthoring | None = None
     classes: DocClassRegistry | None = None
     filing: DocFiling | None = None
+    ledger: CaseLedger | None = None
+    vocabulary: Vocabulary | None = None
+    rules: RuleLibrary | None = None
+    projector: Projector | None = None
+    audit: AuditSampler | None = None
+    grouped: GroupReview | None = None
+    editor: InventoryEditor | None = None
 
 
 def build_mock() -> Services:
@@ -183,6 +205,13 @@ def build_mock() -> Services:
         notifier=notifier,
         classes=doc_classes,
         filing=MockDocFiling(auth, cases, doc_classes, review),
+        ledger=MockCaseLedger(auth, cases, review),
+        vocabulary=_vocabulary,
+        rules=_rules,
+        projector=ProductionProjector(cases, intake, review),
+        audit=ProductionAuditSampler(intake, review),
+        grouped=ProductionGroupReview(review),
+        editor=MockInventoryEditor(cases, review, _registry, _vocabulary),
     )
 
 
@@ -225,6 +254,21 @@ def build_production(
     notifier = ProductionNotifier(db_path, auth)
     doc_classes = ProductionDocClassRegistry(auth, _data_dir() / "classes.csv")
     scheduler = ProductionDocketScheduler(db_path, auth, cases, docket, _WallClock())
+    review = ProductionProposalReview(db_path, auth, cases, intake, registry, vocabulary)
+    ledger = ProductionCaseLedger(db_path, cases)
+    _mirror(ledger, intake, "intake")
+    _mirror(ledger, review, "promote", "reject")
+    editor = ProductionInventoryEditor(db_path, cases, review, registry, vocabulary)
+    _mirror(ledger, editor, "recatalog", "undo")
+    _mirror(ledger, rules, "author", "activate", "retire")
+    _mirror(ledger, vocabulary, "add_value", "deprecate")
+    _mirror(ledger, classifier, "start")
+    _mirror_runs(ledger, cases, classifier, "step", "resolve", "resume")
+    _reading_rules(ledger, rules)
+    # these only read, but must read what the workbook says
+    projector = ProductionProjector(cases, intake, review)
+    _mirror(ledger, projector, "project")
+    _mirror(ledger, rules, "dry_run")
     return Services(
         authenticator=auth,
         cases=cases,
@@ -232,7 +276,7 @@ def build_production(
         normalizer=ProductionNormalizer(db_path, auth, cases, workspace_root),
         classifier=classifier,
         rule_authoring=ProductionRuleAuthoring(auth, cases, intake, registry, vocabulary, rules, classifier),
-        review=ProductionProposalReview(db_path, auth, cases, intake, registry, vocabulary),
+        review=review,
         docket=docket,
         docket_worker=build_docket_worker(db_path, cdp_url=cdp_url),
         mail=ProductionMailImporter(db_path, auth, cases, token_path=token_path),
@@ -242,4 +286,11 @@ def build_production(
         notifier=notifier,
         classes=doc_classes,
         filing=ProductionDocFiling(db_path, auth, cases, doc_classes),
+        ledger=ledger,
+        vocabulary=vocabulary,
+        rules=rules,
+        projector=projector,
+        audit=ProductionAuditSampler(intake, review),
+        grouped=ProductionGroupReview(review),
+        editor=editor,
     )

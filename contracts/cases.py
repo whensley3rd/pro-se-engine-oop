@@ -39,6 +39,9 @@ DEFAULT_CONFIDENCE_THRESHOLD = 0.85
 
 # --------------------------------------------------------------------------- #
 # Data contracts
+#: Names a projected copy is built from; see ``contracts.Projector``.
+DEFAULT_FILENAME_TEMPLATE = "{event_date}_{doc_type}_{custodian}_{doc_id}"
+
 # --------------------------------------------------------------------------- #
 
 
@@ -94,6 +97,7 @@ class CaseSettings:
     original_ledger_path: str = ""
     working_ledger_path: str = ""
     workspace_path: str = ""
+    filename_template: str = DEFAULT_FILENAME_TEMPLATE
 
     def template_variables(self) -> dict[str, str]:
         """The eight template variables as ``{name: value}``."""
@@ -166,9 +170,14 @@ class CaseRegistry(ABC):
         new case's settings start with ``case_no`` set to it and every other
         template variable empty.
 
+        The county code is an optional qualifier: a number without one names
+        the same case as that number in any county, so either form blocks the
+        other. Two different county codes are two cases.
+
         Raises:
             InvalidCaseNumberError: ``case_number`` is not a case number.
-            CaseAlreadyExistsError: A case with that canonical number exists.
+            CaseAlreadyExistsError: That case exists, in this or its other
+                form. The argument is the stored canonical number.
             SessionExpiredError: ``session`` is not valid.
             StorageError: The case could not be persisted.
         """

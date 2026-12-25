@@ -15,10 +15,16 @@ variables, so a rule that fails to resolve today is rejected today.
 
 from __future__ import annotations
 
+import json
+import os
+import re
 import sqlite3
-from datetime import datetime
+import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
+
+import yaml
 
 from contracts import (
     MAX_REQUIRED_TERMS,
@@ -53,6 +59,7 @@ from src.features.catalog_engine import (
     allowed_check,
     default_extractors_of,
     dump_definition,
+    dump_json,
     evaluate,
     extract,
     insert_decision,
@@ -88,9 +95,74 @@ def _row_to_rule(row: tuple) -> Rule:
         retired_reason=reason,
     )
 
+#: A rule id names a file: no separators or characters Windows refuses.
+_RULE_ID = re.compile(r'[^<>:"/\\|?*\x00-\x1f]*[^<>:"/\\|?*\x00-\x1f. ]')
+_STAMPS = ("created_at", "modified_at", "retired_at")
+
+
+def _rule_yaml(rule: Rule) -> str:
+    definition = json.loads(dump_definition(rule.definition))
+    for name in ("fields", "extractors"):
+        definition[name] = dict(definition[name])
+    record = {
+        "rule_id": rule.rule_id,
+        "version": rule.version,
+        "status": rule.status.value,
+        **definition,
+        "created_at": rule.created_at.isoformat(),
+        "created_by": rule.created_by,
+        "modified_at": rule.modified_at.isoformat() if rule.modified_at else None,
+        "modified_by": rule.modified_by,
+        "retired_at": rule.retired_at.isoformat() if rule.retired_at else None,
+        "retired_reason": rule.retired_reason,
+    }
+    return yaml.safe_dump(record, sort_keys=False, allow_unicode=True)
+
+
+def _read_rule_file(path: Path) -> tuple:
+    """The file as a ``_COLUMNS`` row. Only rule_id, version, status, doc_type
+    and the terms must be written by a human."""
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        stamps = {}
+        for name in _STAMPS:
+            value = data.get(name)
+            if value is not None:
+                value = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+                value = (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).isoformat()
+            stamps[name] = value
+        for name in ("fields", "extractors"):
+            data[name] = [[str(k), str(v)] for k, v in (data.get(name) or {}).items()]
+        definition = load_definition(dump_json(data))
+        version = int(data["version"])
+        if path.name != f"{definition.rule_id}.v{version}.yaml":
+            raise ValueError("file name does not match rule_id and version")
+        created = stamps["created_at"] or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
+        return (
+            definition.rule_id, version, RuleStatus(data["status"]).value, dump_definition(definition), created,
+            str(data.get("created_by") or ""), stamps["modified_at"], str(data.get("modified_by") or ""),
+            stamps["retired_at"], str(data.get("retired_reason") or ""),
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError) as exc:
+        raise StorageError(f"rule file {path.name}: {exc}") from exc
+
+
+def _write_file(path: Path, text: str) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle, temporary = tempfile.mkstemp(prefix=".rule-", suffix=".tmp", dir=path.parent)
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(text)
+            os.replace(temporary, path)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+    except OSError as exc:
+        raise StorageError(str(exc)) from exc
+
 
 class ProductionRuleLibrary(RuleLibrary):
-    """Versioned rules per case on top of SQLite.
+    """Versioned rules per case, stored as YAML files and indexed in SQLite.
 
     Args:
         db_path: Database file shared with the other production features.
@@ -99,6 +171,8 @@ class ProductionRuleLibrary(RuleLibrary):
         intake: Resolves the files a dry-run reads.
         registry: The doc-type registry rules bind to.
         vocabulary: The case vocabulary anchor classes and overrides are checked against.
+        rules_dir: Root of the per-case YAML folders; by default
+            ``<database name>-rules`` beside the database.
     """
 
     def __init__(
@@ -109,8 +183,11 @@ class ProductionRuleLibrary(RuleLibrary):
         intake: FileIntake,
         registry: DocTypeRegistry,
         vocabulary: Vocabulary,
+        rules_dir: str | Path | None = None,
     ) -> None:
         self._auth = authenticator
+        database = Path(db_path)
+        self._rules_dir = Path(rules_dir) if rules_dir else database.with_name(f"{database.stem}-rules")
         self._cases = cases
         self._intake = intake
         self._registry = registry
@@ -132,7 +209,7 @@ class ProductionRuleLibrary(RuleLibrary):
     # ------------------------------------------------------------------ #
 
     def rules(self, session: Session, case_id: int, status: RuleStatus | None = None) -> list[Rule]:
-        self._cases.get_case(session, case_id)
+        self._load(session, case_id)
         rows = self._query(
             f"SELECT {_COLUMNS} FROM catalog_rules WHERE case_id = ? ORDER BY rule_id, version", (case_id,)
         )
@@ -160,8 +237,13 @@ class ProductionRuleLibrary(RuleLibrary):
     def _author(
         self, session: Session, case_id: int, definition: RuleDefinition, actor: str, file_id: str | None = None
     ) -> Rule:
-        self._cases.get_case(session, case_id)
+        self._load(session, case_id)
         _, problems = self._validate(session, case_id, definition)
+        if not _RULE_ID.fullmatch(definition.rule_id) or self._query(
+            "SELECT 1 FROM catalog_rules WHERE case_id = ? AND rule_id <> ? AND lower(rule_id) = lower(?)",
+            (case_id, definition.rule_id, definition.rule_id),
+        ):
+            problems = (*problems, f"rule {definition.rule_id}: rule_id is not usable as a file name")
         if problems:
             raise InvalidRuleError(problems)
         try:
@@ -189,9 +271,10 @@ class ProductionRuleLibrary(RuleLibrary):
                 if file_id is not None:
                     self._register_click_version(case_id, definition.rule_id, version)
                     self._record_click_authored(session, case_id, file_id, rule, actor)
-            return rule
         except sqlite3.Error as exc:
             raise StorageError(str(exc)) from exc
+        self._export(session, case_id, definition.rule_id)
+        return rule
 
     def dry_run(
         self, session: Session, case_id: int, rule_id: str, file_ids: Sequence[str] | None = None
@@ -263,6 +346,9 @@ class ProductionRuleLibrary(RuleLibrary):
         )
         if prerequisite and (case_id, rule_id, current.version) not in self._click_ready:
             raise RuleStateError(rule_id)
+        _, problems = self._validate(session, case_id, current.definition)
+        if problems:
+            raise InvalidRuleError(problems)
         stamp = now().isoformat()
         try:
             with self._db:
@@ -287,6 +373,7 @@ class ProductionRuleLibrary(RuleLibrary):
             self._db, case_id, rule_id, LogAction.RULE_MODIFIED, RuleStatus.DRAFT.value, RuleStatus.ACTIVE.value,
             "", actor, rule_id, current.version,
         )
+        self._export(session, case_id, rule_id)
         return self._version(case_id, rule_id, current.version)
 
     def retire(self, session: Session, case_id: int, rule_id: str, actor: str, reason: str) -> Rule:
@@ -302,7 +389,60 @@ class ProductionRuleLibrary(RuleLibrary):
             self._db, case_id, rule_id, LogAction.RULE_RETIRED, RuleStatus.ACTIVE.value, RuleStatus.RETIRED.value,
             reason, actor, rule_id, current.version,
         )
+        self._export(session, case_id, rule_id)
         return self._version(case_id, rule_id, current.version)
+
+    # ------------------------------------------------------------------ #
+    # Private: the YAML files
+    # ------------------------------------------------------------------ #
+
+    def _folder(self, session: Session, case_id: int) -> Path:
+        case = self._cases.get_case(session, case_id)
+        return self._rules_dir / (case.case_number or f"workspace-{case.id}")
+
+    def _load(self, session: Session, case_id: int) -> None:
+        """Bring the index up to the files. A version with no file (an older
+        database, or a rebuild from the workbook, or a deleted file) is written
+        out: a rule is never deleted."""
+        folder = self._folder(session, case_id)
+        files = {}
+        for path in sorted(folder.glob("*.yaml")):
+            row = _read_rule_file(path)
+            files[row[0], row[1]] = row
+        indexed = {
+            (row[0], row[1]): row
+            for row in self._query(f"SELECT {_COLUMNS} FROM catalog_rules WHERE case_id = ?", (case_id,))
+        }
+        names = [name.strip() for name in _COLUMNS.split(",")]
+        for key, row in files.items():
+            known = indexed.get(key)
+            # definition_json is the only column a version may never change
+            if known is not None and known[3] != row[3]:
+                raise StorageError(f"rule file {key[0]}.v{key[1]}.yaml: a stored version was edited; add a new one")
+            if known is None and indexed and row[2] != RuleStatus.DRAFT.value:
+                raise StorageError(f"rule file {key[0]}.v{key[1]}.yaml: a new version must be a draft")
+        try:
+            with self._db:  # all or nothing: a rebuild must not stop half way
+                for key, row in files.items():
+                    if key not in indexed:
+                        self._db.execute(
+                            f"INSERT INTO catalog_rules (case_id, {_COLUMNS})"
+                            f" VALUES ({', '.join('?' * (len(names) + 1))})",
+                            (case_id, *row),
+                        )
+        except sqlite3.Error as exc:
+            raise StorageError(str(exc)) from exc
+        # the application sets the lifecycle: a file that disagrees is written back
+        for key, row in indexed.items():
+            if files.get(key) != row:
+                _write_file(folder / f"{key[0]}.v{key[1]}.yaml", _rule_yaml(_row_to_rule(row)))
+
+    def _export(self, session: Session, case_id: int, rule_id: str) -> None:
+        folder = self._folder(session, case_id)
+        for row in self._query(
+            f"SELECT {_COLUMNS} FROM catalog_rules WHERE case_id = ? AND rule_id = ?", (case_id, rule_id)
+        ):
+            _write_file(folder / f"{row[0]}.v{row[1]}.yaml", _rule_yaml(_row_to_rule(row)))
 
     # ------------------------------------------------------------------ #
     # Private: validation
@@ -355,7 +495,7 @@ class ProductionRuleLibrary(RuleLibrary):
     # ------------------------------------------------------------------ #
 
     def _versions(self, session: Session, case_id: int, rule_id: str) -> list[Rule]:
-        self._cases.get_case(session, case_id)
+        self._load(session, case_id)
         rows = self._query(
             f"SELECT {_COLUMNS} FROM catalog_rules WHERE case_id = ? AND rule_id = ? ORDER BY version",
             (case_id, rule_id),

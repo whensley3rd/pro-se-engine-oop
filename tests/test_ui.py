@@ -12,6 +12,7 @@ import tkinter as tk
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -46,6 +47,7 @@ from contracts import (
     SessionExpiredError,
     ToolUnavailableError,
 )
+from src.ui.screens.catalog_setup import CatalogSetupScreen
 from src.ui.errors import describe_error
 from src.ui.main_window import MainWindow
 from src.testing.mocks import (
@@ -1270,3 +1272,30 @@ def test_docket_edit_saved_search(harness: Harness):
     screen._mode.set("Attorney bar number")
     screen._save_search.invoke()
     assert len(screen._searches.rows()) == 2
+
+
+def test_docket_tab_says_more_states_are_planned(window):
+    def texts(widget):
+        for child in widget.winfo_children():
+            yield str(child.cget("text")) if "text" in child.keys() else ""
+            yield from texts(child)
+
+    assert "More states planned." in set(texts(window.root))
+
+
+def test_catalog_setup_activates_the_selected_rule(harness: Harness, monkeypatch):
+    window = harness.window
+    _login(window)
+    _new_case(window)
+    calls = []
+    rules = SimpleNamespace(
+        rules=lambda session, case_id: [],
+        activate=lambda session, case_id, rule_id, actor: calls.append(rule_id)
+        or SimpleNamespace(rule_id=rule_id, version=2),
+    )
+    vocabulary = SimpleNamespace(entries=lambda session, case_id: [])
+    screen = CatalogSetupScreen(window.root, window, vocabulary, rules)
+    monkeypatch.setattr(screen._list, "first_selected", lambda: SimpleNamespace(rule_id="R1"))
+    screen._on_activate()
+    assert calls == ["R1"]
+    assert window._status.get() == "Activated R1 v2."

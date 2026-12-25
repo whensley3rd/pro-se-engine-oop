@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from contracts import (
+    MAIL_ORIGINALS_FOLDER,
     MAIL_PHASE_FETCH,
     MAIL_PHASE_WRITE,
     CaseRegistry,
@@ -213,6 +214,14 @@ class _MailTransport(ABC):
             MailTransportError: The mailbox failed or the id is unknown.
         """
 
+    @abstractmethod
+    def original(self, message_id: str) -> bytes:
+        """The whole message as RFC 822 bytes, headers included.
+
+        Raises:
+            MailTransportError: The mailbox failed or the id is unknown.
+        """
+
 
 # --------------------------------------------------------------------------- #
 # The importer
@@ -351,7 +360,7 @@ class ProductionMailImporter(MailImporter):
     def prune_missing(self, session: Session, case_id: int) -> int:
         self._cases.get_case(session, case_id)
         rows = self._query("SELECT id, files_json FROM mail_imports WHERE case_id = ?", (case_id,))
-        gone = [(row_id,) for row_id, files_json in rows if not any(Path(f).exists() for f in json.loads(files_json))]
+        gone = [(row_id,) for row_id, files_json in rows if not any(Path(f).exists() for f in _visible(json.loads(files_json)))]
         if gone:
             try:
                 with self._db:
@@ -403,7 +412,7 @@ class ProductionMailImporter(MailImporter):
     def _prune_missing_imports(self, case_id: int) -> None:
         rows = self._query("SELECT id, files_json FROM mail_imports WHERE case_id = ?", (case_id,))
         for record_id, files_json in rows:
-            files = json.loads(files_json)
+            files = _visible(json.loads(files_json))
             if not files or all(not Path(path).is_file() for path in files):
                 self._write("DELETE FROM mail_imports WHERE case_id = ? AND id = ?", (case_id, record_id))
 
@@ -447,7 +456,7 @@ class ProductionMailImporter(MailImporter):
     # ------------------------------------------------------------------ #
 
     def _write_message(self, message: _Message, dest: Path, user_email: str) -> ImportedMessage:
-        """Body PDF first, then one file per attachment. All or nothing: if
+        """Body PDF, one file per attachment, then the original. All or nothing: if
         anything fails, the files written so far are removed so the message
         can be retried (it gets no ledger row)."""
         head = message.head
@@ -469,6 +478,12 @@ class ProductionMailImporter(MailImporter):
                 path = dest / _unique_name(dest, f"{prefix} Attachment {safe_name}")
                 path.write_bytes(data)
                 written.append(path)
+            raw = self._transport.original(head.message_id)
+            originals = dest / MAIL_ORIGINALS_FOLDER
+            originals.mkdir(exist_ok=True)
+            path = originals / _unique_name(originals, f"{stem}.eml")
+            path.write_bytes(raw)
+            written.append(path)
         except Exception:
             for path in written:
                 try:
@@ -597,6 +612,12 @@ def _query_from_json(text: str) -> MailQuery:
         before=date.fromisoformat(data["before"]) if data["before"] else None,
         max_results=data["max_results"],
     )
+
+
+def _visible(files: Sequence[str]) -> list[str]:
+    """The body PDF and attachments. The preserved original does not keep an
+    import record alive: deleting the others lets the message be imported again."""
+    return [f for f in files if Path(f).parent.name != MAIL_ORIGINALS_FOLDER]
 
 
 def _unique_name(folder: Path, name: str) -> str:
@@ -867,6 +888,14 @@ class _GmailTransport(_MailTransport):
         service = self._require_service()
         resource = self._call(lambda: service.users().messages().get(userId="me", id=message_id, format="full").execute())
         return _message_from_resource(message_id, resource)
+
+    def original(self, message_id: str) -> bytes:
+        service = self._require_service()
+        resource = self._call(lambda: service.users().messages().get(userId="me", id=message_id, format="raw").execute())
+        try:
+            return base64.urlsafe_b64decode(str(resource["raw"]) + "==")
+        except (KeyError, ValueError) as exc:
+            raise MailTransportError(f"message {message_id} has no readable original") from exc
 
     def attachment(self, message_id: str, attachment_id: str) -> bytes:
         service = self._require_service()

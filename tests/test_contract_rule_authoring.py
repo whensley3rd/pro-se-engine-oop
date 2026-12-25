@@ -283,7 +283,7 @@ def test_conflict_pause_is_not_click_authoring_input(paused):
         catalog.authoring.begin(session, case.id, run.run_id, "OTHER", doc_type.name)
 
 
-def test_ocr_pause_is_not_click_authoring_input(paused, tmp_path):
+def test_an_ocr_problem_is_queued_and_the_run_goes_on(paused, tmp_path):
     catalog, session, case, *_ = paused
     root = tmp_path / "unreadable"
     root.mkdir()
@@ -293,10 +293,10 @@ def test_ocr_pause_is_not_click_authoring_input(paused, tmp_path):
     catalog.intake.intake(session, case.id, str(root), SourceContext.LOCAL_DISK)
     record = next(r for r in catalog.intake.files(session, case.id) if r.original_filename == "empty.pdf")
     run = catalog.classifier.start(session, case.id, [record.file_id])
-    pause = catalog.classifier.step(session, run.run_id).pause
-    assert pause.reason is PauseReason.OCR_PROBLEM
-    with pytest.raises(RuleAuthoringError):
-        catalog.authoring.begin(session, case.id, run.run_id, "OTHER", catalog.doc_type.name)
+    result = catalog.classifier.step(session, run.run_id)
+    assert result.pause is None
+    assert result.run.status is RunStatus.COMPLETE
+    assert result.run.counts == ((MatchStatus.OCR_PROBLEM, 1),)
 
 
 def test_draft_session_isolation_and_expiry(paused):

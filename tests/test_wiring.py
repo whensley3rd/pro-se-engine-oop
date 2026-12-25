@@ -15,8 +15,10 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from openpyxl import Workbook, load_workbook
 
 from contracts import (
+    LEDGER_FILENAME,
     Classifier,
     DocketScheduler,
     DocketSearcher,
@@ -305,13 +307,20 @@ def test_production_window_shows_all_tabs(tmp_path: Path):
             notifier=services.notifier,
             classes=services.classes,
             filing=services.filing,
+            ledger=services.ledger,
+            vocabulary=services.vocabulary,
+            rules=services.rules,
+            editor=services.editor,
+            grouped=services.grouped,
+            audit=services.audit,
+            projector=services.projector,
         )
     except tk.TclError as exc:  # no display
         pytest.skip(f"Tk unavailable: {exc}")
     try:
         win._root.withdraw()
         assert [win._tabs.tab(t, "text") for t in win._tabs.tabs()] == [
-            "Intake", "Normalize", "Classify", "Review", "Filing", "Docket", "Mail", "Schedule", "Forms", "Setup",
+            "Intake", "Normalize", "Classify", "Review", "Filing", "Groups", "Catalog setup", "Ledger", "Recatalog", "Audit", "Projection", "Docket", "Mail", "Schedule", "Forms", "Setup",
             "Notifications", "Case settings",
         ]
         assert win._notify_screen._notifier is services.notifier
@@ -522,3 +531,30 @@ def test_filing_tab_creates_folders_and_files_a_document(tmp_path: Path):
         assert "does not already have" in win._status.get()
     finally:
         win.destroy()
+
+
+def test_a_paused_run_reads_excel_edits_before_it_goes_on(tmp_path: Path):
+    services = _production(tmp_path)
+    services.authenticator.register("alice", "correct horse")
+    session = services.authenticator.login("alice", "correct horse")
+    case = services.cases.create_case(session, "20-CVD-6144-590")
+    original = tmp_path / "original.xlsx"
+    Workbook().save(original)
+    services.cases.update_settings(session, case.id, dataclasses.replace(
+        FILLED, original_ledger_path=str(original), working_ledger_path=str(tmp_path / "out")
+    ))
+    originals = tmp_path / "originals"
+    originals.mkdir()
+    (originals / "note.txt").write_text("nothing matches this\n", encoding="utf-8")
+    services.intake.intake(session, case.id, str(originals), SourceContext.LOCAL_DISK)
+    run = services.classifier.start(session, case.id)
+    services.classifier.step(session, run.run_id)
+    working = tmp_path / "out" / LEDGER_FILENAME
+    book = load_workbook(working)
+    sheet = book["Settings"]
+    for row in sheet.iter_rows():
+        if row[0].value == "judge_name":
+            row[1].value = "Edited In Excel"
+    book.save(working)
+    services.classifier.resolve(session, run.run_id, Resolution.RELOAD)
+    assert services.cases.settings(session, case.id).judge_name == "Edited In Excel"

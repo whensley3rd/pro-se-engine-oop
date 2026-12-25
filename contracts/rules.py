@@ -4,8 +4,19 @@ Rules are human-authored and versioned (SCANNER section 11). Nothing here is
 ever called by the classifier to *create* a rule; the classifier only reads
 ``ACTIVE`` rules at run start. A new version is always written as a
 ``DRAFT``; activation is a separate explicit step, normally after a dry-run
-(SCANNER section 12). A rule file is never overwritten in place and a rule is
-never deleted: retiring keeps it with ``status = RETIRED``.
+(SCANNER section 12). A rule is never deleted: retiring keeps it with
+``status = RETIRED``.
+
+The production library is stored as YAML, one ``<rule_id>.v<n>.yaml`` file per
+version and one folder per case (owner decision, 2026-12-24). The files are
+re-read on every call, so a human may add a new version file by hand, as a
+``draft``. A stored version's definition is never edited, and its lifecycle
+fields are set only by the application (a hand-changed one is written back).
+An unreadable file, an edited definition or a new non-draft version makes the
+library raise ``StorageError`` naming the file. When the index is empty (a lost
+database) the files are taken as they are. A
+``rule_id`` must therefore be usable as a file name, and two ids may not differ
+only in letter case.
 
 Validation at authoring time (``CATALOGING_RULES_DESIGN`` section 5):
 ``doc_type`` exists in the registry; every fixed field is declared by that
@@ -232,6 +243,7 @@ class RuleLibrary(ABC):
         Raises:
             RuleStateError: The current version is not a draft, or its
                 click-authoring prerequisite has not been met.
+            InvalidRuleError: The draft (possibly written by hand) fails validation.
             UnknownRuleError: No such rule.
             CaseNotFoundError: No such case.
             SessionExpiredError: ``session`` is not valid.

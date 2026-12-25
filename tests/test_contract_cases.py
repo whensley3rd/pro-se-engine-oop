@@ -228,3 +228,20 @@ def test_unknown_session_rejected(case_services):
 def test_canonical_case_number_needs_no_session(case_services):
     _, cases = case_services
     assert cases.canonical_case_number("20-CVD-6144") == "20CVD006144"
+
+
+@pytest.mark.parametrize(("first", "second"), [("20CVD6144", "20CVD6144-590"), ("20CVD6144-590", "20CVD6144")])
+def test_a_county_code_does_not_make_a_second_case(logged_in, first, second):
+    _auth, cases, session = logged_in
+    stored = cases.create_case(session, first).case_number
+    with pytest.raises(CaseAlreadyExistsError) as caught:
+        cases.create_case(session, second)
+    assert caught.value.args == (stored,)
+
+
+def test_two_counties_are_two_cases(logged_in):
+    _auth, cases, session = logged_in
+    cases.create_case(session, "20CVD6144-590")
+    cases.create_case(session, "20CVD6144-910")
+    with pytest.raises(CaseAlreadyExistsError):
+        cases.create_case(session, "20CVD6144")
