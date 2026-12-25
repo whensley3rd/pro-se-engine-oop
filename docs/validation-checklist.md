@@ -8,6 +8,15 @@ step numbers, counts and error messages with personal details removed.
 Before any section: close the application and copy its database
 (`Documents/ProSe Engine/app.db` unless you use `--db`) somewhere safe.
 
+## Before you start
+
+1. Run the application from a checkout of the branch under test:
+   `python main.py`.
+2. Install Tesseract (default folder `C:\Program Files\Tesseract-OCR`), or
+   scanned PDFs cannot be read.
+3. Create the case: fill all eight template variables in **Case settings**,
+   **Save settings**. Sections A and B use it.
+
 ## A. Excel ledger, on a copy of your real template (R007-R009)
 
 | # | Action | Expected | Result |
@@ -29,7 +38,7 @@ Full instructions for the command are in `docs/legacy-corpus-backfill.md`.
 | # | Action | Expected | Result |
 |---|---|---|---|
 | B1 | `python -m scripts.legacy_corpus_backfill --source-root "<730-file folder>"` | `pdf_count` 730, `non_pdf_count` 0, `invalid_pdf_count` 0, `accepted` true. Nothing changed. | |
-| B2 | Start the app, create the case, fill all eight template variables in **Case settings**, **Save settings**. | Saved. | |
+| B2 | Start the app and select the case from **Before you start**. | Its settings are there. | |
 | B3 | Find the case id: `python -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('select id, case_number from cases').fetchall())" "<app.db>"` | Your case with its id. | |
 | B4 | Close the app. Run B1's command again, adding `--apply --db "<app.db>" --case-id <id> --backup-dir "<new folder>"`. | Backup files are written; the batch reports `files_seen` 730. | |
 | B5 | Run the same command again with a different new backup folder. | No new files are added. | |
