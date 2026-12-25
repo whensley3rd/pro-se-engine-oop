@@ -25,8 +25,7 @@ Before any section: close the application and copy its database
 | A2 | **Ledger** tab, **Sync ledger**. | `0__Chronological_Ledger.xlsx` appears in the trial folder. A template with drawings, charts, pivot tables, macros or sheet extensions is refused with a message instead. | |
 | A3 | Open the working copy in Excel. | Your own sheets, formulas and formatting are unchanged; catalog sheets are filled. | |
 | A4 | Compare your template copy with the original you copied it from. | Unchanged. | |
-| A5 | Edit one value in `Doc_Inventory` (after section B has records), save, close Excel, **Sync ledger**. | The app shows the new value. | |
-| A6 | With the workbook open in Excel, **Sync ledger**. | A "locked" message; nothing lost. | |
+| A5 | With the workbook open in Excel, **Sync ledger**. | A "locked" message; nothing lost. | |
 
 Report: which steps failed, the message shown, and for A2 which Excel features
 your template uses.
@@ -48,7 +47,8 @@ Full instructions for the command are in `docs/legacy-corpus-backfill.md`.
 | B9 | **Review** tab: **Promote to inventory** for a few proposals, **Reject** one. | Inventory and **Decision log** show each decision. | |
 | B10 | **Audit** tab: **Draw sample**; open each sampled file. | Recorded type and date match the document. | |
 | B11 | **Ledger** tab: **Sync ledger**, open the workbook. | Row counts match the app. | |
-| B12 | Spot-check the originals folder. | No file renamed, moved or changed. | |
+| B12 | Edit one value in `Doc_Inventory`, save, close Excel, **Sync ledger**. | The app shows the new value. | |
+| B13 | Spot-check the originals folder. | No file renamed, moved or changed. | |
 
 Report: the B4 counts, how many files paused and why (counts by reason), audit
 errors out of the number sampled, and any file that was misclassified (describe
