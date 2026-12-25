@@ -44,7 +44,7 @@ from contracts import (
 )
 
 #: Distribution whose metadata supplies ``Diagnostics.app_version``.
-DEFAULT_DISTRIBUTION = "ai-template-oop"
+DEFAULT_DISTRIBUTION = "pro-se-engine-oop"
 
 #: Reported when the package metadata is not installed (a source checkout).
 _UNKNOWN_VERSION = "0.0.0+unknown"
